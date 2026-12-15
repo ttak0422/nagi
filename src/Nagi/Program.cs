@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+using Nagi.Neovim;
+using Nagi.Rendering;
+
+namespace Nagi;
+
+static unsafe class Program
+{
+    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background);
+    [DllImport("MacView")] static extern void runView();
+    [DllImport("MacView")] static extern void stopView();
+
+    static Rpc rpc = null!;
+    const int InitialColumns = 90, InitialRows = 30;
+    static int columns = InitialColumns, rows = InitialRows;
+    static volatile bool acceptingInput;
+    static Exception? failure;
+
+    [UnmanagedCallersOnly]
+    static void Input(byte* key, int width, int height)
+    {
+        try
+        {
+            if (!acceptingInput) return;
+            if (key != null) rpc.Send("nvim_input", Marshal.PtrToStringUTF8((nint)key));
+            else if (width > 0)
+            {
+                if (columns == width && rows == height) return;
+                (columns, rows) = (width, height);
+                rpc.Send("nvim_ui_try_resize", width:width, height:height);
+            }
+            else rpc.Send("nvim_command", "confirm qall");
+        }
+        catch (IOException ex) when (ex.InnerException is System.Net.Sockets.SocketException { NativeErrorCode: 32 })
+        {
+            // AppKit can deliver a final resize after Neovim closes stdin.
+            // Let the RPC reader drain stdout and report the child exit status.
+            acceptingInput = false;
+        }
+        catch (Exception ex) { failure = ex; stopView(); }
+    }
+
+    static int Main(string[] args) => Run(args);
+
+    // AppKit owns a single application loop. Run once on the process main thread.
+    internal static int Run(string[] args, Action<Grid, Rpc>? afterPresent = null, bool background = false)
+    {
+        var grid = new Grid(g =>
+        {
+            FrameRenderer.Present(g);
+            afterPresent?.Invoke(g, rpc);
+        });
+        try
+        {
+            if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0) == 0) throw new IOException("Metal unavailable");
+            using var session = new Rpc(args, grid);
+            rpc = session;
+            grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);
+            rpc.Send("nvim_ui_attach", width:InitialColumns, height:InitialRows);
+            acceptingInput = !background;
+            var reader = Task.Run(() =>
+            {
+                try { using (grid.Graphics) session.Read(); }
+                catch (Exception ex) { failure = ex; }
+                finally { acceptingInput = false; stopView(); }
+            });
+            runView();
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+            reader.GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+}

@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nagi/Nagi.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nagi.Tests/Nagi.Tests.csproj" />
+    <Project Path="tests/Nagi.IntegrationTests/Nagi.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Nagi.Benchmarks/Nagi.Benchmarks.csproj" />
+  </Folder>
+</Solution>

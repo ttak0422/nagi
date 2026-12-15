@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+rev=0a7e681e52d45436846fd182ca728e7d5b5f7435
+dir=.tools/cursor-plugins-$rev
+if [ ! -d "$dir" ]; then
+  mkdir -p .tools
+  temp=$(mktemp -d .tools/plugins.XXXXXXXX)
+  trap 'rm -rf "$temp"' EXIT
+  git init -q "$temp"
+  git -C "$temp" fetch --quiet --depth=1 https://github.com/cursor/plugins.git "$rev"
+  git -C "$temp" sparse-checkout set pstack
+  git -C "$temp" checkout -q --detach FETCH_HEAD
+  mv "$temp" "$dir"
+fi
+test "$(git -C "$dir" rev-parse HEAD)" = "$rev"
+mkdir -p .agents/skills
+for skill in "$dir"/pstack/skills/*/SKILL.md; do
+  test -f "$skill"
+  path=${skill%/SKILL.md}
+  link=.agents/skills/${path##*/}
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "../../$path" ]; then continue; fi
+  if [ -e "$link" ] || [ -L "$link" ]; then echo "Conflict: $link" >&2; exit 1; fi
+  ln -s "../../$path" "$link"
+done

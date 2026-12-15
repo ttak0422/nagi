@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Nagi/Nagi.csproj" />
+    <Content Include="$(IntermediateOutputPath)libTextureProbe.dylib" Link="libTextureProbe.dylib" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="TextureProbe" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectFullPath);TextureProbe.m;../../src/Nagi/Rendering/Canvas.h" Outputs="$(IntermediateOutputPath)libTextureProbe.dylib">
+    <Exec Command="clang -O2 -fobjc-arc -dynamiclib -install_name @rpath/libTextureProbe.dylib -framework Foundation -framework Metal -I../../src/Nagi TextureProbe.m -o &quot;$(IntermediateOutputPath)libTextureProbe.dylib&quot;" />
+  </Target>
+</Project>

@@ -1,0 +1,55 @@
+using Nagi.Neovim;
+
+namespace Nagi.IntegrationTests;
+
+sealed class SmokeTest
+{
+    int frames;
+    readonly GraphicsCheck graphicsCheck = new();
+    const int EditCount = 55;
+    bool editsComplete;
+
+    public string Status => $"step {frames}, graphics {graphicsCheck.Step}";
+
+    public void Advance(Grid g, Rpc rpc)
+    {
+        // Require a matching redraw before requesting the next edit.
+        if (frames == 0)
+        {
+            frames++;
+            rpc.Send("nvim_input", "i日<Esc>");
+        }
+        else if (frames == -1 && g.Width == 80 && g.Height == 24)
+        {
+            frames = -2;
+            rpc.Send("nvim_command", "call setline(1, map(range(1, 100), 'string(v:val)')) | normal! Gzt");
+        }
+        else if (frames == -2 && g[g.Y] is [{ Text: "1" }, { Text: "0" }, { Text: "0" }, ..])
+        {
+            frames = -3;
+            graphicsCheck.Advance(g, rpc);
+        }
+        else if (frames == -3) graphicsCheck.Advance(g, rpc);
+        else if (frames > 0 && g.Cells[0].Text == "日" && g.Cells[1].Text == "")
+        {
+            int count = frames - 1;
+            if (count == 0 && !GraphicsCheck.HasInk()) throw new IOException("First glyph is blank");
+            if (count > 0 && g.Cells[count+1].Text != "x") return;
+            if (count == EditCount)
+            {
+                editsComplete = true;
+                frames = -1;
+                rpc.Send("nvim_ui_try_resize", width:80, height:24);
+                return;
+            }
+            frames++;
+            rpc.Send("nvim_input", "Ax<Esc>");
+        }
+    }
+
+    public void Verify()
+    {
+        if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
+        Console.WriteLine("GUI passed (55 edits, resize, Kitty graphics, RGB)");
+    }
+}

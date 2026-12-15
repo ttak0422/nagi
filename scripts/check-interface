@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${RestoreSources:-}" ] || ! command -v dotnet >/dev/null; then
+    exec nix develop . -c scripts/check-interface
+fi
+dotnet test Nagi.slnx -c Release
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export NAGI_CASE="$tmp/日本語 test.txt"
+printf 'test\n' > "$NAGI_CASE"
+cat > "$tmp/nvim" <<'WRAPPER'
+#!/bin/sh
+export NAGI_WRAPPED=1
+exec "${NAGI_DEFAULT_NVIM:-nvim}" "$@"
+WRAPPER
+chmod +x "$tmp/nvim"
+export NAGI_NVIM="$tmp/nvim"
+set -- -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$NAGI_CASE"
+nix run . -- "$@"

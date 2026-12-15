@@ -1,0 +1,52 @@
+using MessagePack;
+using Nagi.Neovim;
+
+static void Check(bool ok, string description)
+{
+    if (!ok) throw new InvalidOperationException(description);
+    Console.WriteLine($"PASS {description}");
+}
+
+int frames = 0;
+var grid = new Grid(_ => frames++);
+using var graphics = grid.Graphics;
+Check(grid.Tick() == Timeout.Infinite && frames == 0, "idle grid does not draw");
+
+// Feed actual linegrid wire events, split across notifications before flush.
+void Redraw(string name, params ReadOnlySpan<int> args)
+{
+    using var writer = new MessagePackWriter();
+    writer.WriteArrayHeader(1);
+    writer.WriteArrayHeader(2);
+    writer.WriteString(name);
+    writer.WriteArrayHeader(args.Length);
+    foreach (int value in args) writer.WriteInt32(value);
+    using var bytes = new MemoryStream();
+    writer.WriteTo(bytes);
+    var reader = new MessagePackReader(bytes.ToArray());
+    try { grid.Redraw(ref reader); }
+    finally { reader.Dispose(); }
+}
+
+Redraw("grid_resize", 1, 4, 3);
+Check(grid.Tick() == Timeout.Infinite && frames == 0, "resize waits for flush");
+Redraw("flush");
+grid.Tick();
+Check(frames == 1 && !grid.Dirty.Contains(true), "flush draws once and clears damage");
+
+grid[0].Fill(new("a", 1));
+grid[1].Fill(new("b", 2));
+grid[2].Fill(new("c", 3));
+grid.Scroll(0, 3, 1, 3, -1);
+Check(grid[0][1] == default && grid[1][1].Text == "a" && grid[2][1].Text == "b"
+    && grid[2][0].Text == "c" && grid[2][3].Text == "c", "overlapping downward scroll respects bounds");
+grid.Scroll(0, 3, 1, 3, 1);
+Check(grid[0][1].Text == "a" && grid[1][1].Text == "b" && grid[2][1] == default, "upward scroll clears exposed cells");
+
+grid.Background = 0x19a7d3;
+List<string> replies = [];
+graphics.Reply = replies.Add;
+graphics.Receive("\u001b]11;", grid);
+graphics.Receive("?\u001b", grid);
+graphics.Receive("\\\u001b[5n", grid);
+Check(replies is ["\u001b]11;rgb:19/a7/d3", "\u001b[0n"], "fragmented OSC and DSR replies");

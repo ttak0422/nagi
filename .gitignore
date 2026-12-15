@@ -1,0 +1,6 @@
+result
+.direnv/
+**/bin/
+**/obj/
+.tools/
+.agents/skills/
