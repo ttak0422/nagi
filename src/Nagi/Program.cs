@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Nagi.Configuration;
 using Nagi.Neovim;
 using Nagi.Rendering;
 
@@ -6,7 +7,7 @@ namespace Nagi;
 
 static unsafe class Program
 {
-    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background);
+    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless);
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -52,7 +53,10 @@ static unsafe class Program
         });
         try
         {
-            if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0) == 0) throw new IOException("Metal unavailable");
+            var settings = Settings.Load();
+            if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0,
+                    settings.Frame == WindowFrame.None ? 1 : 0) == 0)
+                throw new IOException("Metal unavailable");
             using var session = new Rpc(args, grid);
             rpc = session;
             grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);

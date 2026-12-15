@@ -1,3 +1,4 @@
+using Nagi.Configuration;
 using MessagePack;
 using Nagi.Neovim;
 
@@ -50,3 +51,26 @@ graphics.Receive("\u001b]11;", grid);
 graphics.Receive("?\u001b", grid);
 graphics.Receive("\\\u001b[5n", grid);
 Check(replies is ["\u001b]11;rgb:19/a7/d3", "\u001b[0n"], "fragmented OSC and DSR replies");
+
+var temp = Directory.CreateTempSubdirectory("nagi-settings-");
+try
+{
+    var path = Path.Combine(temp.FullName, "config.toml");
+    using var errors = new StringWriter();
+    Check(Settings.Load(path, errors).Frame == WindowFrame.Full && errors.ToString() == "", "missing config keeps native frame");
+    foreach (var (text, expected) in new[] {
+        ("# defaults", WindowFrame.Full), ("frame = 'full'", WindowFrame.Full),
+        ("frame = \"none\" # borderless", WindowFrame.None) })
+    {
+        File.WriteAllText(path, text);
+        Check(Settings.Load(path, errors).Frame == expected && errors.ToString() == "", text);
+    }
+    foreach (var value in new[] { "none", "'invalid'", "false" })
+    {
+        errors.GetStringBuilder().Clear();
+        File.WriteAllText(path, $"frame = {value}");
+        Check(Settings.Load(path, errors).Frame == WindowFrame.Full && errors.ToString().Contains(path),
+            $"invalid frame {value} warns and restores defaults");
+    }
+}
+finally { temp.Delete(recursive: true); }

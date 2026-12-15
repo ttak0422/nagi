@@ -5,6 +5,14 @@
 static void (*input)(const char *, int, int);
 static NSWindow *window;
 
+// An untitled NSWindow must explicitly opt into keyboard focus.
+@interface EditorWindow : NSWindow
+@end
+@implementation EditorWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+@end
+
 @interface Editor : NSView <NSWindowDelegate, NSApplicationDelegate>
 @end
 @implementation Editor
@@ -17,6 +25,14 @@ static NSWindow *window;
 - (void)windowDidResize:(NSNotification *)note {
     NSSize size = self.bounds.size;
     input(NULL, MAX(1, (int)size.width / CellW), MAX(1, (int)size.height / CellH));
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!(self.window.styleMask & NSWindowStyleMaskTitled) &&
+        (event.modifierFlags & NSEventModifierFlagCommand)) {
+        [self.window performWindowDragWithEvent:event];
+        return;
+    }
+    [super mouseDown:event];
 }
 - (void)keyDown:(NSEvent *)event {
     NSString *key = nil;
@@ -53,16 +69,19 @@ static NSWindow *window;
 }
 @end
 
-int openView(void (*callback)(const char *, int, int), int width, int height, int background) {
+int openView(void (*callback)(const char *, int, int), int width, int height, int background, int borderless) {
     [NSApplication sharedApplication];
     input = callback;
     CAMetalLayer *surface = createMetalSurface();
     if (!surface) return 0;
     [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
     NSRect frame = NSMakeRect(0,0,width*CellW,height*CellH);
-    window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled |
-      NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
-      backing:NSBackingStoreBuffered defer:NO];
+    NSWindowStyleMask style = NSWindowStyleMaskResizable;
+    if (!borderless)
+        style |= NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+    window = [[EditorWindow alloc] initWithContentRect:frame styleMask:style
+        backing:NSBackingStoreBuffered defer:NO];
+    if (borderless) window.hasShadow = NO;
     Editor *view = [[Editor alloc] initWithFrame:frame];
     view.layer = surface;
     view.wantsLayer = YES;

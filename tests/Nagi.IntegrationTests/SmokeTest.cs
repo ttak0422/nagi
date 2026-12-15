@@ -1,9 +1,12 @@
+using System.Runtime.InteropServices;
 using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
-sealed class SmokeTest
+sealed class SmokeTest(string mode)
 {
+    [DllImport("TextureProbe")] static extern int checkWindow(int borderless);
+
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
@@ -16,6 +19,8 @@ sealed class SmokeTest
         // Require a matching redraw before requesting the next edit.
         if (frames == 0)
         {
+            if (checkWindow(mode == "none" ? 1 : 0) == 0)
+                throw new IOException($"Window style, focus or resize failed for {mode}");
             frames++;
             rpc.Send("nvim_input", "i日<Esc>");
         }
@@ -50,6 +55,6 @@ sealed class SmokeTest
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine("GUI passed (55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

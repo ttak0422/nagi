@@ -10,7 +10,8 @@
       "nagi": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.1.1, )"
+          "MessagePack": "[4.1.1, )",
+          "Tomlyn": "[2.11.2, )"
         }
       },
       "MessagePack": {
@@ -21,6 +22,12 @@
         "dependencies": {
           "SerializerFoundation": "1.4.2"
         }
+      },
+      "Tomlyn": {
+        "type": "CentralTransitive",
+        "requested": "[2.11.2, )",
+        "resolved": "2.11.2",
+        "contentHash": "PRHucSDZJOz2Shuk65FC5SU4m2RnwaLo3shEdOXJv4vNdcSb7nK2JEkGTF1HtQhH0pqAOtq9tpFOiCXDj+giVg=="
       }
     },
     "net11.0/osx-arm64": {}
