@@ -75,6 +75,17 @@ try
         Check(Settings.Load(path, errors).Frame == expected && errors.ToString() == "",
             text.Length == 0 ? "empty config keeps defaults" : text.Replace('\n', ' '));
     }
+    File.WriteAllText(path, "frame = 'none'\n[window_padding]\ntop = 5\nright = 7");
+    var padded = Settings.Load(path, errors);
+    Check(padded.Frame == WindowFrame.None && padded.WindowPadding == new WindowPadding { Top = 5, Right = 7 }
+        && errors.ToString() == "", "missing padding sides default to zero");
+    foreach (var value in new[] { "-1", "'5'", "1.5" })
+    {
+        errors.GetStringBuilder().Clear();
+        File.WriteAllText(path, $"[window_padding]\nleft = {value}");
+        Check(Settings.Load(path, errors) == default && errors.ToString().Contains(path),
+            $"invalid padding {value} warns and restores defaults");
+    }
     foreach (var value in new[] { "none", "'invalid'", "'None'", "false", "1", "['none']" })
     {
         errors.GetStringBuilder().Clear();

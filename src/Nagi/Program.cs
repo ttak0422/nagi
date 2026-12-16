@@ -7,7 +7,8 @@ namespace Nagi;
 
 static unsafe class Program
 {
-    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless);
+    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless,
+        int top, int bottom, int right, int left);
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -54,8 +55,10 @@ static unsafe class Program
         try
         {
             var settings = Settings.Load();
+            var padding = settings.WindowPadding;
             if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0,
-                    settings.Frame == WindowFrame.None ? 1 : 0) == 0)
+                    settings.Frame == WindowFrame.None ? 1 : 0,
+                    padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
             using var session = new Rpc(args, grid);
             rpc = session;

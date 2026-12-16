@@ -1,9 +1,32 @@
+#import <QuartzCore/CATransaction.h>
 #import <AppKit/AppKit.h>
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
 
 static void (*input)(const char *, int, int);
 static NSWindow *window;
+static CAMetalLayer *surface;
+static NSEdgeInsets padding;
+
+static NSSize paddedSize(CGFloat width, CGFloat height) {
+    return NSMakeSize(width + padding.left + padding.right, height + padding.top + padding.bottom);
+}
+
+// The view uses a bottom-left origin. Keep the grid texture in its own coordinates.
+static void layoutSurface(NSSize size) {
+    CGFloat w = MAX(0, size.width - padding.left - padding.right);
+    CGFloat h = MAX(0, size.height - padding.top - padding.bottom);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
+    [CATransaction commit];
+}
+
+static void resizeGrid(void) {
+    layoutSurface(window.contentView.bounds.size);
+    NSSize size = surface.bounds.size;
+    input(NULL, MAX(1, (int)size.width / CellW), MAX(1, (int)size.height / CellH));
+}
 
 // An untitled NSWindow must explicitly opt into keyboard focus.
 @interface EditorWindow : NSWindow
@@ -23,8 +46,7 @@ static NSWindow *window;
     return NSTerminateCancel;
 }
 - (void)windowDidResize:(NSNotification *)note {
-    NSSize size = self.bounds.size;
-    input(NULL, MAX(1, (int)size.width / CellW), MAX(1, (int)size.height / CellH));
+    resizeGrid();
 }
 - (void)mouseDown:(NSEvent *)event {
     if (!(self.window.styleMask & NSWindowStyleMaskTitled) &&
@@ -69,13 +91,16 @@ static NSWindow *window;
 }
 @end
 
-int openView(void (*callback)(const char *, int, int), int width, int height, int background, int borderless) {
+int openView(void (*callback)(const char *, int, int), int width, int height, int background, int borderless,
+             int top, int bottom, int right, int left) {
     [NSApplication sharedApplication];
     input = callback;
-    CAMetalLayer *surface = createMetalSurface();
+    surface = createMetalSurface();
     if (!surface) return 0;
     [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
-    NSRect frame = NSMakeRect(0,0,width*CellW,height*CellH);
+    padding = NSEdgeInsetsMake(top/(CGFloat)Scale, left/(CGFloat)Scale,
+                               bottom/(CGFloat)Scale, right/(CGFloat)Scale);
+    NSRect frame = {NSZeroPoint, paddedSize(width*CellW,height*CellH)};
     NSWindowStyleMask style = NSWindowStyleMaskResizable;
     if (!borderless)
         style |= NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
@@ -83,11 +108,13 @@ int openView(void (*callback)(const char *, int, int), int width, int height, in
         backing:NSBackingStoreBuffered defer:NO];
     if (borderless) window.hasShadow = NO;
     Editor *view = [[Editor alloc] initWithFrame:frame];
-    view.layer = surface;
+    view.layer = [CALayer layer];
+    [view.layer addSublayer:surface];
+    layoutSurface(frame.size);
     view.wantsLayer = YES;
     window.title = @"Nagi";
     window.contentView = view;
-    window.contentMinSize = NSMakeSize(300,168);
+    window.contentMinSize = paddedSize(300,168);
     window.contentResizeIncrements = NSMakeSize(CellW,CellH);
     [window center];
     [window makeFirstResponder:view];
@@ -104,8 +131,16 @@ void updateCellSize(int width, int height) {
     CellW = width;
     CellH = height;
     window.contentResizeIncrements = NSMakeSize(width, height);
-    NSSize size = window.contentView.bounds.size;
-    input(NULL, MAX(1, (int)size.width / width), MAX(1, (int)size.height / height));
+    // Keep fractional cells from appearing as extra right/bottom padding.
+    if (!NSEdgeInsetsEqual(padding, NSEdgeInsetsZero) && !window.isZoomed &&
+        !(window.styleMask & NSWindowStyleMaskFullScreen)) {
+        NSSize size = surface.bounds.size;
+        NSSize snapped = paddedSize(floor(size.width/width)*width, floor(size.height/height)*height);
+        if (snapped.width >= window.contentMinSize.width && snapped.height >= window.contentMinSize.height &&
+            !NSEqualSizes(snapped, window.contentView.bounds.size))
+            [window setContentSize:snapped];
+    }
+    resizeGrid();
 }
 
 void runView(void) { @autoreleasepool { [NSApp run]; } }

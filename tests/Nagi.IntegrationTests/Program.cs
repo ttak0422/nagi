@@ -9,7 +9,14 @@ if (args.Length == 0)
         var fallback = temp.CreateSubdirectory(".config/nagi");
         var custom = temp.CreateSubdirectory("custom");
         var config = custom.CreateSubdirectory("nagi");
-        File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), "frame = 'none'");
+        File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """
+            frame = 'none'
+            [window_padding]
+            top = 3
+            bottom = 7
+            right = 9
+            left = 5
+            """);
         File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
         foreach (var mode in new[] { "full", "none" })
         {

@@ -8,7 +8,7 @@ static unsafe class FrameRenderer
 {
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
     [DllImport("MacView")] static extern void upload(int row);
-    [DllImport("MacView")] static extern int present();
+    [DllImport("MacView")] static extern int present(int background);
     [DllImport("MacView")] static extern void frame(delegate* unmanaged<void> draw);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size);
@@ -66,7 +66,7 @@ static unsafe class FrameRenderer
                 grid.Graphics.Paint(grid, y, line);
                 upload(y);
             }
-            if (present() == 0) throw new IOException("Metal presentation failed");
+            if (present(grid.Background) == 0) throw new IOException("Metal presentation failed");
         }
         catch (Exception ex) { failure = ex; }
     }

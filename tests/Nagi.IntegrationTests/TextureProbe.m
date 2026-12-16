@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import "Rendering/Canvas.h"
 
 static int probeWidth, probeHeight;
@@ -20,6 +21,16 @@ int cellPixel(id<MTLTexture> texture, int x, int y) {
     return pixel & 0xffffff;
 }
 
+static BOOL checkInsets(NSView *view, BOOL padded) {
+    CALayer *surface = view.layer.sublayers.firstObject;
+    if (!surface || !view.layer.backgroundColor) return NO;
+    CGRect rect = surface.frame;
+    return CGRectGetMinX(rect)*Scale == (padded ? 5 : 0)
+        && CGRectGetMinY(rect)*Scale == (padded ? 7 : 0)
+        && (view.bounds.size.width-CGRectGetMaxX(rect))*Scale == (padded ? 9 : 0)
+        && (view.bounds.size.height-CGRectGetMaxY(rect))*Scale == (padded ? 3 : 0);
+}
+
 int checkWindow(int borderless, NSFont *font) {
     __block int ok = 0;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -38,9 +49,10 @@ int checkWindow(int borderless, NSFont *font) {
                 if (![font.familyName isEqualToString:expected] || font.pointSize != 15) return;
                 if (probeWidth != ceil([@"M" sizeWithAttributes:@{NSFontAttributeName:font}].width)) return;
             }
+            if (!checkInsets(window.contentView,borderless)) return;
             NSSize original = window.contentView.bounds.size;
             [window setContentSize:NSMakeSize(original.width + probeWidth, original.height + probeHeight)];
-            ok = window.contentView.bounds.size.width > original.width;
+            ok = window.contentView.bounds.size.width > original.width && checkInsets(window.contentView,borderless);
             [window setContentSize:original];
             return;
         }

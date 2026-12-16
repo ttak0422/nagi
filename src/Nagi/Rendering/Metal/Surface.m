@@ -1,3 +1,4 @@
+#import <QuartzCore/CATransaction.h>
 #import "Surface.h"
 #import "Rendering/Canvas.h"
 #import <Metal/Metal.h>
@@ -49,9 +50,20 @@ void upload(int row) {
         withBytes:(char *)CGBitmapContextGetData(canvas)+stride*y bytesPerRow:stride];
 }
 
-int present(void) {
+int present(int background) {
+    static int lastBackground = -1;
     __block id<MTLCommandBuffer> cmd;
     dispatch_sync(dispatch_get_main_queue(), ^{
+        if (background != lastBackground) {
+            CGColorRef color = CGColorCreateSRGB(((background>>16)&255)/255.,
+                ((background>>8)&255)/255., (background&255)/255., 1);
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            surface.superlayer.backgroundColor = color;
+            [CATransaction commit];
+            CGColorRelease(color);
+            lastBackground = background;
+        }
         surface.drawableSize = CGSizeMake(texture.width,texture.height);
         id<CAMetalDrawable> drawable = [surface nextDrawable];
         if (!drawable) return;
