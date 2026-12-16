@@ -3,7 +3,7 @@
 #import "Rendering/Canvas.h"
 
 int CellW = 10, CellH = 21;
-static int baseline = 5;
+static CGFloat baseline = 5;
 static NSCache<NSString *, id> *lines;
 static id ascii[4][128];
 static NSFont *fonts[4];
@@ -23,11 +23,11 @@ int setGuiFont(const char *family, double size) {
         fonts[2] = [manager convertFont:regular toHaveTrait:NSItalicFontMask];
         fonts[3] = [manager convertFont:fonts[1] toHaveTrait:NSItalicFontMask];
         int width = ceil([@"M" sizeWithAttributes:@{NSFontAttributeName:regular}].width);
-        int ascent = ceil(regular.ascender);
-        int descent = ceil(-regular.descender);
-        int height = ascent + descent + MAX(0, (int)ceil(regular.leading));
+        CGFloat ascent = regular.ascender;
+        CGFloat descent = -regular.descender;
+        int height = ceil(ascent + descent + MAX(0, regular.leading));
         BOOL useDefault = [regular.familyName isEqualToString:@"Menlo"] && size == 16;
-        baseline = useDefault ? 5 : descent + (height - ascent - descent)/2;
+        baseline = useDefault ? 5 : descent + (height - ascent - descent) / 2;
         updateCellSize(useDefault ? 10 : MAX(1, width), useDefault ? 21 : MAX(1, height));
         applied = YES;
     });
