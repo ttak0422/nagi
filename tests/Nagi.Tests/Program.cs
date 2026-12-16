@@ -66,13 +66,16 @@ try
     using var errors = new StringWriter();
     Check(Settings.Load(path, errors).Frame == WindowFrame.Full && errors.ToString() == "", "missing config keeps native frame");
     foreach (var (text, expected) in new[] {
-        ("# defaults", WindowFrame.Full), ("frame = 'full'", WindowFrame.Full),
+        ("", WindowFrame.Full), ("# defaults", WindowFrame.Full),
+        ("Frame = 'none'", WindowFrame.Full), ("future = 1\nframe = 'none'", WindowFrame.None),
+        ("frame = 'full'", WindowFrame.Full),
         ("frame = \"none\" # borderless", WindowFrame.None) })
     {
         File.WriteAllText(path, text);
-        Check(Settings.Load(path, errors).Frame == expected && errors.ToString() == "", text);
+        Check(Settings.Load(path, errors).Frame == expected && errors.ToString() == "",
+            text.Length == 0 ? "empty config keeps defaults" : text.Replace('\n', ' '));
     }
-    foreach (var value in new[] { "none", "'invalid'", "false" })
+    foreach (var value in new[] { "none", "'invalid'", "'None'", "false", "1", "['none']" })
     {
         errors.GetStringBuilder().Clear();
         File.WriteAllText(path, $"frame = {value}");

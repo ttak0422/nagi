@@ -4,6 +4,7 @@
     <LangVersion>15.0</LangVersion>
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <TomlynIsReflectionEnabledByDefault>false</TomlynIsReflectionEnabledByDefault>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

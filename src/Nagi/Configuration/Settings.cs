@@ -1,9 +1,18 @@
 using Tomlyn;
-using Tomlyn.Model;
+using Tomlyn.Serialization;
 
 namespace Nagi.Configuration;
 
 enum WindowFrame { Full, None }
+
+[TomlSerializable(typeof(ConfigFile))]
+internal partial class ConfigContext : TomlSerializerContext;
+
+sealed class ConfigFile
+{
+    [TomlPropertyName("frame")]
+    public string? Frame { get; init; }
+}
 
 readonly record struct Settings(WindowFrame Frame)
 {
@@ -23,12 +32,11 @@ readonly record struct Settings(WindowFrame Frame)
     {
         try
         {
-            var table = TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path));
-            if (table == null || !table.TryGetValue("frame", out var frame)) return default;
-            return frame switch
+            var config = TomlSerializer.Deserialize(File.ReadAllText(path), ConfigContext.Default.ConfigFile);
+            return config?.Frame switch
             {
                 "none" => new(WindowFrame.None),
-                "full" => new(WindowFrame.Full),
+                null or "full" => new(WindowFrame.Full),
                 _ => throw new FormatException("frame must be \"full\" or \"none\"")
             };
         }
