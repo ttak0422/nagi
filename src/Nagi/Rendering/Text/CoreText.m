@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #import "Rendering/Canvas.h"
+#import "BoxDrawing.h"
 
 int CellW = 10, CellH = 21;
 static CGFloat baseline = 5;
@@ -89,6 +90,10 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text) {
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
         if (c.flags & 4) CGContextFillRect(canvas,CGRectMake(box.origin.x,bottom+2,box.size.width,1));
         if (!c.length) continue;
+        if (c.length == 1 && text[0] >= 0x2500 && drawBoxCharacter(canvas,box,text[0])) {
+            text++;
+            continue;
+        }
         CGContextSaveGState(canvas);
         id line = glyphLine(text,c.length,c.flags & 3);
         if (c.iconColumns) box.size.width = c.iconColumns * CellW;

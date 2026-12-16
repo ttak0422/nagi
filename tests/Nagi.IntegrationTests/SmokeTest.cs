@@ -29,6 +29,12 @@ sealed class SmokeTest(string mode)
         }
         else if (frames == -1 && g.Width == 80 && g.Height == 24)
         {
+            frames = -4;
+            rpc.Send("nvim_command", "call setline(1, ['  │║█', '──┤║█', '  │║█', 'cursor']) | normal! G");
+        }
+        else if (frames == -4 && g[1][2].Text == "┤" && g.Y == 3)
+        {
+            GraphicsCheck.CheckLines();
             frames = -2;
             rpc.Send("nvim_command", "call setline(1, map(range(1, 100), 'string(v:val)')) | normal! Gzt");
         }

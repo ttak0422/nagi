@@ -47,3 +47,23 @@ int checkWindow(int borderless, NSFont *font) {
     });
     return ok;
 }
+
+// Read the three rows around a T junction, including both cell boundaries.
+int continuousLines(id<MTLTexture> texture) {
+    int w = probeWidth*Scale, h = probeHeight*Scale;
+    uint32_t pixels[3*h][5*w];
+    [texture getBytes:pixels bytesPerRow:5*w*4
+        fromRegion:MTLRegionMake2D(0,0,5*w,3*h) mipmapLevel:0];
+    uint32_t bg = pixels[0][0], fg = pixels[0][4*w];
+    if (bg == fg) return 0;
+    for (int y=0; y<3*h; y++) {
+        if (pixels[y][2*w+w/2] != fg || pixels[y][3*w+w/2] != bg) return 0;
+        int strokes = 0;
+        for (int x=3*w; x<4*w; x++)
+            if (pixels[y][x] == fg && pixels[y][x-1] != fg) strokes++;
+        if (strokes != 2) return 0;
+        for (int x=4*w; x<5*w; x++) if (pixels[y][x] != fg) return 0;
+    }
+    for (int x=0; x<=2*w+w/2; x++) if (pixels[h+h/2][x] != fg) return 0;
+    return 1;
+}

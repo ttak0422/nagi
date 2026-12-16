@@ -10,6 +10,14 @@ sealed class GraphicsCheck
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern int hasInk(nint texture);
 
+    [DllImport("TextureProbe")] static extern int continuousLines(nint texture);
+
+    public static void CheckLines()
+    {
+        if (continuousLines(currentTexture()) == 0)
+            throw new IOException("Broken line, junction, double stroke or full block");
+    }
+
     public static bool HasInk() => hasInk(currentTexture()) != 0;
     static int Pixel(int x, int y) => cellPixel(currentTexture(), x, y);
 
