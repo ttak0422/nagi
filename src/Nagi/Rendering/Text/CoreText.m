@@ -43,7 +43,7 @@ static void color(CGContextRef canvas, int rgb) {
     CGContextSetRGBFillColor(canvas, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
 }
 // Layout matches RowRenderer.DrawCell. The UTF-16 data is borrowed for this call only.
-typedef struct { int width, fg, bg, flags, length; } DrawCell;
+typedef struct { int width, fg, bg, flags, length, iconColumns; } DrawCell;
 
 static id glyphLine(const unichar *chars, int length, int style) {
     BOOL simple = length == 1 && chars[0] < 128;
@@ -90,9 +90,26 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text) {
         if (c.flags & 4) CGContextFillRect(canvas,CGRectMake(box.origin.x,bottom+2,box.size.width,1));
         if (!c.length) continue;
         CGContextSaveGState(canvas);
+        id line = glyphLine(text,c.length,c.flags & 3);
+        if (c.iconColumns) box.size.width = c.iconColumns * CellW;
         CGContextClipToRect(canvas,box);
-        CGContextSetTextPosition(canvas,box.origin.x,bottom+baseline);
-        CTLineDraw((__bridge CTLineRef)glyphLine(text,c.length,c.flags & 3),canvas);
+        CGFloat left = box.origin.x, originY = bottom + baseline;
+        if (c.iconColumns) {
+            CGRect ink = CTLineGetBoundsWithOptions((__bridge CTLineRef)line, kCTLineBoundsUseGlyphPathBounds);
+            if (!CGRectIsEmpty(ink)) {
+                if (ink.size.width > box.size.width) {
+                    CGFloat scale = box.size.width / ink.size.width;
+                    CGContextTranslateCTM(canvas,left,CGRectGetMidY(box));
+                    CGContextScaleCTM(canvas,scale,scale);
+                    left = -CGRectGetMinX(ink);
+                    originY = -CGRectGetMidY(ink);
+                } else {
+                    left -= MIN(0, CGRectGetMinX(ink)) + MAX(0, CGRectGetMaxX(ink) - box.size.width);
+                }
+            }
+        }
+        CGContextSetTextPosition(canvas,left,originY);
+        CTLineDraw((__bridge CTLineRef)line,canvas);
         CGContextRestoreGState(canvas);
         text += c.length;
     }

@@ -1,3 +1,4 @@
+using Nagi.Rendering.Text;
 using Nagi.Configuration;
 using MessagePack;
 using Nagi.Neovim;
@@ -7,6 +8,12 @@ static void Check(bool ok, string description)
     if (!ok) throw new InvalidOperationException(description);
     Console.WriteLine($"PASS {description}");
 }
+
+Check(RowRenderer.IconColumns("\uE615", true) == 2 && RowRenderer.IconColumns("\U000F0219", true) == 2,
+    "icons in both private-use ranges can use a spare column");
+Check(RowRenderer.IconColumns("\uE615", false) == 1, "icon fits one column when space is unavailable");
+Check(RowRenderer.IconColumns("\uE0B0", true) == 0 && RowRenderer.IconColumns("│", true) == 0,
+    "separators keep their original shape");
 
 int frames = 0;
 var grid = new Grid(_ => frames++);

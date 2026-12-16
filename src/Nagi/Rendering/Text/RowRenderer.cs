@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Nagi.Neovim;
 using Nagi.Kitty;
 
@@ -10,7 +11,7 @@ sealed class RowRenderer
     [StructLayout(LayoutKind.Sequential)]
     struct DrawCell
     {
-        public int Width, Foreground, Background, Flags, Length;
+        public int Width, Foreground, Background, Flags, Length, IconColumns;
     }
 
     [DllImport("MacView")]
@@ -18,6 +19,21 @@ sealed class RowRenderer
 
     DrawCell[] cells = [];
     char[] text = [];
+
+    // A private-use icon can borrow a following space without moving the grid.
+    // Separators meet at cell edges and must keep their original dimensions.
+    internal static int IconColumns(ReadOnlySpan<char> glyph, bool canBorrowSpace)
+    {
+        if (Rune.DecodeFromUtf16(glyph, out var rune, out _) != System.Buffers.OperationStatus.Done)
+            return 0;
+        return rune.Value switch
+        {
+            >= 0xE0A0 and <= 0xE0D7 => 0,
+            >= 0xE000 and <= 0xF8FF or >= 0xF0000 and <= 0xFFFFD or >= 0x100000 and <= 0x10FFFD
+                => canBorrowSpace ? 2 : 1,
+            _ => 0
+        };
+    }
 
     public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line)
     {
@@ -31,6 +47,10 @@ sealed class RowRenderer
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, y == grid.Y && x == grid.X);
             var glyph = cell.Text.AsSpan();
+            dst.IconColumns = dst.Width == 1 && !glyph.IsEmpty && glyph[0] >= '\uDB80'
+                ? IconColumns(glyph, x+1 < line.Length && line[x+1].Text == " " &&
+                    (y != grid.Y || (grid.X != x && grid.X != x+1)))
+                : 0;
             if (glyph.IsEmpty || (glyph.Length == 1 && glyph[0] == ' ') ||
                 (glyph.Length >= 2 && KittyGraphics.Placeholder(cell.Text)))
             {
