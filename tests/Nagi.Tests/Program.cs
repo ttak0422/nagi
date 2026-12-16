@@ -42,6 +42,15 @@ Redraw("flush");
 grid.Tick();
 Check(frames == 1 && !grid.Dirty.Contains(true), "flush draws once and clears damage");
 
+grid.SetFontSize(16.5);
+Check(frames == 2 && grid.FontSizeOverride == 16.5, "font zoom redraws the grid without a new editor event");
+grid.SetFontSize(16.5);
+grid.SetFontSize(null);
+grid.SetFontSize(0);
+grid.SetFontSize(double.NaN);
+grid.Tick();
+Check(frames == 3 && grid.FontSizeOverride is null, "reset restores the base size and invalid sizes do not redraw");
+
 grid[0].Fill(new("a", 1));
 grid[1].Fill(new("b", 2));
 grid[2].Fill(new("c", 3));

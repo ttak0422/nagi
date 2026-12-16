@@ -11,15 +11,18 @@ static unsafe class FrameRenderer
     [DllImport("MacView")] static extern int present(int background);
     [DllImport("MacView")] static extern void frame(delegate* unmanaged<void> draw);
 
-    [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size);
+    [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
     static string requestedFont = "";
+    static double? requestedSize;
 
-    static void UpdateFont(string value)
+    static void UpdateFont(string value, double? points)
     {
+        int snapWindow = requestedFont != value ? 1 : 0;
         requestedFont = value;
+        requestedSize = points;
         if (value == "")
         {
-            setGuiFont("", 16);
+            setGuiFont("", points ?? 16, snapWindow);
             return;
         }
         foreach (var candidate in value.AsSpan().Split(','))
@@ -33,7 +36,7 @@ static unsafe class FrameRenderer
                     System.Globalization.CultureInfo.InvariantCulture, out size) || !(size is >= 1 and <= 128)) continue;
                 spec = spec[..separator];
             }
-            if (!spec.IsEmpty && setGuiFont(spec.ToString(), size) != 0) return;
+            if (!spec.IsEmpty && setGuiFont(spec.ToString(), points ?? size, snapWindow) != 0) return;
         }
         Console.Error.WriteLine($"Nagi: cannot apply guifont '{value}', keeping current font");
     }
@@ -56,7 +59,8 @@ static unsafe class FrameRenderer
     {
         try
         {
-            if (grid.GuiFont != requestedFont) UpdateFont(grid.GuiFont);
+            if (grid.GuiFont != requestedFont || grid.FontSizeOverride != requestedSize)
+                UpdateFont(grid.GuiFont, grid.FontSizeOverride);
             if (beginFrame(grid.Width,grid.Height) == 0) throw new IOException("Failed to allocate Metal texture");
             for (int y = 0; y < grid.Height; y++)
             {

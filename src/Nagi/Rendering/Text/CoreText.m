@@ -12,7 +12,7 @@ static NSFont *fonts[4];
 // Borrowed until the next guifont update.
 void *currentFont(void) { return (__bridge void *)fonts[0]; }
 
-int setGuiFont(const char *family, double size) {
+int setGuiFont(const char *family, double size, int snapWindow) {
     __block BOOL applied = NO;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSString *name = *family ? [NSString stringWithUTF8String:family] : @"Menlo";
@@ -29,7 +29,7 @@ int setGuiFont(const char *family, double size) {
         int height = ceil(ascent + descent + MAX(0, regular.leading));
         BOOL useDefault = [regular.familyName isEqualToString:@"Menlo"] && size == 16;
         baseline = useDefault ? 5 : descent + (height - ascent - descent) / 2;
-        updateCellSize(useDefault ? 10 : MAX(1, width), useDefault ? 21 : MAX(1, height));
+        updateCellSize(useDefault ? 10 : MAX(1, width), useDefault ? 21 : MAX(1, height), snapWindow);
         applied = YES;
     });
     if (applied) {

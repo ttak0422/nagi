@@ -8,6 +8,7 @@ sealed class SmokeTest(string mode)
     [DllImport("MacView")] static extern nint currentFont();
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
+    [DllImport("TextureProbe")] static extern double pointSize(nint font);
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
@@ -24,7 +25,21 @@ sealed class SmokeTest(string mode)
                 return; // The initial UI flush can precede --cmd.
             if (checkWindow(mode == "none" ? 1 : 0, currentFont()) == 0)
                 throw new IOException($"Font, window style, focus or resize failed for {mode}");
-            frames++;
+            frames = -5;
+            rpc.Send("nvim_command", "lua nagi.set_font_size(0, 18)");
+        }
+        else if (frames == -5 && g.FontSizeOverride == 18)
+        {
+            if (pointSize(currentFont()) != 18)
+                throw new IOException("Font enlargement failed");
+            frames = -6;
+            rpc.Send("nvim_command", "lua nagi.set_font_size(0, nil)");
+        }
+        else if (frames == -6 && g.FontSizeOverride is null)
+        {
+            if (pointSize(currentFont()) != (mode == "none" ? 15 : 16))
+                throw new IOException("Font scale did not return to its base size");
+            frames = 1;
             rpc.Send("nvim_input", "i日<Esc>");
         }
         else if (frames == -1 && g.Width == 80 && g.Height == 24)

@@ -16,6 +16,17 @@ sealed class Grid(Action<Grid> present)
     public Span<Cell> this[int row] => Cells.AsSpan(row * Width, Width);
     public bool[] Dirty = [];
     public string GuiFont { get; private set; } = "";
+    public double? FontSizeOverride { get; private set; }
+
+    public void SetFontSize(double? points)
+    {
+        if (points is double size && !(size is >= 1 and <= 128)) return;
+        if (points == FontSizeOverride) return;
+        FontSizeOverride = points;
+        Array.Fill(Dirty, true);
+        if (!updating) Flush();
+    }
+
     public int Background = 0x181818;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();

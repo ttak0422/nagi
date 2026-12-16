@@ -31,6 +31,8 @@ static BOOL checkInsets(NSView *view, BOOL padded) {
         && (view.bounds.size.height-CGRectGetMaxY(rect))*Scale == (padded ? 3 : 0);
 }
 
+double pointSize(NSFont *font) { return font.pointSize; }
+
 int checkWindow(int borderless, NSFont *font) {
     __block int ok = 0;
     dispatch_sync(dispatch_get_main_queue(), ^{

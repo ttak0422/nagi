@@ -81,7 +81,10 @@ static void resizeGrid(void) {
     }
     BOOL ctrl = mods & NSEventModifierFlagControl;
     NSString *text;
-    if (key || ctrl) {
+    // Shift may already be encoded in a printable symbol, e.g. Ctrl+Shift+=.
+    if (ctrl && ([raw isEqual:@"+"] || [raw isEqual:@"="] || [raw isEqual:@"-"])) {
+        text = [NSString stringWithFormat:@"<C-%@>",raw];
+    } else if (key || ctrl) {
         text = [NSString stringWithFormat:@"<%@%@%@>", ctrl ? @"C-" : @"",
                 mods & NSEventModifierFlagShift ? @"S-" : @"", key ?: raw];
     } else {
@@ -126,13 +129,13 @@ int openView(void (*callback)(const char *, int, int), int width, int height, in
 }
 
 // Called synchronously on the main thread between frames.
-void updateCellSize(int width, int height) {
+void updateCellSize(int width, int height, int snapWindow) {
     if (width == CellW && height == CellH) return;
     CellW = width;
     CellH = height;
     window.contentResizeIncrements = NSMakeSize(width, height);
     // Keep fractional cells from appearing as extra right/bottom padding.
-    if (!NSEdgeInsetsEqual(padding, NSEdgeInsetsZero) && !window.isZoomed &&
+    if (snapWindow && !NSEdgeInsetsEqual(padding, NSEdgeInsetsZero) && !window.isZoomed &&
         !(window.styleMask & NSWindowStyleMaskFullScreen)) {
         NSSize size = surface.bounds.size;
         NSSize snapped = paddedSize(floor(size.width/width)*width, floor(size.height/height)*height);

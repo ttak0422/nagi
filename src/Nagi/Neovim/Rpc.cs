@@ -23,7 +23,27 @@ sealed class Rpc : IDisposable
         };
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
-        start.ArgumentList.Add("lua vim.g.nagi = true");
+        // The embedded editor uses channel 1 for its parent over stdio.
+        start.ArgumentList.Add("""
+            lua vim.g.nagi = true
+            local override
+            local function check_window(win)
+              assert(win == 0 or win == vim.api.nvim_get_current_win(),
+                "only the current window is supported on a shared grid")
+            end
+            _G.nagi = {}
+            function nagi.get_font_size(win)
+              check_window(win)
+              return override or tonumber(vim.o.guifont:match("^[^,]-:h([%d.]+)")) or 16
+            end
+            function nagi.set_font_size(win, size)
+              check_window(win)
+              assert(size == nil or (type(size) == "number" and size >= 1 and size <= 128),
+                "font size must be between 1 and 128 points or nil")
+              vim.rpcnotify(1, "nagi_set_font_size", size or vim.NIL)
+              override = size
+            end
+            """);
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }
@@ -108,7 +128,18 @@ sealed class Rpc : IDisposable
         try
         {
             int size = r.ReadArrayHeader(), kind = r.ReadInt32();
-            if (kind == 2 && size == 3 && r.ReadString() == "redraw") grid.Redraw(ref r);
+            if (kind == 2 && size == 3)
+            {
+                switch (r.ReadString())
+                {
+                    case "redraw": grid.Redraw(ref r); break;
+                    case "nagi_set_font_size" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
+                        if (r.TryReadNil()) grid.SetFontSize(null);
+                        else if (r.NextMessagePackType is MessagePackType.Float or MessagePackType.Integer)
+                            grid.SetFontSize(r.ReadDouble());
+                        break;
+                }
+            }
             else if (kind == 1 && size == 4)
             {
                 int id = r.ReadInt32();
