@@ -1,7 +1,9 @@
 #pragma once
 #import <CoreGraphics/CoreGraphics.h>
 
-enum { CellW = 10, CellH = 21, Scale = 2 };
+enum { Scale = 2 };
+extern int CellW, CellH;
+void updateCellSize(int width, int height);
 
 // Borrowed by the text and image passes on the RPC reader thread.
 typedef struct {

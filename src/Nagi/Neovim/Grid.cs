@@ -15,6 +15,7 @@ sealed class Grid(Action<Grid> present)
     public Cell[] Cells = [];
     public Span<Cell> this[int row] => Cells.AsSpan(row * Width, Width);
     public bool[] Dirty = [];
+    public string GuiFont { get; private set; } = "";
     public int Background = 0x181818;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
@@ -56,6 +57,19 @@ sealed class Grid(Action<Grid> present)
                 updating = true;
                 switch (name)
                 {
+                    case "option_set":
+                        if (r.ReadString() == "guifont")
+                        {
+                            var font = r.ReadString() ?? "";
+                            if (font != GuiFont)
+                            {
+                                GuiFont = font;
+                                Array.Fill(Dirty, true);
+                            }
+                            n--;
+                        }
+                        n--;
+                        break;
                     case "ui_send":
                         Graphics.Receive(r.ReadString() ?? "", this);
                         n--;

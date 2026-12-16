@@ -36,6 +36,9 @@ using var timeout = new Timer(_ =>
     Console.Error.WriteLine($"Smoke test stalled at {smoke.Status}");
     Environment.Exit(1);
 }, null, 15000, Timeout.Infinite);
-int status = Nagi.Program.Run(["--clean", "-n", "-i", "NONE"], smoke.Advance, background: true);
+string[] options = ["--clean", "-n", "-i", "NONE"];
+if (args[0] == "none")
+    options = [.. options, "--cmd", "lua vim.o.guifont = 'PlemolJP Console NF:h15,Menlo:h15'"];
+int status = Nagi.Program.Run(options, smoke.Advance, background: true);
 if (status == 0) smoke.Verify();
 return status;

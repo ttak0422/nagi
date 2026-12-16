@@ -2,7 +2,42 @@
 #import <CoreText/CoreText.h>
 #import "Rendering/Canvas.h"
 
+int CellW = 10, CellH = 21;
+static int baseline = 5;
 static NSCache<NSString *, id> *lines;
+static id ascii[4][128];
+static NSFont *fonts[4];
+
+// Borrowed until the next guifont update.
+void *currentFont(void) { return (__bridge void *)fonts[0]; }
+
+int setGuiFont(const char *family, double size) {
+    __block BOOL applied = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSString *name = *family ? [NSString stringWithUTF8String:family] : @"Menlo";
+        NSFontManager *manager = NSFontManager.sharedFontManager;
+        NSFont *regular = [manager fontWithFamily:name traits:0 weight:5 size:size];
+        if (!regular || [regular.familyName caseInsensitiveCompare:name] != NSOrderedSame) return;
+        fonts[0] = regular;
+        fonts[1] = [manager convertFont:regular toHaveTrait:NSBoldFontMask];
+        fonts[2] = [manager convertFont:regular toHaveTrait:NSItalicFontMask];
+        fonts[3] = [manager convertFont:fonts[1] toHaveTrait:NSItalicFontMask];
+        int width = ceil([@"M" sizeWithAttributes:@{NSFontAttributeName:regular}].width);
+        int ascent = ceil(regular.ascender);
+        int descent = ceil(-regular.descender);
+        int height = ascent + descent + MAX(0, (int)ceil(regular.leading));
+        BOOL useDefault = [regular.familyName isEqualToString:@"Menlo"] && size == 16;
+        baseline = useDefault ? 5 : descent + (height - ascent - descent)/2;
+        updateCellSize(useDefault ? 10 : MAX(1, width), useDefault ? 21 : MAX(1, height));
+        applied = YES;
+    });
+    if (applied) {
+        [lines removeAllObjects];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 128; j++) ascii[i][j] = nil;
+    }
+    return applied;
+}
 
 static void color(CGContextRef canvas, int rgb) {
     CGContextSetRGBFillColor(canvas, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
@@ -11,7 +46,6 @@ static void color(CGContextRef canvas, int rgb) {
 typedef struct { int width, fg, bg, flags, length; } DrawCell;
 
 static id glyphLine(const unichar *chars, int length, int style) {
-    static id ascii[4][128];
     BOOL simple = length == 1 && chars[0] < 128;
     if (simple && ascii[style][chars[0]]) return ascii[style][chars[0]];
 
@@ -23,8 +57,9 @@ static id glyphLine(const unichar *chars, int length, int style) {
     NSString *key = simple ? nil : [NSString stringWithFormat:@"%d%@",style,text];
     id line = simple ? nil : [lines objectForKey:key];
     if (!line) {
-        NSString *font = (@[@"Menlo",@"Menlo-Bold",@"Menlo-Italic",@"Menlo-BoldItalic"])[style];
-        NSDictionary *attrs = @{NSFontAttributeName:[NSFont fontWithName:font size:16],
+        NSFont *font = fonts[style] ?: [NSFont fontWithName:
+            (@[@"Menlo",@"Menlo-Bold",@"Menlo-Italic",@"Menlo-BoldItalic"])[style] size:16];
+        NSDictionary *attrs = @{NSFontAttributeName:font,
             (__bridge NSString *)kCTForegroundColorFromContextAttributeName:@YES};
         NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:attrs];
         line = CFBridgingRelease(CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s));
@@ -56,7 +91,7 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text) {
         if (!c.length) continue;
         CGContextSaveGState(canvas);
         CGContextClipToRect(canvas,box);
-        CGContextSetTextPosition(canvas,box.origin.x,bottom+5);
+        CGContextSetTextPosition(canvas,box.origin.x,bottom+baseline);
         CTLineDraw((__bridge CTLineRef)glyphLine(text,c.length,c.flags & 3),canvas);
         CGContextRestoreGState(canvas);
         text += c.length;

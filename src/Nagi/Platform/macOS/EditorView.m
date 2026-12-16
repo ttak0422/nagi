@@ -98,6 +98,16 @@ int openView(void (*callback)(const char *, int, int), int width, int height, in
     return 1;
 }
 
+// Called synchronously on the main thread between frames.
+void updateCellSize(int width, int height) {
+    if (width == CellW && height == CellH) return;
+    CellW = width;
+    CellH = height;
+    window.contentResizeIncrements = NSMakeSize(width, height);
+    NSSize size = window.contentView.bounds.size;
+    input(NULL, MAX(1, (int)size.width / width), MAX(1, (int)size.height / height));
+}
+
 void runView(void) { @autoreleasepool { [NSApp run]; } }
 void stopView(void) {
     dispatch_async(dispatch_get_main_queue(), ^{

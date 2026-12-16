@@ -5,7 +5,8 @@ namespace Nagi.IntegrationTests;
 
 sealed class SmokeTest(string mode)
 {
-    [DllImport("TextureProbe")] static extern int checkWindow(int borderless);
+    [DllImport("MacView")] static extern nint currentFont();
+    [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
@@ -19,8 +20,10 @@ sealed class SmokeTest(string mode)
         // Require a matching redraw before requesting the next edit.
         if (frames == 0)
         {
-            if (checkWindow(mode == "none" ? 1 : 0) == 0)
-                throw new IOException($"Window style, focus or resize failed for {mode}");
+            if (mode == "none" && !g.GuiFont.StartsWith("PlemolJP Console NF:h15", StringComparison.Ordinal))
+                return; // The initial UI flush can precede --cmd.
+            if (checkWindow(mode == "none" ? 1 : 0, currentFont()) == 0)
+                throw new IOException($"Font, window style, focus or resize failed for {mode}");
             frames++;
             rpc.Send("nvim_input", "i日<Esc>");
         }

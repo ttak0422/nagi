@@ -25,10 +25,11 @@ Canvas currentCanvas(void) { return (Canvas){canvas, rows}; }
 
 // The RPC reader owns the bitmap. Only presentation crosses to the main thread.
 int beginFrame(int width, int height) {
-    if (canvas && texture && cols == width && rows == height) return 1;
+    int w = width*CellW*Scale, h = height*CellH*Scale;
+    if (canvas && texture && cols == width && rows == height &&
+        texture.width == w && texture.height == h) return 1;
     if (canvas) CGContextRelease(canvas);
     cols = width; rows = height;
-    int w = width*CellW*Scale, h = height*CellH*Scale;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     canvas = CGBitmapContextCreate(NULL,w,h,8,w*4,cs,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(cs);
