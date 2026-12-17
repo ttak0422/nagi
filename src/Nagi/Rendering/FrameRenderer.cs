@@ -13,16 +13,19 @@ static unsafe class FrameRenderer
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
     static string requestedFont = "";
-    static double? requestedSize;
+    static double baseSize = 16;
+    [DllImport("MacView")] static extern void beginWindow(int left, int top, int columns,
+        double scale, int first, int end, int background);
+    [DllImport("MacView")] static extern void endWindow();
 
-    static void UpdateFont(string value, double? points)
+    static void UpdateFont(string value)
     {
         int snapWindow = requestedFont != value ? 1 : 0;
         requestedFont = value;
-        requestedSize = points;
+
         if (value == "")
         {
-            setGuiFont("", points ?? 16, snapWindow);
+            if (setGuiFont("", 16, snapWindow) != 0) baseSize = 16;
             return;
         }
         foreach (var candidate in value.AsSpan().Split(','))
@@ -36,7 +39,11 @@ static unsafe class FrameRenderer
                     System.Globalization.CultureInfo.InvariantCulture, out size) || !(size is >= 1 and <= 128)) continue;
                 spec = spec[..separator];
             }
-            if (!spec.IsEmpty && setGuiFont(spec.ToString(), points ?? size, snapWindow) != 0) return;
+            if (!spec.IsEmpty && setGuiFont(spec.ToString(), size, snapWindow) != 0)
+            {
+                baseSize = size;
+                return;
+            }
         }
         Console.Error.WriteLine($"Nagi: cannot apply guifont '{value}', keeping current font");
     }
@@ -59,16 +66,44 @@ static unsafe class FrameRenderer
     {
         try
         {
-            if (grid.GuiFont != requestedFont || grid.FontSizeOverride != requestedSize)
-                UpdateFont(grid.GuiFont, grid.FontSizeOverride);
+            if (grid.GuiFont != requestedFont) UpdateFont(grid.GuiFont);
+            grid.Compose(baseSize);
             if (beginFrame(grid.Width,grid.Height) == 0) throw new IOException("Failed to allocate Metal texture");
-            for (int y = 0; y < grid.Height; y++)
+            bool rootCursor = true;
+            foreach (var layer in grid.VisibleLayers)
+                if (layer.Id == grid.CursorGrid) rootCursor = !layer.Separate;
+            for (int first = 0; first < grid.Height;)
             {
-                if (!grid.Dirty[y]) continue;
-                var line = grid[y];
-                renderer.Draw(grid, y, line);
-                grid.Graphics.Paint(grid, y, line);
-                upload(y);
+                if (!grid.Dirty[first]) { first++; continue; }
+                int end = first + 1;
+                while (end < grid.Height && grid.Dirty[end]) end++;
+                for (int y = first; y < end; y++)
+                    renderer.Draw(grid, y, grid[y], rootCursor && y == grid.Y ? grid.X : -1);
+                foreach (var layer in grid.VisibleLayers)
+                {
+                    if (!layer.Separate) continue;
+                    int start = Math.Max(first, layer.Top), stop = Math.Min(end, layer.Top + layer.Rows);
+                    if (start >= stop || layer.Columns == 0) continue;
+                    beginWindow(layer.Left, layer.Top, layer.Columns, layer.Scale, start, stop, grid.Background);
+                    try
+                    {
+                        int from = (int)Math.Floor((start - layer.Top) / layer.Scale);
+                        int to = Math.Min(layer.Height, (int)Math.Ceiling((stop - layer.Top) / layer.Scale));
+                        for (int y = from; y < to; y++)
+                        {
+                            int x = layer.Id == grid.CursorGrid && y == grid.LocalY ? grid.LocalX : -1;
+                            renderer.Draw(grid, y, layer[y], x);
+                            grid.Graphics.Paint(grid, y, layer[y], virtualOnly: true);
+                        }
+                    }
+                    finally { endWindow(); }
+                }
+                for (int y = first; y < end; y++)
+                {
+                    grid.Graphics.Paint(grid, y, grid[y]);
+                    upload(y);
+                }
+                first = end;
             }
             if (present(grid.Background) == 0) throw new IOException("Metal presentation failed");
         }

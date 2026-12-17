@@ -41,20 +41,20 @@ sealed class RowRenderer
         };
     }
 
-    public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line)
+    public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX)
     {
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
         int count = 0, used = 0;
         DrawCursor cursor = new() { Index = -1 };
-        int cursorX = y == grid.Y && grid.Cursor.Visible ? grid.X : -1;
+        int selected = grid.Cursor.Visible ? cursorX : -1;
         for (int x = 0; x < line.Length;)
         {
             var cell = line[x];
             ref var dst = ref cells[count++];
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
-            if (x == cursorX)
+            if (x == selected)
             {
                 var style = grid.Cursor.Style;
                 cursor.Index = count - 1;
@@ -65,7 +65,7 @@ sealed class RowRenderer
             var glyph = cell.Text.AsSpan();
             dst.IconColumns = dst.Width == 1 && !glyph.IsEmpty && glyph[0] >= '\uDB80'
                 ? IconColumns(glyph, x+1 < line.Length && line[x+1].Text == " " &&
-                    (y != grid.Y || (grid.X != x && grid.X != x+1)))
+                    cursorX != x && cursorX != x+1)
                 : 0;
             if (glyph.IsEmpty || (glyph.Length == 1 && glyph[0] == ' ') ||
                 (glyph.Length >= 2 && KittyGraphics.Placeholder(cell.Text)))

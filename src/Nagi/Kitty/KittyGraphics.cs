@@ -233,6 +233,13 @@ sealed partial class KittyGraphics : IDisposable
             for (int y = 0; y < g.Height; y++)
                 foreach (var cell in g[y])
                     if (Placeholder(cell.Text)) { g.Dirty[y] = true; break; }
+            foreach (var layer in g.VisibleLayers)
+            {
+                if (!layer.Separate) continue;
+                for (int y = 0; y < layer.Height; y++)
+                    foreach (var cell in layer[y])
+                        if (Placeholder(cell.Text)) { layer.Damage(g.Dirty, y, y + 1); break; }
+            }
             return;
         }
         int end = item.Rows == 0 ? g.Height : Math.Min(g.Height, item.Y + item.Rows);
@@ -283,13 +290,14 @@ sealed partial class KittyGraphics : IDisposable
         "\u2dfb\u2dfc\u2dfd\u2dfe\u2dff\ua66f\ua67c\ua67d\ua6f0\ua6f1\ua8e0\ua8e1\ua8e2\ua8e3\ua8e4\ua8e5";
     public static bool Placeholder(string? text) => text != null && text.StartsWith("\U0010EEEE", StringComparison.Ordinal);
 
-    public void Paint(Grid g, int row, ReadOnlySpan<Cell> line)
+    public void Paint(Grid g, int row, ReadOnlySpan<Cell> line, bool virtualOnly = false)
     {
         if (placements.Count == 0) return;
         bool hasVirtual = false;
         foreach (var item in placements)
         {
             if (item.Virtual) { hasVirtual = true; continue; }
+            if (virtualOnly) continue;
             drawImage(images[item.Id].Handle,item.X,item.Y,item.Columns,item.Rows,0,row,line.Length);
         }
         if (!hasVirtual) return;

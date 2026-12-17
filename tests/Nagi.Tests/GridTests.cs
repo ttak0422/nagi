@@ -8,7 +8,7 @@ public class GridTests : IDisposable
     int frames;
     readonly Grid grid;
 
-    public GridTests() => grid = new Grid(_ => frames++);
+    public GridTests() => grid = new Grid(g => { g.Compose(16); frames++; });
     public void Dispose() => grid.Graphics.Dispose();
 
     void InitializeGrid()
@@ -36,16 +36,68 @@ public class GridTests : IDisposable
     public async Task RedrawOnlyOnFontSizeChange()
     {
         InitializeGrid();
-        grid.SetFontSize(16.5);
-        await Assert.That(frames).IsEqualTo(2);
-        await Assert.That(grid.FontSizeOverride).IsEqualTo(16.5);
-        grid.SetFontSize(16.5);
-        grid.SetFontSize(null);
-        grid.SetFontSize(0);
-        grid.SetFontSize(double.NaN);
-        grid.Tick();
+        Redraw("grid_resize", 2, 4, 3);
+        Redraw("win_pos", 2, 1000, 0, 0, 4, 3);
+        Redraw("flush");
+        grid.SetFontSize(1000, 16.5);
         await Assert.That(frames).IsEqualTo(3);
-        await Assert.That(grid.FontSizeOverride).IsNull();
+        await Assert.That(grid.FontSize(1000)).IsEqualTo(16.5);
+        grid.SetFontSize(1000, 16.5);
+        grid.SetFontSize(1000, null);
+        grid.SetFontSize(1000, 0);
+        grid.SetFontSize(1000, double.NaN);
+        grid.Tick();
+        await Assert.That(frames).IsEqualTo(4);
+        await Assert.That(grid.FontSize(1000)).IsNull();
+    }
+
+    [Test]
+    public async Task WindowSizeFollowsLayoutAndReturnsControlOnReset()
+    {
+        List<(int, int, int)> requests = [];
+        grid.ResizeGrid = (id, width, height) => requests.Add((id, width, height));
+        Redraw("grid_resize", 1, 80, 24);
+        Redraw("grid_resize", 2, 40, 20);
+        Redraw("win_pos", 2, 1000, 0, 0, 40, 20);
+        Redraw("grid_resize", 4, 39, 20);
+        Redraw("win_pos", 4, 1001, 0, 41, 39, 20);
+        Redraw("flush");
+        grid.SetFontSize(1001, 20);
+        Redraw("grid_resize", 4, 31, 16);
+        Redraw("grid_cursor_goto", 4, 4, 8);
+        Redraw("flush");
+        await Assert.That(grid.X).IsEqualTo(51);
+        await Assert.That(grid.Y).IsEqualTo(5);
+        Redraw("win_pos", 4, 1001, 0, 51, 29, 20);
+        Redraw("flush");
+        grid.SetFontSize(1001, null);
+        await Assert.That(requests.Count).IsEqualTo(3);
+        await Assert.That(requests[0]).IsEqualTo((4, 31, 16));
+        await Assert.That(requests[1]).IsEqualTo((4, 23, 16));
+        await Assert.That(requests[2]).IsEqualTo((4, 0, 0));
+    }
+
+    [Test]
+    public async Task HiddenWindowRetainsSizeWithoutRepainting()
+    {
+        InitializeGrid();
+        grid.SetFontSize(1000, 18);
+        Redraw("grid_resize", 2, 4, 3);
+        Redraw("win_pos", 2, 1000, 0, 0, 4, 3);
+        Redraw("flush");
+        Redraw("win_hide", 2);
+        Redraw("flush");
+        int before = frames;
+        grid.SetFontSize(1000, 20);
+        await Assert.That(frames).IsEqualTo(before);
+        Redraw("win_pos", 2, 1000, 0, 0, 4, 3);
+        Redraw("flush");
+        await Assert.That(grid.Layers.Single().Scale).IsEqualTo(1.25);
+        Redraw("grid_destroy", 2);
+        Redraw("grid_resize", 2, 4, 3);
+        Redraw("win_pos", 2, 1001, 0, 0, 4, 3);
+        Redraw("flush");
+        await Assert.That(grid.Layers.Single().Scale).IsEqualTo(1);
     }
 
     [Test]
@@ -90,20 +142,21 @@ public class GridTests : IDisposable
     [Test]
     public async Task ScrollRespectsBoundsAndClearsExposedCells()
     {
-        InitializeGrid();
-        grid[0].Fill(new("a", 1));
-        grid[1].Fill(new("b", 2));
-        grid[2].Fill(new("c", 3));
-        grid.Scroll(0, 3, 1, 3, -1);
-        await Assert.That(grid[0][1]).IsEqualTo(default(Cell));
-        await Assert.That(grid[1][1].Text).IsEqualTo("a");
-        await Assert.That(grid[2][1].Text).IsEqualTo("b");
-        await Assert.That(grid[2][0].Text).IsEqualTo("c");
-        await Assert.That(grid[2][3].Text).IsEqualTo("c");
-        grid.Scroll(0, 3, 1, 3, 1);
-        await Assert.That(grid[0][1].Text).IsEqualTo("a");
-        await Assert.That(grid[1][1].Text).IsEqualTo("b");
-        await Assert.That(grid[2][1]).IsEqualTo(default(Cell));
+        var buffer = new WindowGrid(2);
+        buffer.Resize(4, 3);
+        buffer[0].Fill(new("a", 1));
+        buffer[1].Fill(new("b", 2));
+        buffer[2].Fill(new("c", 3));
+        buffer.Scroll(0, 3, 1, 3, -1);
+        await Assert.That(buffer[0][1]).IsEqualTo(default(Cell));
+        await Assert.That(buffer[1][1].Text).IsEqualTo("a");
+        await Assert.That(buffer[2][1].Text).IsEqualTo("b");
+        await Assert.That(buffer[2][0].Text).IsEqualTo("c");
+        await Assert.That(buffer[2][3].Text).IsEqualTo("c");
+        buffer.Scroll(0, 3, 1, 3, 1);
+        await Assert.That(buffer[0][1].Text).IsEqualTo("a");
+        await Assert.That(buffer[1][1].Text).IsEqualTo("b");
+        await Assert.That(buffer[2][1]).IsEqualTo(default(Cell));
     }
 
     [Test]

@@ -145,3 +145,22 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         text += c.length;
     }
 }
+
+// Transform vector text before rasterization. Keep the global font and window
+// resize increments unchanged. Clip to the dirty band and the split boundary.
+void beginWindow(int left, int top, int columns, double scale,
+                 int first, int end, int background) {
+    Canvas target = currentCanvas();
+    CGContextRef ctx = target.context;
+    CGContextSaveGState(ctx);
+    CGRect clip = CGRectMake(left*CellW, (target.rows-end)*CellH,
+                             columns*CellW, (end-first)*CellH);
+    CGContextClipToRect(ctx,clip);
+    color(ctx,background);
+    CGContextFillRect(ctx,clip);
+    CGContextTranslateCTM(ctx,left*CellW,(target.rows-top)*CellH);
+    CGContextScaleCTM(ctx,scale,scale);
+    CGContextTranslateCTM(ctx,0,-target.rows*CellH);
+}
+
+void endWindow(void) { CGContextRestoreGState(currentCanvas().context); }

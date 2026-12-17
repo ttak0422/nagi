@@ -6,7 +6,7 @@ namespace Nagi.Neovim;
 readonly record struct Cell(string? Text, int Style);
 readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline);
 
-sealed class Grid(Action<Grid> present)
+sealed partial class Grid(Action<Grid> present)
 {
     public readonly KittyGraphics Graphics = new();
     public int Width { get; private set; }
@@ -17,23 +17,12 @@ sealed class Grid(Action<Grid> present)
     void RestartCursor()
     {
         Cursor.Restart(Environment.TickCount64);
-        if ((uint)Y < Height) Dirty[Y] = true;
+        DamageCursor();
     }
     public Cell[] Cells = [];
     public Span<Cell> this[int row] => Cells.AsSpan(row * Width, Width);
     public bool[] Dirty = [];
     public string GuiFont { get; private set; } = "";
-    public double? FontSizeOverride { get; private set; }
-
-    public void SetFontSize(double? points)
-    {
-        if (points is double size && !(size is >= 1 and <= 128)) return;
-        if (points == FontSizeOverride) return;
-        FontSizeOverride = points;
-        Array.Fill(Dirty, true);
-        if (!updating) Flush();
-    }
-
     public int Background = 0x181818;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
@@ -69,7 +58,7 @@ sealed class Grid(Action<Grid> present)
         {
             bool visible = Cursor.Visible;
             int blink = Cursor.Tick(Environment.TickCount64);
-            if (visible != Cursor.Visible) Dirty[Y] = true;
+            if (visible != Cursor.Visible) DamageCursor();
             if (blink != Timeout.Infinite && (delay == Timeout.Infinite || blink < delay)) delay = blink;
         }
         Flush();
@@ -113,12 +102,26 @@ sealed class Grid(Action<Grid> present)
                         n--;
                         break;
                     case "grid_resize":
-                        r.Skip();
-                        Width = r.ReadInt32(); Height = r.ReadInt32();
-                        Cells = new Cell[checked(Width * Height)];
-                        Dirty = new bool[Height];
-                        Array.Fill(Dirty, true);
+                        Resize(r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                         n -= 3;
+                        break;
+                    case "win_pos":
+                        Position(ref r, false);
+                        n -= 6;
+                        break;
+                    case "win_float_pos":
+                        Position(ref r, true);
+                        n -= 11;
+                        break;
+                    case "msg_set_pos":
+                        MessagePosition(ref r);
+                        n -= 6;
+                        break;
+                    case "win_hide":
+                    case "win_close":
+                    case "grid_destroy":
+                        Hide(r.ReadInt32(), name == "grid_destroy");
+                        n--;
                         break;
                     case "default_colors_set":
                         int fg = r.ReadInt32(), bg = r.ReadInt32();
@@ -130,20 +133,24 @@ sealed class Grid(Action<Grid> present)
                     case "hl_attr_define":
                         int id = r.ReadInt32();
                         styles[id] = ReadStyle(ref r);
-                        if (id == Cursor.Style.Attribute && (uint)Y < Height) Dirty[Y] = true;
+                        if (id == Cursor.Style.Attribute) DamageCursor();
                         n -= 2;
                         break;
                     case "grid_clear":
-                        Array.Clear(Cells); Array.Fill(Dirty, true);
+                        var cleared = Get(r.ReadInt32());
+                        cleared.Clear();
+                        cleared.Damage(Dirty);
+                        n--;
                         break;
                     case "grid_line":
-                        r.Skip();
-                        Line(ref r);
+                        Get(r.ReadInt32()).Line(ref r, Dirty);
                         n -= 4;
                         break;
                     case "grid_scroll":
-                        r.Skip();
-                        Scroll(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
+                        var scrolled = Get(r.ReadInt32());
+                        int top = r.ReadInt32(), bottom = r.ReadInt32();
+                        scrolled.Scroll(top, bottom, r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
+                        scrolled.Damage(Dirty, top, bottom);
                         n -= 6;
                         break;
                     case "mode_info_set":
@@ -163,9 +170,9 @@ sealed class Grid(Action<Grid> present)
                         RestartCursor();
                         break;
                     case "grid_cursor_goto":
-                        r.Skip();
-                        if ((uint)Y < Height) Dirty[Y] = true;
-                        Y = r.ReadInt32(); X = r.ReadInt32();
+                        DamageCursor();
+                        CursorGrid = r.ReadInt32();
+                        LocalY = r.ReadInt32(); LocalX = r.ReadInt32();
                         RestartCursor();
                         n -= 3;
                         break;
@@ -197,36 +204,5 @@ sealed class Grid(Action<Grid> present)
             }
         }
         return new(fg, bg, reverse, bold, italic, underline);
-    }
-
-    void Line(ref MessagePackReader r)
-    {
-        int row = r.ReadInt32(), col = r.ReadInt32(), style = 0;
-        Dirty[row] = true;
-        var line = this[row];
-        for (int count = r.ReadArrayHeader(); count > 0; count--)
-        {
-            int n = r.ReadArrayHeader();
-            var text = r.ReadString();
-            if (n >= 2) style = r.ReadInt32();
-            int repeat = n >= 3 ? r.ReadInt32() : 1;
-            line.Slice(col, repeat).Fill(new(text, style));
-            col += repeat;
-            for (int i = 3; i < n; i++) r.Skip();
-        }
-    }
-
-    // ext_linegrid currently only scrolls vertically. Copy in overlap-safe order.
-    public void Scroll(int top, int bottom, int left, int right, int rows)
-    {
-        for (int i = 0; i < bottom - top; i++)
-        {
-            int y = rows > 0 ? top + i : bottom - 1 - i;
-            int from = y + rows;
-            var dst = this[y][left..right];
-            if (from >= top && from < bottom) this[from][left..right].CopyTo(dst);
-            else dst.Clear();
-            Dirty[y] = true;
-        }
     }
 }

@@ -62,6 +62,7 @@ static unsafe class Program
                 throw new IOException("Metal unavailable");
             using var session = new Rpc(args, grid);
             rpc = session;
+            grid.ResizeGrid = session.ResizeGrid;
             grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);
             rpc.Send("nvim_ui_attach", width:InitialColumns, height:InitialRows);
             acceptingInput = !background;

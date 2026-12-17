@@ -31,7 +31,12 @@ static BOOL checkInsets(NSView *view, BOOL padded) {
         && (view.bounds.size.height-CGRectGetMaxY(rect))*Scale == (padded ? 3 : 0);
 }
 
-double pointSize(NSFont *font) { return font.pointSize; }
+int blockWidth(id<MTLTexture> texture, int column) {
+    int background = cellPixel(texture,column+3,0);
+    for (int i=0; i<3; i++)
+        if (cellPixel(texture,column+i,0) == background) return i;
+    return 3;
+}
 
 int checkWindow(int borderless, NSFont *font) {
     __block int ok = 0;

@@ -176,7 +176,7 @@ sealed class GraphicsCheck
                 CheckAt(x+3,y,0xffff00);
                 Lua("""
                     local ui = vim.api.nvim_list_uis()[1]
-                    assert(ui.rgb and ui.ext_linegrid and vim.g.nagi)
+                    assert(ui.rgb and ui.ext_linegrid and ui.ext_multigrid and vim.g.nagi)
                     vim.api.nvim_set_hl(0,'NagiRGB',{fg=0x19A7D3,bg=0xC73562})
                     vim.api.nvim_set_hl(0,'NagiInverse',{fg=0x19A7D3,bg=0xC73562,reverse=true})
                     vim.api.nvim_buf_set_extmark(0,vim.api.nvim_create_namespace('nagi-color-test'),99,0,{
