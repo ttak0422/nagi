@@ -81,3 +81,16 @@ int continuousLines(id<MTLTexture> texture) {
     for (int x=0; x<=2*w+w/2; x++) if (pixels[h+h/2][x] != fg) return 0;
     return 1;
 }
+
+// A blank cell isolates the cursor from glyph antialiasing.
+int cursorMatches(id<MTLTexture> texture, int col, int row, int widthPercent, int heightPercent, int rgb) {
+    int w = probeWidth*Scale, h = probeHeight*Scale;
+    uint32_t pixels[h][w];
+    [texture getBytes:pixels bytesPerRow:w*4
+        fromRegion:MTLRegionMake2D(col*w,row*h,w,h) mipmapLevel:0];
+    int width = (w*widthPercent+50)/100, height = (h*heightPercent+50)/100;
+    for (int y=0; y<h; y++)
+        for (int x=0; x<w; x++)
+            if (((pixels[y][x] & 0xffffff) == rgb) != (x < width && y >= h-height)) return 0;
+    return 1;
+}

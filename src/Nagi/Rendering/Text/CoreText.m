@@ -70,7 +70,49 @@ static id glyphLine(const unichar *chars, int length, int style) {
     return line;
 }
 
-void drawRow(int y, const DrawCell *cells, int count, const unichar *text) {
+// Layout and shape values match RowRenderer.DrawCursor and CursorShape.
+typedef struct { int index, fg, bg, shape, percentage; } DrawCursor;
+enum { Block = 0, Vertical = 1, Horizontal = 2 };
+
+static void drawGlyph(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
+    CGFloat bottom = box.origin.y;
+    if (c.flags & 4) CGContextFillRect(canvas,CGRectMake(box.origin.x,bottom+2,box.size.width,1));
+    if (!c.length) return;
+    if (c.length == 1 && text[0] >= 0x2500 && drawBoxCharacter(canvas,box,text[0])) return;
+    CGContextSaveGState(canvas);
+    id line = glyphLine(text,c.length,c.flags & 3);
+    if (c.iconColumns) box.size.width = c.iconColumns * CellW;
+    CGContextClipToRect(canvas,box);
+    CGFloat left = box.origin.x, originY = bottom + baseline;
+    if (c.iconColumns) {
+        CGRect ink = CTLineGetBoundsWithOptions((__bridge CTLineRef)line, kCTLineBoundsUseGlyphPathBounds);
+        if (!CGRectIsEmpty(ink)) {
+            if (ink.size.width > box.size.width) {
+                CGFloat scale = box.size.width / ink.size.width;
+                CGContextTranslateCTM(canvas,left,CGRectGetMidY(box));
+                CGContextScaleCTM(canvas,scale,scale);
+                left = -CGRectGetMinX(ink);
+                originY = -CGRectGetMidY(ink);
+            } else {
+                left -= MIN(0, CGRectGetMinX(ink)) + MAX(0, CGRectGetMaxX(ink) - box.size.width);
+            }
+        }
+    }
+    CGContextSetTextPosition(canvas,left,originY);
+    CTLineDraw((__bridge CTLineRef)line,canvas);
+    CGContextRestoreGState(canvas);
+}
+
+static CGRect cursorRect(CGRect box, const DrawCursor *cursor) {
+    CGFloat fraction = cursor->percentage / 100.;
+    if (cursor->shape == Vertical)
+        box.size.width = MAX(1,round(CellW * Scale * fraction)) / (CGFloat)Scale;
+    if (cursor->shape == Horizontal)
+        box.size.height = MAX(1,round(CellH * Scale * fraction)) / (CGFloat)Scale;
+    return box;
+}
+
+void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const DrawCursor *cursor) {
     Canvas target = currentCanvas();
     CGContextRef canvas = target.context;
     int bottom = (target.rows-y-1)*CellH;
@@ -86,36 +128,20 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text) {
         DrawCell c = cells[i];
         CGRect box = CGRectMake(x*CellW,bottom,c.width*CellW,CellH);
         x += c.width;
-        if (!c.length && !(c.flags & 4)) continue;
+        BOOL selected = i == cursor->index;
+        if (!selected && !c.length && !(c.flags & 4)) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
-        if (c.flags & 4) CGContextFillRect(canvas,CGRectMake(box.origin.x,bottom+2,box.size.width,1));
-        if (!c.length) continue;
-        if (c.length == 1 && text[0] >= 0x2500 && drawBoxCharacter(canvas,box,text[0])) {
-            text++;
-            continue;
+        if (!selected || cursor->shape != Block) drawGlyph(canvas,box,c,text);
+        if (selected) {
+            // Repaint only the covered part of the glyph in the cursor colors.
+            CGContextSaveGState(canvas);
+            CGContextClipToRect(canvas,cursorRect(box,cursor));
+            color(canvas,cursor->bg);
+            CGContextFillRect(canvas,box);
+            color(canvas,cursor->fg);
+            drawGlyph(canvas,box,c,text);
+            CGContextRestoreGState(canvas);
         }
-        CGContextSaveGState(canvas);
-        id line = glyphLine(text,c.length,c.flags & 3);
-        if (c.iconColumns) box.size.width = c.iconColumns * CellW;
-        CGContextClipToRect(canvas,box);
-        CGFloat left = box.origin.x, originY = bottom + baseline;
-        if (c.iconColumns) {
-            CGRect ink = CTLineGetBoundsWithOptions((__bridge CTLineRef)line, kCTLineBoundsUseGlyphPathBounds);
-            if (!CGRectIsEmpty(ink)) {
-                if (ink.size.width > box.size.width) {
-                    CGFloat scale = box.size.width / ink.size.width;
-                    CGContextTranslateCTM(canvas,left,CGRectGetMidY(box));
-                    CGContextScaleCTM(canvas,scale,scale);
-                    left = -CGRectGetMinX(ink);
-                    originY = -CGRectGetMidY(ink);
-                } else {
-                    left -= MIN(0, CGRectGetMinX(ink)) + MAX(0, CGRectGetMaxX(ink) - box.size.width);
-                }
-            }
-        }
-        CGContextSetTextPosition(canvas,left,originY);
-        CTLineDraw((__bridge CTLineRef)line,canvas);
-        CGContextRestoreGState(canvas);
         text += c.length;
     }
 }

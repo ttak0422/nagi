@@ -12,6 +12,13 @@ sealed class Grid(Action<Grid> present)
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int X, Y;
+    public readonly Cursor Cursor = new();
+
+    void RestartCursor()
+    {
+        Cursor.Restart(Environment.TickCount64);
+        if ((uint)Y < Height) Dirty[Y] = true;
+    }
     public Cell[] Cells = [];
     public Span<Cell> this[int row] => Cells.AsSpan(row * Width, Width);
     public bool[] Dirty = [];
@@ -36,7 +43,20 @@ sealed class Grid(Action<Grid> present)
         if (!styles.TryGetValue(id, out var s)) s = new(-1, -1, false, false, false, false);
         int fg = s.Foreground < 0 ? foreground : s.Foreground;
         int bg = s.Background < 0 ? Background : s.Background;
-        if (s.Reverse != cursor) (fg, bg) = (bg, fg);
+        if (s.Reverse) (fg, bg) = (bg, fg);
+        if (cursor)
+        {
+            int attr = Cursor.Style.Attribute;
+            if (attr == 0 || !styles.TryGetValue(attr, out var highlight))
+                (fg, bg) = (bg, fg);
+            else
+            {
+                int cursorFg = highlight.Foreground < 0 ? foreground : highlight.Foreground;
+                int cursorBg = highlight.Background < 0 ? Background : highlight.Background;
+                if (highlight.Reverse) (cursorFg, cursorBg) = (cursorBg, cursorFg);
+                (fg, bg) = (cursorFg, cursorBg);
+            }
+        }
         return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0));
     }
 
@@ -45,6 +65,13 @@ sealed class Grid(Action<Grid> present)
     {
         if (updating) return Timeout.Infinite;
         int delay = Graphics.Tick(this);
+        if ((uint)Y < Height && (uint)X < Width)
+        {
+            bool visible = Cursor.Visible;
+            int blink = Cursor.Tick(Environment.TickCount64);
+            if (visible != Cursor.Visible) Dirty[Y] = true;
+            if (blink != Timeout.Infinite && (delay == Timeout.Infinite || blink < delay)) delay = blink;
+        }
         Flush();
         return delay;
     }
@@ -103,6 +130,7 @@ sealed class Grid(Action<Grid> present)
                     case "hl_attr_define":
                         int id = r.ReadInt32();
                         styles[id] = ReadStyle(ref r);
+                        if (id == Cursor.Style.Attribute && (uint)Y < Height) Dirty[Y] = true;
                         n -= 2;
                         break;
                     case "grid_clear":
@@ -118,11 +146,27 @@ sealed class Grid(Action<Grid> present)
                         Scroll(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                         n -= 6;
                         break;
+                    case "mode_info_set":
+                        Cursor.ReadModes(ref r);
+                        RestartCursor();
+                        n -= 2;
+                        break;
+                    case "mode_change":
+                        r.Skip();
+                        Cursor.Select(r.ReadInt32());
+                        RestartCursor();
+                        n -= 2;
+                        break;
+                    case "busy_start":
+                    case "busy_stop":
+                        Cursor.Busy = name == "busy_start";
+                        RestartCursor();
+                        break;
                     case "grid_cursor_goto":
                         r.Skip();
                         if ((uint)Y < Height) Dirty[Y] = true;
                         Y = r.ReadInt32(); X = r.ReadInt32();
-                        Dirty[Y] = true;
+                        RestartCursor();
                         n -= 3;
                         break;
                     case "flush":

@@ -39,6 +39,50 @@ sealed class SmokeTest(string mode)
         {
             if (pointSize(currentFont()) != (mode == "none" ? 15 : 16))
                 throw new IOException("Font scale did not return to its base size");
+            frames = -7;
+            rpc.Send("nvim_command", "highlight TestCaret guibg=#28c196 guifg=#000000 | set guicursor=n:block-TestCaret,i:ver25-TestCaret,r:hor30-TestCaret");
+        }
+        else if (frames == -7 && g.Cursor.Visible && g.Cursor.Style.Attribute > 0)
+        {
+            GraphicsCheck.CheckCursor(g, 100, 100);
+            frames = -8;
+            rpc.Send("nvim_input", "i");
+        }
+        else if (frames == -8 && g.Cursor.Visible && g.Cursor.Style.Shape == CursorShape.Vertical)
+        {
+            GraphicsCheck.CheckCursor(g, 25, 100);
+            frames = -9;
+            rpc.Send("nvim_input", "<Esc>R");
+        }
+        else if (frames == -9 && g.Cursor.Visible && g.Cursor.Style.Shape == CursorShape.Horizontal)
+        {
+            GraphicsCheck.CheckCursor(g, 100, 30);
+            frames = -10;
+            rpc.Send("nvim_input", "<Esc>");
+        }
+        else if (frames == -10 && g.Cursor.Visible && g.Cursor.Style.Shape == CursorShape.Block)
+        {
+            GraphicsCheck.CheckCursor(g, 100, 100);
+            frames = -11;
+            rpc.Send("nvim_command", """
+                lua vim.o.guicursor='n:block,t:ver25-TestCaret'; vim.cmd('enew'); vim.fn.jobstart({'/bin/sh','-c',[[printf '\033[0 qA'; read line; printf '\033[6 qB'; read line]]},{term=true}); vim.cmd('startinsert')
+                """);
+        }
+        else if (frames == -11 && g.Cursor.Visible && g[0][0].Text == "A" && g.X == 1 &&
+            g.Cursor.Style.Shape == CursorShape.Block)
+        {
+            GraphicsCheck.CheckCursor(g, 100, 100);
+            frames = -12;
+            rpc.Send("nvim_input", "<CR>");
+        }
+        else if (frames == -12 && g.Cursor.Visible && g.Y > 0 && g[g.Y][0].Text == "B" && g.X == 1)
+        {
+            GraphicsCheck.CheckCursor(g, 25, 100);
+            frames = -13;
+            rpc.Send("nvim_command", "bwipeout! | set guicursor&");
+        }
+        else if (frames == -13 && g.Cursor.Visible && g.Cursor.Style.Shape == CursorShape.Block && g.X == 0)
+        {
             frames = 1;
             rpc.Send("nvim_input", "i日<Esc>");
         }
@@ -79,6 +123,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

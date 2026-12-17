@@ -12,6 +12,14 @@ sealed class GraphicsCheck
 
     [DllImport("TextureProbe")] static extern int continuousLines(nint texture);
 
+    [DllImport("TextureProbe")] static extern int cursorMatches(nint texture, int x, int y, int width, int height, int rgb);
+
+    public static void CheckCursor(Grid grid, int width, int height)
+    {
+        if (cursorMatches(currentTexture(), grid.X, grid.Y, width, height, 0x28c196) == 0)
+            throw new IOException($"Unexpected cursor pixels for {grid.Cursor.Style}");
+    }
+
     public static void CheckLines()
     {
         if (continuousLines(currentTexture()) == 0)
