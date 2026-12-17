@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 if [ -z "${RestoreSources:-}" ] || ! command -v dotnet >/dev/null; then
     exec nix develop . -c scripts/check-interface
 fi
-dotnet test Nagi.slnx -c Release
+dotnet test --solution Nagi.slnx -c Release
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export NAGI_CASE="$tmp/日本語 test.txt"

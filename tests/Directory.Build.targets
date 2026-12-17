@@ -1,7 +1,0 @@
-<Project>
-  <!-- Both suites are executables so AppKit can own the process main thread. -->
-  <Target Name="RunNagiSuite" AfterTargets="VSTest">
-    <CallTarget Targets="Build" Condition="'$(VSTestNoBuild)' != 'true'" />
-    <Exec Command="dotnet &quot;$(TargetPath)&quot;" />
-  </Target>
-</Project>

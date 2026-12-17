@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="TUnit" />
     <ProjectReference Include="../../src/Nagi/Nagi.csproj" />
   </ItemGroup>
 </Project>

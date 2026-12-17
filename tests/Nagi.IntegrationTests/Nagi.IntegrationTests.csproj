@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <StartupObject>Nagi.IntegrationTests.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="TUnit" />
     <ProjectReference Include="../../src/Nagi/Nagi.csproj" />
     <Content Include="$(IntermediateOutputPath)libTextureProbe.dylib" Link="libTextureProbe.dylib" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

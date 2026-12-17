@@ -1,0 +1,42 @@
+using System.Diagnostics;
+
+namespace Nagi.IntegrationTests;
+
+public class WindowTests
+{
+    [Test]
+    [Arguments("full")]
+    [Arguments("none")]
+    [NotInParallel]
+    public async Task RenderEditor(string mode)
+    {
+        var temp = Directory.CreateTempSubdirectory("nagi-frame-");
+        try
+        {
+            var fallback = temp.CreateSubdirectory(".config/nagi");
+            var custom = temp.CreateSubdirectory("custom");
+            var config = custom.CreateSubdirectory("nagi");
+            File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """
+                frame = 'none'
+                [window_padding]
+                top = 3
+                bottom = 7
+                right = 9
+                left = 5
+                """);
+            File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                ArgumentList = { typeof(SmokeTest).Assembly.Location, "--gui", mode },
+                Environment = { ["HOME"] = temp.FullName }
+            };
+            if (mode == "full") start.Environment["XDG_CONFIG_HOME"] = custom.FullName;
+            else start.Environment.Remove("XDG_CONFIG_HOME");
+            using var child = Process.Start(start) ?? throw new IOException("Could not start GUI test");
+            await child.WaitForExitAsync();
+            await Assert.That(child.ExitCode).IsEqualTo(0);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+}

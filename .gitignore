@@ -4,3 +4,4 @@ result
 **/obj/
 .tools/
 .agents/skills/
+**/TestResults/
