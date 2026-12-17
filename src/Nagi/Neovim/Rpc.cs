@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using MessagePack;
 
 namespace Nagi.Neovim;
@@ -53,6 +54,10 @@ sealed class Rpc : IDisposable
               end
             end })
             """);
+        using var code = new StreamReader(typeof(Rpc).Assembly.GetManifestResourceStream("code.lua")!);
+        using var markdown = new StreamReader(typeof(Rpc).Assembly.GetManifestResourceStream("markdown.lua")!);
+        start.ArgumentList.Add("--cmd");
+        start.ArgumentList.Add("lua local code_view = (function()\n" + code.ReadToEnd() + "\nend)()\n" + markdown.ReadToEnd());
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }
@@ -93,7 +98,8 @@ sealed class Rpc : IDisposable
             w.WriteInt32(width); w.WriteInt32(height);
             if (attach)
             {
-                w.WriteMapHeader(4);
+                w.WriteMapHeader(5);
+                w.WriteString("ext_hlstate"); w.WriteBoolean(true);
                 w.WriteString("ext_multigrid"); w.WriteBoolean(true);
                 w.WriteString("stdout_tty"); w.WriteBoolean(true);
                 w.WriteString("rgb"); w.WriteBoolean(true);
@@ -144,7 +150,11 @@ sealed class Rpc : IDisposable
         if (!process.WaitForExit(2000) || process.ExitCode != 0) throw new IOException("Neovim exited abnormally");
     }
 
-    void Decode(ReadOnlySpan<byte> frame)
+    [DllImport("MacView")] static extern unsafe void renderMermaid(int token,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, delegate* unmanaged<int, int, int, void> completed);
+    [DllImport("MacView")] static extern void releaseMermaid(int token);
+
+    unsafe void Decode(ReadOnlySpan<byte> frame)
     {
         var r = new MessagePackReader(frame);
         try
@@ -155,6 +165,14 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
+                    case "nagi_mermaid" when r.ReadArrayHeader() == 3:
+                        int token = r.ReadInt32();
+                        string source = r.ReadString() ?? "";
+                        renderMermaid(token, source, r.ReadBoolean() ? 1 : 0, &Program.DiagramReady);
+                        break;
+                    case "nagi_mermaid_release" when r.ReadArrayHeader() == 1:
+                        releaseMermaid(r.ReadInt32());
+                        break;
                     case "nagi_window_closed" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
                         if (r.NextMessagePackType == MessagePackType.Integer) grid.ForgetWindow(r.ReadInt32());
                         break;

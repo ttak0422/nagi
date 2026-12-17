@@ -10,6 +10,16 @@
       system = "aarch64-darwin";
       pkgs = nixpkgs.legacyPackages.${system};
       sdk = pkgs.dotnet-sdk_11;
+      mermaid = pkgs.runCommand "mermaid-13.0.0" {
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/mermaid/-/mermaid-13.0.0.tgz";
+          hash = "sha256-tT8cTPLanGwX/B8JxH5UaKU9+VuUa/lx3lP81nXgQA8=";
+        };
+      } ''
+        mkdir -p "$out"
+        tar -xzf "$src" package/dist/mermaid.min.js package/LICENSE
+        cp package/dist/mermaid.min.js package/LICENSE "$out/"
+      '';
       appLocks = [ ./src/Nagi/packages.lock.json ];
       devLocks = appLocks ++ [
         ./tests/Nagi.Tests/packages.lock.json
@@ -32,6 +42,7 @@
     {
       devShells.${system}.default = pkgs.mkShell {
         RestoreSources = "${feedFor devLocks}";
+        NAGI_MERMAID_JS = "${mermaid}/mermaid.min.js";
         RestoreLockedMode = "true";
         packages = [
           sdk
@@ -46,6 +57,9 @@
           meta.mainProgram = "nagi";
           nativeBuildInputs = [ pkgs.stdenv.cc ];
           makeWrapperArgs = [
+            "--set"
+            "NAGI_MERMAID_JS"
+            "${mermaid}/mermaid.min.js"
             "--set-default"
             "NAGI_DEFAULT_NVIM"
             (pkgs.lib.getExe pkgs.neovim)

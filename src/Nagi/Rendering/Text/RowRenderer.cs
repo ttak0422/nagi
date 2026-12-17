@@ -17,7 +17,7 @@ sealed class RowRenderer
     [StructLayout(LayoutKind.Sequential)]
     struct DrawCursor
     {
-        public int Index, Foreground, Background, Shape, Percentage;
+        public int Index, Foreground, Background, Shape, Percentage, Start, End;
     }
 
     [DllImport("MacView")]
@@ -41,20 +41,48 @@ sealed class RowRenderer
         };
     }
 
-    public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX)
+    public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX, int cursorY)
     {
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
         int count = 0, used = 0;
         DrawCursor cursor = new() { Index = -1 };
-        int selected = grid.Cursor.Visible ? cursorX : -1;
+        int selected = grid.Cursor.Visible && y == cursorY ? cursorX : -1;
         for (int x = 0; x < line.Length;)
         {
             var cell = line[x];
             ref var dst = ref cells[count++];
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
-            if (x == selected)
+            int decoration = dst.Flags >> 8;
+            int target = decoration is >= 9 and <= 13 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
+            if (decoration != 0)
+            {
+                int start = x, offset = used;
+                // Hidden markup occupies source columns but has no ink.
+                while (x < line.Length && line[x].Style == cell.Style && line[x].Text == " ") x++;
+                if (target >= start && target < x) cursor.Start = cursor.End = 0;
+                while (x < line.Length && line[x].Style == cell.Style)
+                {
+                    var part = line[x].Text.AsSpan();
+                    int end = checked(used + part.Length);
+                    if (end > text.Length) Array.Resize(ref text, Math.Max(end, text.Length*2));
+                    if (x == target)
+                    {
+                        cursor.Start = used - offset;
+                        cursor.End = end - offset;
+                    }
+                    part.CopyTo(text.AsSpan(used));
+                    used = end;
+                    x++;
+                }
+                dst.Width = x - start;
+                dst.IconColumns = 0;
+                dst.Length = text.AsSpan(offset, used - offset).TrimEnd(' ').Length;
+                used = offset + dst.Length;
+                if (target < start || target >= x) continue;
+            }
+            if (decoration != 0 || x == selected)
             {
                 var style = grid.Cursor.Style;
                 cursor.Index = count - 1;
@@ -62,10 +90,11 @@ sealed class RowRenderer
                 cursor.Percentage = style.Percentage;
                 (cursor.Foreground, cursor.Background, _) = grid.Colors(cell.Style, true);
             }
+            if (decoration != 0) continue;
             var glyph = cell.Text.AsSpan();
             dst.IconColumns = dst.Width == 1 && !glyph.IsEmpty && glyph[0] >= '\uDB80'
                 ? IconColumns(glyph, x+1 < line.Length && line[x+1].Text == " " &&
-                    cursorX != x && cursorX != x+1)
+                    (y != cursorY || (cursorX != x && cursorX != x+1)))
                 : 0;
             if (glyph.IsEmpty || (glyph.Length == 1 && glyph[0] == ' ') ||
                 (glyph.Length >= 2 && KittyGraphics.Placeholder(cell.Text)))

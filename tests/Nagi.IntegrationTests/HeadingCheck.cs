@@ -1,0 +1,107 @@
+using System.Runtime.InteropServices;
+using Nagi.Neovim;
+
+namespace Nagi.IntegrationTests;
+
+sealed class HeadingCheck
+{
+    [DllImport("TextureProbe")] static extern int headingWidth(nint texture, int row);
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
+
+    enum Step { Start, Body, Down, Next, Up, End, First, Preview, Marker, Latin, Wide, Restore, Disabled }
+    (ulong Top, ulong Bottom) original, latin;
+    static (ulong Top, ulong Bottom) Pixels() => (headingRowHash(currentTexture(), 1), headingRowHash(currentTexture(), 2));
+    Step step;
+    int titleWidth;
+    public string Status => step.ToString();
+
+    void CheckLayout(Grid grid)
+    {
+        if (grid[1][2].Text != "H" || grid[12][0].Text != "#" || headingWidth(currentTexture(), 1) != titleWidth)
+            throw new IOException("Moving the cursor changed heading size or line positions");
+    }
+
+    public bool Advance(Grid grid, Rpc rpc)
+    {
+        switch (step)
+        {
+            case Step.Start:
+                step = Step.Body;
+                rpc.Send("nvim_command", """
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'foo','# bar','baz'}); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    """);
+                break;
+            case Step.Body when grid[0][0].Text == "f" && grid[3][0].Text == "b":
+                step = Step.Down;
+                rpc.Send("nvim_input", "<Down>");
+                break;
+            case Step.Down when grid.Y == 1 && grid.X == 2 && grid[1][2].Text == "b":
+                step = Step.Next;
+                rpc.Send("nvim_input", "<Down>");
+                break;
+            case Step.Next when grid.Y == 3 && grid.X == 0:
+                step = Step.Up;
+                rpc.Send("nvim_input", "<Up>");
+                break;
+            case Step.Up when grid.Y == 1 && grid.X == 2:
+                step = Step.End;
+                rpc.Send("nvim_input", "$");
+                break;
+            case Step.End when grid.Y == 1 && grid.X == 4:
+                step = Step.First;
+                rpc.Send("nvim_input", "^");
+                break;
+            case Step.First when grid.Y == 1 && grid.X == 2:
+                step = Step.Preview;
+                rpc.Send("nvim_command", """
+                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    """);
+                break;
+            case Step.Preview when grid[1][2].Text == "H" && grid[12][0].Text == "#":
+                int previous = int.MaxValue;
+                for (int level = 1; level <= 5; level++)
+                {
+                    int width = headingWidth(currentTexture(), 2*level-1);
+                    if (width <= 0 || width >= previous)
+                        throw new IOException($"H{level} width {width} after {previous}");
+                    previous = width;
+                }
+                titleWidth = headingWidth(currentTexture(), 1);
+                original = Pixels();
+                step = Step.Marker;
+                rpc.Send("nvim_input", "j");
+                break;
+            case Step.Marker when grid.Y == 1 && grid.X == 2:
+                CheckLayout(grid);
+                step = Step.Latin;
+                rpc.Send("nvim_input", "2l");
+                break;
+            case Step.Latin when grid.Y == 1 && grid.X == 4:
+                CheckLayout(grid);
+                latin = Pixels();
+                if (latin.Top == original.Top || latin.Bottom == original.Bottom)
+                    throw new IOException("Heading cursor missing from a row");
+                step = Step.Wide;
+                rpc.Send("nvim_input", "6l");
+                break;
+            case Step.Wide when grid.Y == 1 && grid.X == 10:
+                CheckLayout(grid);
+                var wide = Pixels();
+                if (wide.Top == latin.Top || wide.Bottom == latin.Bottom || wide == original)
+                    throw new IOException("Heading cursor did not follow wide text");
+                step = Step.Restore;
+                rpc.Send("nvim_input", "k");
+                break;
+            case Step.Restore when grid.Y == 0 && grid[1][2].Text == "H":
+                CheckLayout(grid);
+                if (Pixels() != original) throw new IOException("Heading cursor left stale pixels");
+                step = Step.Disabled;
+                rpc.Send("nvim_command", "NagiMarkdown");
+                break;
+            case Step.Disabled when grid[1][0].Text == "#" && grid[5][4].Text == "#":
+                return true;
+        }
+        return false;
+    }
+}

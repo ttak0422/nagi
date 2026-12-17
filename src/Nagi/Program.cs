@@ -42,6 +42,17 @@ static unsafe class Program
         catch (Exception ex) { failure = ex; stopView(); }
     }
 
+    [UnmanagedCallersOnly]
+    internal static void DiagramReady(int token, int width, int height)
+    {
+        // The renderer completes on AppKit's thread. Keep pipe writes off it.
+        _ = Task.Run(() =>
+        {
+            try { rpc.Send("nvim_command", $"lua nagi._diagram_ready({token},{width},{height})"); }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
+        });
+    }
+
     static int Main(string[] args) => Run(args);
 
     // AppKit owns a single application loop. Run once on the process main thread.

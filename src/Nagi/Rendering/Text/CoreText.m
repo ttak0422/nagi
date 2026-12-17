@@ -71,8 +71,49 @@ static id glyphLine(const unichar *chars, int length, int style) {
 }
 
 // Layout and shape values match RowRenderer.DrawCursor and CursorShape.
-typedef struct { int index, fg, bg, shape, percentage; } DrawCursor;
+typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
 enum { Block = 0, Vertical = 1, Horizontal = 2 };
+
+// Render the same shaped line through two adjacent row clips. Each half can
+// scroll offscreen or be repainted independently without an extra texture.
+static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const DrawCursor *cursor) {
+    static const CGFloat sizes[] = { 1, 1.90, 1.65, 1.43, 1.24, 1.08 };
+    int heading = c.flags >> 8;
+    id line = glyphLine(text,c.length,1);
+    CTLineRef title = (__bridge CTLineRef)line;
+    CGRect ink = CTLineGetBoundsWithOptions(title,kCTLineBoundsUseGlyphPathBounds);
+    if (CGRectIsEmpty(ink)) return;
+    CGFloat scale = MIN(sizes[heading & 7], MIN(box.size.width/ink.size.width, 2*CellH/ink.size.height));
+    CGFloat center = (heading & 8) ? CGRectGetMaxY(box) : CGRectGetMinY(box);
+    CGContextSaveGState(canvas);
+    CGContextClipToRect(canvas,box);
+    CGContextTranslateCTM(canvas,box.origin.x,center);
+    CGContextScaleCTM(canvas,scale,scale);
+    CGFloat left = -CGRectGetMinX(ink), baselineY = -CGRectGetMidY(ink);
+    CGContextSetTextPosition(canvas,left,baselineY);
+    CTLineDraw(title,canvas);
+    if (cursor) {
+        // Use the shaped text's UTF-16 offsets, including wide and combined characters.
+        CGFloat x = CTLineGetOffsetForStringIndex(title,MIN(c.length,cursor->start),NULL);
+        CGFloat end = CTLineGetOffsetForStringIndex(title,MIN(c.length,cursor->end),NULL);
+        CGFloat width = fabs(end-x);
+        if (width == 0) width = CellW;
+        CGFloat height = MIN(2*CellH/scale,MAX(ink.size.height,CellH));
+        CGRect caret = CGRectMake(MAX(0,left+MIN(x,end)), -height/2, width, height);
+        CGFloat fraction = cursor->percentage/100.;
+        if (cursor->end == 0 || cursor->shape == Vertical)
+            caret.size.width = cursor->end == 0 ? 1 : MAX(1,width*fraction);
+        else if (cursor->shape == Horizontal)
+            caret.size.height = MAX(1,height*fraction);
+        CGContextClipToRect(canvas,caret);
+        color(canvas,cursor->bg);
+        CGContextFillRect(canvas,caret);
+        color(canvas,cursor->fg);
+        CGContextSetTextPosition(canvas,left,baselineY);
+        CTLineDraw(title,canvas);
+    }
+    CGContextRestoreGState(canvas);
+}
 
 static void drawGlyph(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
     CGFloat bottom = box.origin.y;
@@ -112,6 +153,8 @@ static CGRect cursorRect(CGRect box, const DrawCursor *cursor) {
     return box;
 }
 
+void drawMermaid(CGContextRef, CGRect, const unichar *, int, BOOL);
+
 void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const DrawCursor *cursor) {
     Canvas target = currentCanvas();
     CGContextRef canvas = target.context;
@@ -131,6 +174,12 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         BOOL selected = i == cursor->index;
         if (!selected && !c.length && !(c.flags & 4)) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
+        if ((c.flags >> 8) && c.length) {
+            if ((c.flags >> 8) == 16) drawMermaid(canvas,box,text,c.length,selected);
+            else drawHeading(canvas,box,c,text,selected ? cursor : NULL);
+            text += c.length;
+            continue;
+        }
         if (!selected || cursor->shape != Block) drawGlyph(canvas,box,c,text);
         if (selected) {
             // Repaint only the covered part of the glyph in the cursor colors.

@@ -4,7 +4,7 @@ using Nagi.Kitty;
 namespace Nagi.Neovim;
 
 readonly record struct Cell(string? Text, int Style);
-readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline);
+readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline, int Decoration = 0);
 
 sealed partial class Grid(Action<Grid> present)
 {
@@ -46,7 +46,7 @@ sealed partial class Grid(Action<Grid> present)
                 (fg, bg) = (cursorFg, cursorBg);
             }
         }
-        return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0));
+        return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0) | (s.Decoration << 8));
     }
 
     bool updating;
@@ -132,9 +132,16 @@ sealed partial class Grid(Action<Grid> present)
                         break;
                     case "hl_attr_define":
                         int id = r.ReadInt32();
-                        styles[id] = ReadStyle(ref r);
-                        if (id == Cursor.Style.Attribute) DamageCursor();
+                        var style = ReadStyle(ref r);
                         n -= 2;
+                        if (n >= 2)
+                        {
+                            r.Skip(); // cterm attributes
+                            style = style with { Decoration = ReadDecoration(ref r) };
+                            n -= 2;
+                        }
+                        styles[id] = style;
+                        if (id == Cursor.Style.Attribute) DamageCursor();
                         break;
                     case "grid_clear":
                         var cleared = Get(r.ReadInt32());
@@ -184,6 +191,24 @@ sealed partial class Grid(Action<Grid> present)
                 while (n-- > 0) r.Skip();
             }
         }
+    }
+
+    // ext_hlstate preserves group names even when all headings use the same color.
+    static int ReadDecoration(ref MessagePackReader r)
+    {
+        int heading = 0;
+        for (int i = r.ReadArrayHeader(); i > 0; i--)
+            for (int j = r.ReadMapHeader(); j > 0; j--)
+            {
+                if (r.ReadString() != "hi_name") { r.Skip(); continue; }
+                var name = r.ReadString().AsSpan();
+                if (name.SequenceEqual("NagiMermaid")) heading = 16;
+                if (name is not [.. var prefix, >= '1' and <= '5']) continue;
+                int level = name[^1] - '0';
+                if (prefix.SequenceEqual("NagiHeadingTop")) heading = level;
+                if (prefix.SequenceEqual("NagiHeadingBottom")) heading = 8 + level;
+            }
+        return heading;
     }
 
     static Style ReadStyle(ref MessagePackReader r)

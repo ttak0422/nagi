@@ -11,11 +11,13 @@
     <InternalsVisibleTo Include="Nagi.Tests" />
     <InternalsVisibleTo Include="Nagi.IntegrationTests" />
     <InternalsVisibleTo Include="Nagi.Benchmarks" />
+    <EmbeddedResource Include="Runtime/code.lua" LogicalName="code.lua" />
+    <EmbeddedResource Include="Runtime/markdown.lua" LogicalName="markdown.lua" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />
     <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h" />
     <Content Include="$(IntermediateOutputPath)libMacView.dylib" Link="libMacView.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="MacView" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectFullPath);@(NativeSource);@(NativeHeader)" Outputs="$(IntermediateOutputPath)libMacView.dylib">
-    <Exec Command="clang -O2 -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework QuartzCore -framework CoreText -framework Metal -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
+    <Exec Command="clang -O2 -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework WebKit -framework QuartzCore -framework CoreText -framework Metal -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
   </Target>
 </Project>
