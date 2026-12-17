@@ -56,7 +56,20 @@ static void resizeGrid(void) {
     }
     [super mouseDown:event];
 }
+// Let the editor resolve buffer-local mappings before the global paste mapping.
+- (BOOL)handlePasteKey:(NSEvent *)event {
+    NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if ((event.modifierFlags & mask) != NSEventModifierFlagCommand ||
+        ![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return NO;
+    input("<D-v>", 0, 0);
+    return YES;
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    return [self handlePasteKey:event] || [super performKeyEquivalent:event];
+}
 - (void)keyDown:(NSEvent *)event {
+    if ([self handlePasteKey:event]) return;
     NSString *key = nil;
     switch (event.keyCode) {
         case 53: key = @"Esc"; break;
