@@ -11,6 +11,13 @@ vim.api.nvim_create_autocmd('TermResponse', {
 })
 
 local function verify()
+  local win = vim.api.nvim_get_current_win()
+  local base = nagi.get_font_size(win)
+  assert(not pcall(nagi.set_font_size, -1, 18))
+  assert(not pcall(nagi.set_font_size, 0, 0))
+  assert(not pcall(nagi.set_font_size, 0, 129))
+  assert(not pcall(nagi.set_font_size, 0, 0/0))
+  assert(nagi.get_font_size(0) == base)
   vim.api.nvim_ui_send('\27]11;?\7\27[5n\27]11;?\27\\')
   local ready = vim.wait(1000, function() return #replies >= 3 end, 5)
   local messages = vim.fn.execute('messages')

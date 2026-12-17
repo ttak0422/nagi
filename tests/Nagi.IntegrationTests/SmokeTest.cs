@@ -8,13 +8,13 @@ sealed class SmokeTest(string mode)
     [DllImport("MacView")] static extern nint currentFont();
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
-    [DllImport("TextureProbe")] static extern double pointSize(nint font);
+    readonly ZoomCheck zoom = new();
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -26,19 +26,10 @@ sealed class SmokeTest(string mode)
             if (checkWindow(mode == "none" ? 1 : 0, currentFont()) == 0)
                 throw new IOException($"Font, window style, focus or resize failed for {mode}");
             frames = -5;
-            rpc.Send("nvim_command", "lua nagi.set_font_size(0, 18)");
+            zoom.Advance(g, rpc);
         }
-        else if (frames == -5 && g.FontSizeOverride == 18)
+        else if (frames == -5 && zoom.Advance(g, rpc))
         {
-            if (pointSize(currentFont()) != 18)
-                throw new IOException("Font enlargement failed");
-            frames = -6;
-            rpc.Send("nvim_command", "lua nagi.set_font_size(0, nil)");
-        }
-        else if (frames == -6 && g.FontSizeOverride is null)
-        {
-            if (pointSize(currentFont()) != (mode == "none" ? 15 : 16))
-                throw new IOException("Font scale did not return to its base size");
             frames = -7;
             rpc.Send("nvim_command", "highlight TestCaret guibg=#28c196 guifg=#000000 | set guicursor=n:block-TestCaret,i:ver25-TestCaret,r:hor30-TestCaret");
         }
@@ -123,6 +114,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

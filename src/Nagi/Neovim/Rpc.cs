@@ -26,26 +26,47 @@ sealed class Rpc : IDisposable
         // The embedded editor uses channel 1 for its parent over stdio.
         start.ArgumentList.Add("""
             lua vim.g.nagi = true
-            local override
-            local function check_window(win)
-              assert(win == 0 or win == vim.api.nvim_get_current_win(),
-                "only the current window is supported on a shared grid")
+            local sizes = {}
+            local function window(win)
+              if win == 0 then return vim.api.nvim_get_current_win() end
+              assert(type(win) == "number" and win % 1 == 0 and vim.api.nvim_win_is_valid(win),
+                "expected a valid window ID or 0")
+              return win
             end
             _G.nagi = {}
             function nagi.get_font_size(win)
-              check_window(win)
-              return override or tonumber(vim.o.guifont:match("^[^,]-:h([%d.]+)")) or 16
+              return sizes[window(win)] or tonumber(vim.o.guifont:match("^[^,]-:h([%d.]+)")) or 16
             end
             function nagi.set_font_size(win, size)
-              check_window(win)
+              win = window(win)
               assert(size == nil or (type(size) == "number" and size >= 1 and size <= 128),
                 "font size must be between 1 and 128 points or nil")
-              vim.rpcnotify(1, "nagi_set_font_size", size or vim.NIL)
-              override = size
+              if sizes[win] == size then return end
+              vim.rpcnotify(1, "nagi_set_font_size", win, size or vim.NIL)
+              sizes[win] = size
             end
+            vim.api.nvim_create_autocmd("WinClosed", { callback = function(ev)
+              local win = tonumber(ev.match)
+              if sizes[win] then
+                sizes[win] = nil
+                vim.rpcnotify(1, "nagi_window_closed", win)
+              end
+            end })
             """);
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
+    }
+
+    public void ResizeGrid(int id, int width, int height)
+    {
+        lock (writeLock)
+        {
+            using var w = new MessagePackWriter();
+            w.WriteArrayHeader(4); w.WriteInt32(0); w.WriteInt32(++sequence);
+            w.WriteString("nvim_ui_try_resize_grid");
+            w.WriteArrayHeader(3); w.WriteInt32(id); w.WriteInt32(width); w.WriteInt32(height);
+            w.WriteTo(process.StandardInput.BaseStream);
+        }
     }
 
     public void Send(string method, string? arg = null, int width = 0, int height = 0)
@@ -72,7 +93,8 @@ sealed class Rpc : IDisposable
             w.WriteInt32(width); w.WriteInt32(height);
             if (attach)
             {
-                w.WriteMapHeader(3);
+                w.WriteMapHeader(4);
+                w.WriteString("ext_multigrid"); w.WriteBoolean(true);
                 w.WriteString("stdout_tty"); w.WriteBoolean(true);
                 w.WriteString("rgb"); w.WriteBoolean(true);
                 w.WriteString("ext_linegrid"); w.WriteBoolean(true);
@@ -133,10 +155,15 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
-                    case "nagi_set_font_size" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
-                        if (r.TryReadNil()) grid.SetFontSize(null);
+                    case "nagi_window_closed" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
+                        if (r.NextMessagePackType == MessagePackType.Integer) grid.ForgetWindow(r.ReadInt32());
+                        break;
+                    case "nagi_set_font_size" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 2:
+                        if (r.NextMessagePackType != MessagePackType.Integer) break;
+                        int window = r.ReadInt32();
+                        if (r.TryReadNil()) grid.SetFontSize(window, null);
                         else if (r.NextMessagePackType is MessagePackType.Float or MessagePackType.Integer)
-                            grid.SetFontSize(r.ReadDouble());
+                            grid.SetFontSize(window, r.ReadDouble());
                         break;
                 }
             }

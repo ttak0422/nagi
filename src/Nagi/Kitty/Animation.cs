@@ -70,6 +70,13 @@ sealed partial class KittyGraphics
     {
         foreach (var cell in g.Cells)
             if (Placeholder(cell.Text) && g.Colors(cell.Style,false).fg == (id & 0xffffff)) return true;
+        foreach (var layer in g.VisibleLayers)
+        {
+            if (!layer.Separate) continue;
+            for (int y = 0; y < layer.Height; y++)
+                foreach (var cell in layer[y])
+                    if (Placeholder(cell.Text) && g.Colors(cell.Style,false).fg == (id & 0xffffff)) return true;
+        }
         return false;
     }
 
