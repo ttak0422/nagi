@@ -10,6 +10,8 @@
       system = "aarch64-darwin";
       pkgs = nixpkgs.legacyPackages.${system};
       sdk = pkgs.dotnet-sdk_11;
+      # The SDK supplies ILCompiler and ILLink from its library-packs.
+      # Only the application's regular packages come from the NuGet feed.
       appLocks = [ ./src/Nagi/packages.lock.json ];
       devLocks = appLocks ++ [
         ./tests/Nagi.Tests/packages.lock.json
@@ -45,6 +47,25 @@
           pname = "nagi";
           meta.mainProgram = "nagi";
           nativeBuildInputs = [ pkgs.stdenv.cc ];
+          buildInputs = [ pkgs.darwin.ICU ];
+          # Nixpkgs fallback packages have empty content hashes (NU1403).
+          preConfigure = "unset NUGET_FALLBACK_PACKAGES";
+          # Swift core stubs live in the toolchain, Foundation in the SDK.
+          preInstall = ''
+            export NIX_LDFLAGS="$NIX_LDFLAGS -L${pkgs.swiftPackages.stdlib.dev}/lib/swift/macosx -L${pkgs.apple-sdk.sdkroot}/usr/lib/swift"
+          '';
+          outputs = [ "out" "debug" ];
+          postInstall = ''
+            test ! -e "$out/lib/nagi/nagi.dll"
+            moveToOutput lib/nagi/nagi.dSYM "$debug"
+          '';
+          selfContainedBuild = true;
+          dotnetFlags = [
+            "-p:PublishAot=true"
+            "-p:SysRoot=${pkgs.apple-sdk.sdkroot}"
+            "-p:UseLdClassicXCodeLinker=false"
+          ];
+          dotnetInstallFlags = [ "-p:UseNixClangTarget=true" ];
           makeWrapperArgs = [
             "--set-default"
             "NAGI_DEFAULT_NVIM"
@@ -68,7 +89,7 @@
           ];
           nugetDeps = [ ];
           dotnet-sdk = sdk;
-          dotnet-runtime = pkgs.dotnet-runtime_11;
+          dotnet-runtime = null;
           executables = [ "nagi" ];
         };
       };
