@@ -49,6 +49,9 @@ sealed partial class Grid(Action<Grid> present)
         return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0));
     }
 
+    public readonly MouseLayout Mouse = new();
+    public volatile bool MouseEnabled;
+    public Action<bool>? TrackMouseMoves;
     bool updating;
     public int Tick()
     {
@@ -84,8 +87,19 @@ sealed partial class Grid(Action<Grid> present)
                 updating = true;
                 switch (name)
                 {
+                    case "mouse_on":
+                    case "mouse_off":
+                        MouseEnabled = name == "mouse_on";
+                        break;
                     case "option_set":
-                        if (r.ReadString() == "guifont")
+                        string? option = r.ReadString();
+                        if (option == "mousemoveevent")
+                        {
+                            bool track = r.ReadBoolean();
+                            TrackMouseMoves?.Invoke(track);
+                            n--;
+                        }
+                        else if (option == "guifont")
                         {
                             var font = r.ReadString() ?? "";
                             if (font != GuiFont)

@@ -4,6 +4,19 @@
 #import "Rendering/Metal/Surface.h"
 
 static void (*input)(const char *, int, int);
+typedef void (*MouseInput)(int, int, int, double, double);
+static MouseInput mouseInput;
+enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move };
+enum { WheelButton = 5, MoveButton = 6 };
+
+static int modifiers(NSEvent *event) {
+    NSEventModifierFlags flags = event.modifierFlags;
+    return (flags & NSEventModifierFlagShift ? 1 : 0) |
+           (flags & NSEventModifierFlagControl ? 2 : 0) |
+           (flags & NSEventModifierFlagOption ? 4 : 0) |
+           (flags & NSEventModifierFlagCommand ? 8 : 0);
+}
+
 static NSWindow *window;
 static CAMetalLayer *surface;
 static NSEdgeInsets padding;
@@ -38,7 +51,10 @@ static void resizeGrid(void) {
 
 @interface Editor : NSView <NSWindowDelegate, NSApplicationDelegate>
 @end
-@implementation Editor
+@implementation Editor {
+    unsigned pressed;
+    CGFloat scrollX, scrollY;
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)windowShouldClose:(NSWindow *)sender { input(NULL, 0, 0); return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
@@ -48,13 +64,74 @@ static void resizeGrid(void) {
 - (void)windowDidResize:(NSNotification *)note {
     resizeGrid();
 }
+// Preserve fractional cells until the target window's zoom is known.
+- (NSPoint)gridPoint:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    return NSMakePoint((p.x - CGRectGetMinX(surface.frame)) / CellW,
+                       (CGRectGetMaxY(surface.frame) - p.y) / CellH);
+}
+- (BOOL)insideGrid:(NSPoint)p {
+    return p.x >= 0 && p.y >= 0 && p.x < floor(surface.bounds.size.width / CellW)
+        && p.y < floor(surface.bounds.size.height / CellH);
+}
+- (void)button:(NSEvent *)event action:(int)action {
+    NSInteger button = event.buttonNumber;
+    if (button < 0 || button > 4) return;
+    NSPoint p = [self gridPoint:event];
+    unsigned bit = 1u << button;
+    if (action == Press) {
+        if (![self insideGrid:p]) return;
+        pressed |= bit;
+    } else {
+        if (!(pressed & bit)) return;
+        if (action == Release) pressed &= ~bit;
+        p.x = MAX(0, MIN(p.x, nextafter(floor(surface.bounds.size.width / CellW), 0)));
+        p.y = MAX(0, MIN(p.y, nextafter(floor(surface.bounds.size.height / CellH), 0)));
+    }
+    mouseInput((int)button, action, modifiers(event), p.x, p.y);
+}
 - (void)mouseDown:(NSEvent *)event {
     if (!(self.window.styleMask & NSWindowStyleMaskTitled) &&
         (event.modifierFlags & NSEventModifierFlagCommand)) {
         [self.window performWindowDragWithEvent:event];
         return;
     }
-    [super mouseDown:event];
+    [self button:event action:Press];
+}
+- (void)mouseDragged:(NSEvent *)event { [self button:event action:Drag]; }
+- (void)mouseUp:(NSEvent *)event { [self button:event action:Release]; }
+- (void)rightMouseDown:(NSEvent *)event { [self button:event action:Press]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self button:event action:Drag]; }
+- (void)rightMouseUp:(NSEvent *)event { [self button:event action:Release]; }
+- (void)otherMouseDown:(NSEvent *)event { [self button:event action:Press]; }
+- (void)otherMouseDragged:(NSEvent *)event { [self button:event action:Drag]; }
+- (void)otherMouseUp:(NSEvent *)event { [self button:event action:Release]; }
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint p = [self gridPoint:event];
+    if ([self insideGrid:p]) mouseInput(MoveButton, Move, modifiers(event), p.x, p.y);
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    NSPoint p = [self gridPoint:event];
+    if (![self insideGrid:p]) return;
+    CGFloat dx = event.scrollingDeltaX, dy = event.scrollingDeltaY;
+    if (event.phase & NSEventPhaseBegan) scrollX = scrollY = 0;
+    if (event.hasPreciseScrollingDeltas) {
+        // Accumulate trackpad points. Neovim applies 'mousescroll' per notch.
+        scrollX += dx / CellW;
+        scrollY += dy / CellH;
+        dx = trunc(scrollX); dy = trunc(scrollY);
+        scrollX -= dx; scrollY -= dy;
+    } else {
+        dx = copysign(ceil(fabs(dx)), dx);
+        dy = copysign(ceil(fabs(dy)), dy);
+    }
+    int mods = modifiers(event);
+    for (int i = 0; i < MIN(32, fabs(dy)); i++)
+        mouseInput(WheelButton, dy > 0 ? WheelUp : WheelDown, mods, p.x, p.y);
+    for (int i = 0; i < MIN(32, fabs(dx)); i++)
+        mouseInput(WheelButton, dx > 0 ? WheelLeft : WheelRight, mods, p.x, p.y);
 }
 // Let the editor resolve buffer-local mappings before the global paste mapping.
 - (BOOL)handlePasteKey:(NSEvent *)event {
@@ -89,7 +166,7 @@ static void resizeGrid(void) {
     NSUInteger mods = event.modifierFlags;
     NSString *raw = event.charactersIgnoringModifiers;
     if (mods & NSEventModifierFlagCommand) {
-        if ([raw isEqual:@"q"] || [raw isEqual:@"w"]) input(NULL, 0, 0);
+        if ([raw isEqual:@"w"]) input(NULL, 0, 0);
         return;
     }
     BOOL ctrl = mods & NSEventModifierFlagControl;
@@ -107,10 +184,21 @@ static void resizeGrid(void) {
 }
 @end
 
-int openView(void (*callback)(const char *, int, int), int width, int height, int background, int borderless,
+static void installMainMenu(void) {
+    NSMenu *bar = [NSMenu new];
+    NSMenuItem *app = [bar addItemWithTitle:@"Nagi" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Nagi"];
+    NSMenuItem *quit = [menu addItemWithTitle:@"Quit Nagi" action:@selector(terminate:) keyEquivalent:@"q"];
+    quit.target = NSApp;
+    app.submenu = menu;
+    NSApp.mainMenu = bar;
+}
+
+int openView(void (*callback)(const char *, int, int), MouseInput mouse, int width, int height, int background, int borderless,
              int top, int bottom, int right, int left) {
     [NSApplication sharedApplication];
     input = callback;
+    mouseInput = mouse;
     surface = createMetalSurface();
     if (!surface) return 0;
     [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
@@ -136,6 +224,7 @@ int openView(void (*callback)(const char *, int, int), int width, int height, in
     [window makeFirstResponder:view];
     window.delegate = view;
     NSApp.delegate = view;
+    installMainMenu();
     if (background) [window orderBack:nil];
     else { [window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
     return 1;
@@ -157,6 +246,10 @@ void updateCellSize(int width, int height, int snapWindow) {
             [window setContentSize:snapped];
     }
     resizeGrid();
+}
+
+void trackMouseMoves(int enabled) {
+    dispatch_async(dispatch_get_main_queue(), ^{ window.acceptsMouseMovedEvents = enabled != 0; });
 }
 
 void runView(void) { @autoreleasepool { [NSApp run]; } }

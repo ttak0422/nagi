@@ -7,7 +7,7 @@ sealed class WindowGrid(int id)
 {
     public int Id => id;
     public int Window, Left, Top, Columns, Rows, Order;
-    public bool Visible, Floating;
+    public bool Visible, Floating, MouseEnabled = true;
     public int Width, Height;
     public double Scale = 1;
     public bool Separate => Floating || Scale != 1;

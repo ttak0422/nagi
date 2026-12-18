@@ -74,7 +74,9 @@ sealed partial class Grid
         if (floating)
         {
             // Use the editor's resolved screen coordinates and composition order.
-            for (int i = 0; i < 6; i++) r.Skip();
+            for (int i = 0; i < 4; i++) r.Skip();
+            layer.MouseEnabled = r.ReadBoolean();
+            r.Skip(); // zindex
             layer.Order = r.ReadInt32();
             layer.Top = r.ReadInt32();
             layer.Left = r.ReadInt32();
@@ -82,6 +84,7 @@ sealed partial class Grid
         }
         else
         {
+            layer.MouseEnabled = true;
             layer.Order = -1;
             layer.Top = r.ReadInt32();
             layer.Left = r.ReadInt32();
@@ -106,6 +109,7 @@ sealed partial class Grid
         var layer = Get(id);
         layer.Damage(Dirty);
         layer.Floating = true;
+        layer.MouseEnabled = false;
         layer.Top = top;
         layer.Order = order;
         FloatBounds(layer);

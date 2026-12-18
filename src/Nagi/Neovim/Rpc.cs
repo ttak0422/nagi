@@ -69,6 +69,24 @@ sealed class Rpc : IDisposable
         }
     }
 
+    MouseCell? lastMove;
+    public void Mouse(string button, string action, string modifiers, double x, double y)
+    {
+        if (!grid.MouseEnabled) return;
+        var cell = grid.Mouse.Locate(x, y);
+        if (button == "move" && cell == lastMove) return;
+        lastMove = button == "move" ? cell : null;
+        lock (writeLock)
+        {
+            using var w = new MessagePackWriter();
+            w.WriteArrayHeader(3); w.WriteInt32(2); w.WriteString("nvim_input_mouse");
+            w.WriteArrayHeader(6);
+            w.WriteString(button); w.WriteString(action); w.WriteString(modifiers);
+            w.WriteInt32(cell.Grid); w.WriteInt32(cell.Row); w.WriteInt32(cell.Column);
+            w.WriteTo(process.StandardInput.BaseStream);
+        }
+    }
+
     public void Send(string method, string? arg = null, int width = 0, int height = 0)
     {
         lock (writeLock) Write(method, arg, width, height);

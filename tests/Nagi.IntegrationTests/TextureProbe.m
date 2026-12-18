@@ -43,6 +43,11 @@ int checkWindow(int borderless, NSFont *font) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         for (NSWindow *window in NSApp.windows) {
             if (![window.title isEqualToString:@"Nagi"]) continue;
+            NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
+            NSMenuItem *quit = [menu itemWithTitle:@"Quit Nagi"];
+            if (!quit || quit.target != NSApp || quit.action != @selector(terminate:) ||
+                ![quit.keyEquivalent isEqualToString:@"q"] ||
+                quit.keyEquivalentModifierMask != NSEventModifierFlagCommand) return;
             BOOL titled = (window.styleMask & NSWindowStyleMaskTitled) != 0;
             if (titled == (BOOL)borderless || !window.canBecomeKeyWindow ||
                 !window.canBecomeMainWindow || window.firstResponder != window.contentView ||
@@ -98,4 +103,42 @@ int cursorMatches(id<MTLTexture> texture, int col, int row, int widthPercent, in
         for (int x=0; x<w; x++)
             if (((pixels[y][x] & 0xffffff) == rgb) != (x < width && y >= h-height)) return 0;
     return 1;
+}
+
+@interface ProbeWheel : NSEvent
+@property NSPoint point;
+@end
+@implementation ProbeWheel
+- (NSPoint)locationInWindow { return self.point; }
+- (NSEventModifierFlags)modifierFlags { return 0; }
+- (NSEventPhase)phase { return NSEventPhaseNone; }
+- (BOOL)hasPreciseScrollingDeltas { return YES; }
+- (CGFloat)scrollingDeltaX { return 0; }
+- (CGFloat)scrollingDeltaY { return -probeHeight / 2.0; }
+@end
+
+void pointerEvent(int action, double col, double row) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqualToString:@"Nagi"]) continue;
+            NSView *view = window.contentView;
+            CGRect frame = view.layer.sublayers.firstObject.frame;
+            NSPoint point = NSMakePoint(CGRectGetMinX(frame)+col*probeWidth,
+                                        CGRectGetMaxY(frame)-row*probeHeight);
+            if (action == 3) {
+                ProbeWheel *event = [ProbeWheel new];
+                event.point = point;
+                [view scrollWheel:event];
+                return;
+            }
+            NSEventType types[] = {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp};
+            NSEvent *event = [NSEvent mouseEventWithType:types[action] location:point modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                context:nil eventNumber:1 clickCount:1 pressure:1];
+            if (action == 0) [view mouseDown:event];
+            if (action == 1) [view mouseDragged:event];
+            if (action == 2) [view mouseUp:event];
+            return;
+        }
+    });
 }

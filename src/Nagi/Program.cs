@@ -7,8 +7,10 @@ namespace Nagi;
 
 static unsafe class Program
 {
-    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless,
+    [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback,
+        delegate* unmanaged<int, int, int, double, double, void> mouse, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
+    [DllImport("MacView")] static extern void trackMouseMoves(int enabled);
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -42,6 +44,22 @@ static unsafe class Program
         catch (Exception ex) { failure = ex; stopView(); }
     }
 
+    static readonly string[] Buttons = ["left", "right", "middle", "x1", "x2", "wheel", "move"];
+    static readonly string[] Actions = ["press", "drag", "release", "up", "down", "left", "right", ""];
+    static readonly string[] Modifiers = Enumerable.Range(0, 16).Select(mask =>
+        string.Concat("SCAD".Where((_, bit) => (mask & (1 << bit)) != 0))).ToArray();
+
+    [UnmanagedCallersOnly]
+    static void Mouse(int button, int action, int modifiers, double x, double y)
+    {
+        try
+        {
+            rpc.Mouse(Buttons[button], Actions[action], Modifiers[modifiers], x, y);
+        }
+        catch (IOException ex) when (ex.InnerException is System.Net.Sockets.SocketException { NativeErrorCode: 32 }) { }
+        catch (Exception ex) { failure = ex; stopView(); }
+    }
+
     static int Main(string[] args) => Run(args);
 
     // AppKit owns a single application loop. Run once on the process main thread.
@@ -50,18 +68,20 @@ static unsafe class Program
         var grid = new Grid(g =>
         {
             FrameRenderer.Present(g);
+            g.Mouse.Publish(g.VisibleLayers);
             afterPresent?.Invoke(g, rpc);
         });
         try
         {
             var settings = Settings.Load();
             var padding = settings.WindowPadding;
-            if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0,
+            if (openView(&Input, &Mouse, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
             using var session = new Rpc(args, grid);
             rpc = session;
+            grid.TrackMouseMoves = enabled => trackMouseMoves(enabled ? 1 : 0);
             grid.ResizeGrid = session.ResizeGrid;
             grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);
             rpc.Send("nvim_ui_attach", width:InitialColumns, height:InitialRows);
