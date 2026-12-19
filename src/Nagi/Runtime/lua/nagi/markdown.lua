@@ -1,9 +1,8 @@
--- Opt-in per buffer. Restore window-local conceal settings when leaving the preview.
+-- Restore window-local conceal settings when leaving the preview.
 local api = vim.api
 local ns = api.nvim_create_namespace('nagi.markdown')
 local buffers = {}
 local layout = require('nagi.layout')
-local query
 local code_view
 
 -- Scope the extra injection patterns to buffers with preview enabled.
@@ -25,24 +24,7 @@ vim.treesitter.query.add_directive('nagi-diff-language!', function(match, _, buf
 end)
 
 local previews = api.nvim_create_namespace('nagi.preview')
-local pending, active, serial = {}, nil, 0
-
-local function pump()
-  if active then return end
-  while #pending > 0 do
-    local item = table.remove(pending, 1)
-    if not item.removed then
-      active = item
-      vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind)
-      return
-    end
-  end
-end
-
-local function release(item)
-  item.removed = true
-  if item.width then vim.rpcnotify(1, 'nagi_preview_release', item.id) end
-end
+local preview = require('nagi.preview')
 
 local function editing_row(buf)
   if api.nvim_get_current_buf() ~= buf or not api.nvim_get_mode().mode:match('^[iR]') then return end
@@ -111,26 +93,17 @@ end
 
 local update
 
-function nagi._preview_ready(id, width, height)
-  local item = active
-  if not item or item.id ~= id then return end
-  active = nil
-  if item.removed then
-    if width > 0 then vim.rpcnotify(1, 'nagi_preview_release', id) end
-  elseif width > 0 then
-    item.width, item.height = width, height
-    if item.inline then
-      item.columns = math.max(#tostring(id), math.min(80, math.ceil(2 * width / height)))
-    elseif item.kind ~= 'mermaid' then
-      item.columns = math.max(8, math.min(80, math.ceil(width / 9)))
-    end
-    if item.table_row == 'preview' then
-      update(item.buf, true)
-    else
-      display(item.buf)
-    end
+local function ready(item)
+  if item.inline then
+    item.columns = math.max(#tostring(item.id), math.min(80, math.ceil(2 * item.width / item.height)))
+  elseif item.kind ~= 'mermaid' then
+    item.columns = math.max(8, math.min(80, math.ceil(item.width / 9)))
   end
-  pump()
+  if item.table_row == 'preview' then
+    update(item.buf, true)
+  else
+    display(item.buf)
+  end
 end
 
 local function normal_bg() return api.nvim_get_hl(0, { name = 'Normal', link = false }).bg or -1 end
@@ -156,9 +129,8 @@ local function update_blocks(buf, state, root)
     end
     if not item then
       if editing and editing >= first and editing <= last then return end
-      serial = serial + 1
-      item = { buf = buf, id = serial, kind = kind, source = source, dark = state.dark, bg = state.bg, columns = 80 }
-      pending[#pending + 1] = item
+      item = { buf = buf, kind = kind, source = source, dark = state.dark, bg = state.bg, columns = 80 }
+      preview.enqueue(item, ready)
     end
     item.first, item.last, item.col, item.stop = first, last, col, stop
     item.inline = col ~= nil
@@ -166,35 +138,32 @@ local function update_blocks(buf, state, root)
     return item
   end
 
-  layout.apply(buf, ns, state.parser, root, editing, function(node, text, row, col, last, stop)
+  layout.apply(buf, ns, state.parser, root, editing, state.indents, function(node, text, row, col, last, stop, path)
     local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
     local standalone = not line:sub(1, col):find('%S')
       and not api.nvim_buf_get_lines(buf, last, last + 1, false)[1]:sub(stop + 1):find('%S')
     if node:type() == 'image' then
-      for child in node:iter_children() do
-        if child:type() == 'link_destination' then
-          local path = vim.treesitter.get_node_text(child, buf):gsub('^<(.*)>$', '%1')
-          if path:lower():match('^https://') then
-            if vim.env.NAGI_REMOTE_IMAGES ~= '1' then return end
-          elseif path:match('^%a[%w+.-]*:') or path:match('^//') then
-            return
-          else
-            path = vim.uri_decode(path)
-            if path:find('%z') then return end
-            if path:sub(1, 1) ~= '/' then
-              path = vim.fs.joinpath(
-                api.nvim_buf_get_name(buf) == '' and vim.fn.getcwd() or vim.fs.dirname(api.nvim_buf_get_name(buf)),
-                path
-              )
-            end
-            path = vim.fs.normalize(path, { expand_env = false })
-          end
-          if standalone then
-            return add('image', path, row, last)
-          elseif row == last then
-            return add('image', path, row, last, col, stop)
-          end
+      if not path then return end
+      path = path:gsub('^<(.*)>$', '%1')
+      if path:lower():match('^https://') then
+        if vim.env.NAGI_REMOTE_IMAGES ~= '1' then return end
+      elseif path:match('^%a[%w+.-]*:') or path:match('^//') then
+        return
+      else
+        path = vim.uri_decode(path)
+        if path:find('%z') then return end
+        if path:sub(1, 1) ~= '/' then
+          path = vim.fs.joinpath(
+            api.nvim_buf_get_name(buf) == '' and vim.fn.getcwd() or vim.fs.dirname(api.nvim_buf_get_name(buf)),
+            path
+          )
         end
+        path = vim.fs.normalize(path, { expand_env = false })
+      end
+      if standalone then
+        return add('image', path, row, last)
+      elseif row == last then
+        return add('image', path, row, last, col, stop)
       end
     elseif text:sub(1, 2) == '$$' and standalone then
       add('math', vim.trim(text:sub(3, -3)), row, last)
@@ -208,7 +177,8 @@ local function update_blocks(buf, state, root)
     if col == 0 and last:type() == 'fenced_code_block_delimiter' and last:start() > first + 1 then
       local stop = last:start()
       local lang = api.nvim_buf_get_lines(buf, first, first + 1, false)[1]:match('^[`~]+%s*(%S+)')
-      if lang ~= 'mermaid' then
+      local preview = lang == 'mermaid' or lang == 'math'
+      if not preview then
         -- Inline padding must participate in cursor positioning before redraw.
         for row = first + 1, stop - 1 do
           api.nvim_buf_set_extmark(buf, ns, row, 0, {
@@ -218,21 +188,25 @@ local function update_blocks(buf, state, root)
           })
         end
       end
-      if lang == 'mermaid' and stop - first < 128 then
+      if preview and stop - first < 128 then
         local lines = api.nvim_buf_get_lines(buf, first + 1, stop, false)
-        add('mermaid', table.concat(lines, '\n'), first, stop)
+        add(lang, table.concat(lines, '\n'), first, stop)
       end
     end
   end
   for _, item in pairs(old) do
-    release(item)
+    preview.release(item)
   end
   state.blocks = blocks
   display(buf)
-  pump()
+  preview.pump()
 end
 
 local function highlights()
+  -- Only add typography. Palette, backgrounds and link colors belong to the editor.
+  api.nvim_set_hl(0, 'NagiStrong', { bold = true })
+  api.nvim_set_hl(0, 'NagiEmphasis', { italic = true })
+  api.nvim_set_hl(0, 'NagiStrike', { strikethrough = true })
   api.nvim_set_hl(0, 'NagiPreview', { nocombine = true })
   for level = 1, 6 do
     -- A link loses the distinct top/bottom names in the UI highlight metadata.
@@ -267,31 +241,25 @@ update = function(buf, force)
   local tree = state.parser:parse(true)[1]
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   state.tick, state.indents = tick, {}
-  for _, node in query:iter_captures(tree:root(), buf) do
-    local row, col = node:start()
-    local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
-    local prefix, spaces, text = line:match('^(#+)( +)(.+)$')
-    if col == 0 and prefix and #prefix <= 6 and not line:find('\t') then
-      text = vim.trim((text:gsub('%s+#+%s*$', '')))
-      local width = vim.fn.strdisplaywidth(text)
-      if width > 0 then
-        -- Preserve source column offsets in both halves. The renderer skips
-        -- the leading spaces when shaping and maps the cursor into the title.
-        local indent = #prefix + #spaces
-        state.indents[row + 1] = indent
-        local padding = math.max(width, vim.fn.strdisplaywidth(line) - indent - width)
-        local label = string.rep(' ', indent) .. text .. string.rep(' ', padding)
-        api.nvim_buf_set_extmark(buf, ns, row, 0, {
-          virt_text = { { label, 'NagiHeadingTop' .. #prefix } },
-          virt_text_pos = 'overlay',
-          virt_lines = { { { label, 'NagiHeadingBottom' .. #prefix } } },
-          priority = 200,
-        })
-      end
-    end
-  end
   update_blocks(buf, state, tree:root())
   skip_marker(buf)
+end
+
+-- A host can replace the Markdown injections with a fence-only query. The
+-- cached parser ignores new options, so attach a separate tree for preview
+-- in that case. Never replace global queries or edit the host parser.
+local function preview_parser(buf)
+  local ts = vim.treesitter
+  local files = ts.query.get_files('markdown', 'injections')
+  local parts = {}
+  for _, path in ipairs(files) do
+    parts[#parts + 1] = table.concat(vim.fn.readfile(path, 'b'), '\n')
+  end
+  local injections = table.concat(parts)
+  if ts.query.get('markdown', 'injections') == ts.query.parse('markdown', injections) then
+    return ts.get_parser(buf, 'markdown')
+  end
+  return ts._create_parser(buf, 'markdown', { injections = { markdown = injections } })
 end
 
 -- Keep fence lines in the grid: each carries one slice of the diagram.
@@ -334,7 +302,7 @@ local function disable(buf, wiping)
   local state = buffers[buf]
   if not state then return end
   for _, item in ipairs(state.blocks) do
-    release(item)
+    preview.release(item)
   end
   api.nvim_buf_clear_namespace(buf, previews, 0, -1)
   for win in pairs(state.windows) do
@@ -351,15 +319,9 @@ local function disable(buf, wiping)
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
 end
 
-api.nvim_create_user_command('NagiMarkdown', function()
-  local buf = api.nvim_get_current_buf()
-  if buffers[buf] then return disable(buf) end
-  if vim.bo[buf].filetype ~= 'markdown' then
-    return vim.notify('NagiMarkdown requires a Markdown buffer', vim.log.levels.WARN)
-  end
-  local parser = vim.treesitter.get_parser(buf, 'markdown')
+local function enable(buf)
+  local parser = preview_parser(buf)
   if not parser then return vim.notify('Markdown parser unavailable', vim.log.levels.WARN) end
-  query = query or vim.treesitter.query.parse('markdown', '(atx_heading) @heading')
   highlights()
   local group = api.nvim_create_augroup('NagiMarkdown' .. buf, {})
   buffers[buf] = {
@@ -432,6 +394,19 @@ api.nvim_create_user_command('NagiMarkdown', function()
     callback = function() disable(buf, true) end,
   })
   update(buf)
+end
+
+api.nvim_create_user_command('NagiMarkdown', function()
+  local buf = api.nvim_get_current_buf()
+  if buffers[buf] then
+    vim.b[buf].nagi_markdown_disabled = true
+    return disable(buf)
+  end
+  if vim.bo[buf].filetype ~= 'markdown' then
+    return vim.notify('NagiMarkdown requires a Markdown buffer', vim.log.levels.WARN)
+  end
+  vim.b[buf].nagi_markdown_disabled = nil
+  enable(buf)
 end, { desc = 'Toggle Markdown preview for this buffer' })
 
 local function refresh_previews()
@@ -453,5 +428,24 @@ api.nvim_create_autocmd('ColorScheme', {
 })
 
 return {
-  setup = function(overrides) code_view = require('nagi.code')(overrides) end,
+  setup = function(overrides, auto)
+    code_view = require('nagi.code')(overrides)
+    if not auto then return end
+    api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
+      callback = function(ev)
+        local buf = ev.buf
+        if vim.bo[buf].filetype ~= 'markdown' then
+          if buffers[buf] then disable(buf) end
+          return
+        end
+        -- Let filetype plugins finish configuring the window and highlighter.
+        vim.schedule(function()
+          if not api.nvim_buf_is_loaded(buf) or buffers[buf] or vim.b[buf].nagi_markdown_disabled then return end
+          if vim.bo[buf].filetype == 'markdown' and vim.bo[buf].buftype == '' and vim.fn.bufwinid(buf) ~= -1 then
+            enable(buf)
+          end
+        end)
+      end,
+    })
+  end,
 }

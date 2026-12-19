@@ -16,6 +16,7 @@ local function colors()
   local p = palettes[vim.o.background]
   api.nvim_set_hl(0, 'NagiCodeFile', { bg = defaults[vim.o.background].background })
   api.nvim_set_hl(0, 'NagiCode', { bg = p.background })
+  api.nvim_set_hl(0, 'NagiCodeEdge', { fg = p.background })
   api.nvim_set_hl(0, 'NagiCodeTab', { bg = p.tab_background, fg = p.tab_foreground })
 end
 
@@ -28,29 +29,35 @@ local function band(buf, first, stop, name)
   })
 end
 
-local function fence(buf, row, line, title, editing)
-  if not title or editing then band(buf, row, row+1, 'NagiCode') end
-  if editing then return end
+-- The filled half faces the code. Keep the filename tab at full height.
+local function fence(buf, row, width, edge, title, editing)
+  if editing then return band(buf, row, row+1, 'NagiCode') end
   local chunks = {}
-  if title then chunks[1] = { ' ' .. title .. ' ', 'NagiCodeTab' } end
-  local width = vim.fn.strdisplaywidth(line) - (title and vim.fn.strdisplaywidth(title)+2 or 0)
-  if width > 0 then chunks[#chunks+1] = { (' '):rep(width), title and 'Normal' or 'NagiCode' } end
+  if title then
+    local label = ' ' .. title .. ' '
+    chunks[1] = { label, 'NagiCodeTab' }
+    width = width - vim.fn.strdisplaywidth(label)
+  end
+  if width > 0 then
+    chunks[#chunks+1] = { edge:rep(math.ceil(width / vim.fn.strdisplaywidth(edge))), 'NagiCodeEdge' }
+  end
   api.nvim_buf_set_extmark(buf, ns, row, 0, {
     virt_text = chunks, virt_text_pos = 'overlay', priority = 200, ephemeral = true,
   })
 end
 
-local function block(win, buf, row, ending, first, stop)
+local function block(win, buf, row, ending, first, stop, width)
   local line = api.nvim_buf_get_lines(buf, row, row+1, false)[1]
   local info = vim.trim(line:match('^[~`]+(.*)'))
   local spec = info:gsub('^diff%s+', '')
   local title = spec:match('^[^:%s]*:%s*(.+)$')
-  if info:match('^%S+') == 'mermaid' then return end
+  local language = info:match('^%S+')
+  if language == 'mermaid' or language == 'math' then return end
   local editing = win == api.nvim_get_current_win() and api.nvim_get_mode().mode:match('^[iR]')
     and api.nvim_win_get_cursor(win)[1]-1
-  if row >= first then fence(buf, row, line, title, editing == row) end
+  if row >= first then fence(buf, row, width, '▄', title, editing == row) end
   if ending < stop then
-    fence(buf, ending, api.nvim_buf_get_lines(buf, ending, ending+1, false)[1], nil, editing == ending)
+    fence(buf, ending, width, '▀', nil, editing == ending)
   end
   band(buf, math.max(first, row+1), math.min(stop, ending), 'NagiCode')
 end
@@ -70,11 +77,12 @@ api.nvim_set_decoration_provider(ns, {
       band(buf, first, stop, 'NagiCodeFile')
       return
     end
+    local width = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
     for _, node in view.fences:iter_captures(view.tree:root(), buf, first, stop) do
       local row, indent = node:start()
       local close = node:named_child(node:named_child_count() - 1)
       if indent == 0 and close and close:type() == 'fenced_code_block_delimiter' and close:start() > row then
-        block(win, buf, row, close:start(), first, stop)
+        block(win, buf, row, close:start(), first, stop, width)
       end
     end
   end,

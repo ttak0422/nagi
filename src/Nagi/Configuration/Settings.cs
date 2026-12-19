@@ -22,6 +22,9 @@ sealed class ConfigFile
 
 readonly record struct MarkdownSettings
 {
+    [TomlPropertyName("auto")]
+    public bool Auto { get; init; }
+
     [TomlPropertyName("remote_images")]
     public bool? RemoteImages { get; init; }
 

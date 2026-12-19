@@ -6,10 +6,10 @@ readonly record struct MouseCell(int Grid, int Row, int Column);
 sealed class MouseLayout
 {
     readonly record struct Region(int Id, int Left, int Top, int Columns, int Rows,
-        int Width, int Height, double Scale, bool Enabled)
+        int Width, int Height, double Scale, bool Enabled, WindowGrid.Hit[] Tags)
     {
         public Region(WindowGrid layer) : this(layer.Id, layer.Left, layer.Top, layer.Columns,
-            layer.Rows, layer.Width, layer.Height, layer.Scale, layer.MouseEnabled) { }
+            layer.Rows, layer.Width, layer.Height, layer.Scale, layer.MouseEnabled, layer.Tags) { }
     }
 
     volatile Region[] regions = [];
@@ -28,8 +28,11 @@ sealed class MouseLayout
         regions = next;
     }
 
-    public MouseCell Locate(double x, double y)
+    public MouseCell Locate(double x, double y) => Locate(x, y, out _);
+
+    public MouseCell Locate(double x, double y, out int tag)
     {
+        tag = 0;
         var snapshot = regions;
         for (int i = snapshot.Length - 1; i >= 0; i--)
         {
@@ -37,8 +40,11 @@ sealed class MouseLayout
             double dx = x - r.Left, dy = y - r.Top;
             if (!r.Enabled || dx < 0 || dy < 0 || dx >= r.Columns || dy >= r.Rows ||
                 r.Width == 0 || r.Height == 0) continue;
-            return new(r.Id, Math.Min((int)(dy / r.Scale), r.Height - 1),
-                Math.Min((int)(dx / r.Scale), r.Width - 1));
+            int row = Math.Min((int)(dy / r.Scale), r.Height - 1);
+            int col = Math.Min((int)(dx / r.Scale), r.Width - 1);
+            foreach (var hit in r.Tags)
+                if (hit.Row == row && col >= hit.Start && col < hit.End) { tag = hit.Id; break; }
+            return new(r.Id, row, col);
         }
         // Separators, status lines and command area use screen coordinates.
         return new(0, (int)y, (int)x);

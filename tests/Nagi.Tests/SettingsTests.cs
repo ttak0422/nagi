@@ -54,6 +54,14 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task MarkdownPreviewIsOptIn()
+    {
+        await Assert.That(Load(null).Value.Markdown.Auto).IsFalse();
+        await Assert.That(Load("[markdown]\nauto = false").Value.Markdown.Auto).IsFalse();
+        await Assert.That(Load("[markdown]\nauto = true").Value.Markdown.Auto).IsTrue();
+    }
+
+    [Test]
     public async Task RemoteImagesDefaultToAutomatic()
     {
         await Assert.That(Load(null).Value.RemoteImages).IsTrue();

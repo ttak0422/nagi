@@ -44,7 +44,49 @@ static void color(CGContextRef canvas, int rgb) {
     CGContextSetRGBFillColor(canvas, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
 }
 // Layout matches RowRenderer.DrawCell. The UTF-16 data is borrowed for this call only.
-typedef struct { int width, fg, bg, flags, length, iconColumns; } DrawCell;
+typedef struct { int width, fg, bg, flags, length, iconColumns, tagFill; } DrawCell;
+
+static NSFont *fontForStyle(int style) {
+    return fonts[style] ?: [NSFont fontWithName:
+        (@[@"Menlo",@"Menlo-Bold",@"Menlo-Italic",@"Menlo-BoldItalic"])[style] size:16];
+}
+
+// Inspect the actual fallback font, since a Latin italic face can still
+// resolve to an upright CJK run. Synthesize only missing traits at shape time.
+static id shape(NSAttributedString *value, int style, const uint8_t *styles) {
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);
+    if (!style && !styles) return CFBridgingRelease(line);
+    NSMutableAttributedString *adjusted = nil;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex i=0; i<CFArrayGetCount(runs); i++) {
+        CTRunRef run = CFArrayGetValueAtIndex(runs,i);
+        CFRange span = CTRunGetStringRange(run);
+        int face = styles ? styles[span.location] : style;
+        CTFontRef font = CFDictionaryGetValue(CTRunGetAttributes(run),kCTFontAttributeName);
+        if (!font) continue;
+        CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(font);
+        if (traits & kCTFontColorGlyphsTrait) continue;
+        NSRange range = NSMakeRange(span.location,span.length);
+        if ((face & 2) && !(traits & kCTFontItalicTrait)) {
+            CGFloat shift = CTFontGetXHeight(font) * 0.09;
+            CGAffineTransform shear = CGAffineTransformMake(1,0,0.18,1,-shift,0);
+            id slanted = CFBridgingRelease(CTFontCreateCopyWithAttributes(font,0,&shear,NULL));
+            if (slanted) {
+                if (!adjusted) adjusted = [value mutableCopy];
+                [adjusted addAttribute:NSFontAttributeName value:slanted range:range];
+            }
+        }
+        if ((face & 1) && !(traits & kCTFontBoldTrait)) {
+            if (!adjusted) adjusted = [value mutableCopy];
+            [adjusted addAttribute:NSStrokeWidthAttributeName value:@(-2.5) range:range];
+        }
+    }
+    if (adjusted) {
+        CFRelease(line);
+        line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)adjusted);
+    }
+    return CFBridgingRelease(line);
+}
 
 static id glyphLine(const unichar *chars, int length, int style) {
     BOOL simple = length == 1 && chars[0] < 128;
@@ -58,12 +100,11 @@ static id glyphLine(const unichar *chars, int length, int style) {
     NSString *key = simple ? nil : [NSString stringWithFormat:@"%d%@",style,text];
     id line = simple ? nil : [lines objectForKey:key];
     if (!line) {
-        NSFont *font = fonts[style] ?: [NSFont fontWithName:
-            (@[@"Menlo",@"Menlo-Bold",@"Menlo-Italic",@"Menlo-BoldItalic"])[style] size:16];
+        NSFont *font = fontForStyle(style);
         NSDictionary *attrs = @{NSFontAttributeName:font,
             (__bridge NSString *)kCTForegroundColorFromContextAttributeName:@YES};
         NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:attrs];
-        line = CFBridgingRelease(CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s));
+        line = shape(s,style,NULL);
         if (simple) ascii[style][chars[0]] = line;
         else [lines setObject:line forKey:key];
     }
@@ -86,11 +127,30 @@ void setHeadingScales(double h1, double h2, double h3, double h4, double h5, dou
     headingScales[6] = h6;
 }
 
+// Offsets in styles and in the cursor are both UTF-16 offsets.
+static id headingLine(const unichar *text, int length, const uint8_t *styles) {
+    int first = styles[0];
+    int n = 1;
+    while (n < length && styles[n] == first) n++;
+    if (n == length) return glyphLine(text,length,first & 3);
+    NSString *value = [[NSString alloc] initWithCharacters:text length:length];
+    NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:value
+        attributes:@{(__bridge NSString *)kCTForegroundColorFromContextAttributeName:@YES}];
+    for (int start=0; start<length;) {
+        int end = start+1;
+        while (end < length && styles[end] == styles[start]) end++;
+        [title addAttribute:NSFontAttributeName value:fontForStyle(styles[start] & 3)
+            range:NSMakeRange(start,end-start)];
+        start = end;
+    }
+    return shape(title,0,styles);
+}
+
 // Render the same shaped line through two adjacent row clips. Each half can
 // scroll offscreen or be repainted independently without an extra texture.
-static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const DrawCursor *cursor) {
+static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
     int heading = c.flags >> 8;
-    id line = glyphLine(text,c.length,c.flags & 3);
+    id line = headingLine(text,c.length,styles);
     CTLineRef title = (__bridge CTLineRef)line;
     CGRect ink = CTLineGetBoundsWithOptions(title,kCTLineBoundsUseGlyphPathBounds);
     if (CGRectIsEmpty(ink)) return;
@@ -103,6 +163,14 @@ static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unich
     CGFloat left = -CGRectGetMinX(ink), baselineY = -CGRectGetMidY(ink);
     CGContextSetTextPosition(canvas,left,baselineY);
     CTLineDraw(title,canvas);
+    for (int i=0; i<c.length;) {
+        if (!(styles[i] & 8)) { i++; continue; }
+        int start = i++;
+        while (i < c.length && (styles[i] & 8)) i++;
+        CGFloat a = CTLineGetOffsetForStringIndex(title,start,NULL);
+        CGFloat b = CTLineGetOffsetForStringIndex(title,i,NULL);
+        CGContextFillRect(canvas,CGRectMake(left+MIN(a,b),-0.5,fabs(b-a),1));
+    }
     if (cursor) {
         // Use the shaped text's UTF-16 offsets, including wide and combined characters.
         CGFloat x = CTLineGetOffsetForStringIndex(title,MIN(c.length,cursor->start),NULL);
@@ -165,9 +233,42 @@ static CGRect cursorRect(CGRect box, const DrawCursor *cursor) {
     return box;
 }
 
-void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL);
+static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
+    int key = c.flags >> 8;
+    BOOL outline = key & 32;
+    CGRect rect = CGRectInset(box, 0.5, 1.5);
+    CGFloat radius = MIN(key & 31, MIN(rect.size.width,rect.size.height)/2);
+    CGContextSaveGState(canvas);
+    CGPathRef path = CGPathCreateWithRoundedRect(rect,radius,radius,NULL);
+    CGContextAddPath(canvas,path);
+    CGPathRelease(path);
+    if (outline) {
+        CGContextSetRGBStrokeColor(canvas,((c.fg>>16)&255)/255.,((c.fg>>8)&255)/255.,(c.fg&255)/255.,1);
+        CGContextSetLineWidth(canvas,1);
+        CGContextStrokePath(canvas);
+    } else {
+        color(canvas,c.tagFill);
+        CGContextFillPath(canvas);
+        color(canvas,c.fg);
+    }
+    id shaped = glyphLine(text,c.length,1);
+    CTLineRef line = (__bridge CTLineRef)shaped;
+    CGRect ink = CTLineGetBoundsWithOptions(line,kCTLineBoundsUseGlyphPathBounds);
+    if (!CGRectIsEmpty(ink)) {
+        CGFloat scale = MIN(0.85,MIN((rect.size.width-2)/ink.size.width,(rect.size.height-3)/ink.size.height));
+        CGContextClipToRect(canvas,rect);
+        CGContextTranslateCTM(canvas,CGRectGetMidX(rect),CGRectGetMidY(rect));
+        CGContextScaleCTM(canvas,scale,scale);
+        CGContextSetTextPosition(canvas,-CGRectGetMidX(ink),-CGRectGetMidY(ink));
+        CTLineDraw(line,canvas);
+    }
+    CGContextRestoreGState(canvas);
+}
 
-void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const DrawCursor *cursor) {
+void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int);
+
+void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+    const unichar *base = text;
     Canvas target = currentCanvas();
     CGContextRef canvas = target.context;
     int bottom = (target.rows-y-1)*CellH;
@@ -184,11 +285,18 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         CGRect box = CGRectMake(x*CellW,bottom,c.width*CellW,CellH);
         x += c.width;
         BOOL selected = i == cursor->index;
+        int decoration = c.flags >> 8;
+        if (decoration > 16 && decoration < 128) {
+            drawPreview(canvas,box,NULL,0,selected,decoration-16);
+            text += c.length;
+            continue;
+        }
         if (!selected && !c.length && !(c.flags & (4 | 8))) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
         if ((c.flags >> 8) && c.length) {
-            if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected);
-            else drawHeading(canvas,box,c,text,selected ? cursor : NULL);
+            if ((c.flags >> 8) >= 128) drawTag(canvas,box,c,text);
+            else if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected,0);
+            else drawHeading(canvas,box,c,text,styles+(text-base),selected ? cursor : NULL);
             text += c.length;
             continue;
         }

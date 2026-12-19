@@ -11,7 +11,7 @@ sealed class RowRenderer
     [StructLayout(LayoutKind.Sequential)]
     struct DrawCell
     {
-        public int Width, Foreground, Background, Flags, Length, IconColumns;
+        public int Width, Foreground, Background, Flags, Length, IconColumns, TagFill;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -21,10 +21,11 @@ sealed class RowRenderer
     }
 
     [DllImport("MacView")]
-    static extern unsafe void drawRow(int y, DrawCell* cells, int count, char* text, DrawCursor* cursor);
+    static extern unsafe void drawRow(int y, DrawCell* cells, int count, char* text, byte* typography, DrawCursor* cursor);
 
     DrawCell[] cells = [];
     char[] text = [];
+    byte[] typography = [];
 
     // A private-use icon can borrow a following space without moving the grid.
     // Separators meet at cell edges and must keep their original dimensions.
@@ -59,14 +60,27 @@ sealed class RowRenderer
             if (decoration != 0)
             {
                 int start = x, offset = used;
+                if (decoration >= 128)
+                {
+                    dst.TagFill = dst.Background;
+                    dst.Background = grid.Background;
+                }
                 // Hidden markup occupies source columns but has no ink.
                 while (x < line.Length && line[x].Style == cell.Style && line[x].Text == " ") x++;
                 if (target >= start && target < x) cursor.Start = cursor.End = 0;
-                while (x < line.Length && line[x].Style == cell.Style)
+                // Shape the whole title at one scale even when inline faces change.
+                while (x < line.Length)
                 {
+                    int flags = line[x].Style == cell.Style ? dst.Flags : grid.Colors(line[x].Style, false).flags;
+                    if ((flags >> 8) != decoration) break;
                     var part = line[x].Text.AsSpan();
                     int end = checked(used + part.Length);
                     if (end > text.Length) Array.Resize(ref text, Math.Max(end, text.Length*2));
+                    if (decoration < 16)
+                    {
+                        if (end > typography.Length) Array.Resize(ref typography, text.Length);
+                        typography.AsSpan(used, part.Length).Fill((byte)(flags & 15));
+                    }
                     if (x == target)
                     {
                         cursor.Start = used - offset;
@@ -113,6 +127,7 @@ sealed class RowRenderer
         }
         fixed (DrawCell* row = cells)
         fixed (char* chars = text)
-            drawRow(y, row, count, chars, &cursor);
+        fixed (byte* styles = typography)
+            drawRow(y, row, count, chars, styles, &cursor);
     }
 }

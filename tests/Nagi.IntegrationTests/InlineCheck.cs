@@ -1,10 +1,14 @@
+using System.Runtime.InteropServices;
 using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
 sealed class InlineCheck
 {
-    enum Step { Start, Preview, Edit, Back, Disabled }
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
+
+    enum Step { Start, Preview, Edit, Back, Faces, Disabled }
     Step step;
     public string Status => step.ToString();
 
@@ -15,8 +19,19 @@ sealed class InlineCheck
             case Step.Start:
                 step = Step.Preview;
                 rpc.Send("nvim_command", """
-                    lua vim.o.background='dark'; vim.api.nvim_set_hl(0,'@markup.raw.markdown_inline',{bg=0x374458}); vim.api.nvim_set_hl(0,'@markup.link.label.markdown_inline',{fg=0x61dbef,underline=true}); vim.wo.conceallevel=0; vim.wo.concealcursor=''; vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','**a** `あ` ~~b~~ *c* [link](https://example.com)!','~~~text','**raw**','~~~'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
-                    """);
+                    lua
+                        vim.o.background='dark';
+                        vim.api.nvim_set_hl(0,'@markup.strong.markdown_inline',{fg=0xfdb457});
+                        vim.api.nvim_set_hl(0,'@markup.italic.markdown_inline',{fg=0x8499ce});
+                        vim.api.nvim_set_hl(0,'@markup.strikethrough.markdown_inline',{fg=0x878787});
+                        vim.api.nvim_set_hl(0,'@markup.raw.markdown_inline',{bg=0x374458});
+                        vim.api.nvim_set_hl(0,'@markup.link.label.markdown_inline',{fg=0x61dbef,underline=true});
+                        vim.wo.conceallevel=0;
+                        vim.wo.concealcursor='';
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','**a** `あ` ~~b~~ *c* [link](https://example.com)!','~~~text','**raw**','~~~','','***両方*** __太字__ _斜体_ `**code**`','','## x **bold** *y* ***z***','','a **b** *c*','---'});
+                        vim.api.nvim_win_set_cursor(0,{1,0});
+                        vim.cmd('NagiMarkdown')
+                    """.Replace('\n', ' '));
                 break;
             case Step.Preview when grid[1][0].Text == "a":
                 int Flags(int x) => grid.Colors(grid[1][x].Style, false).flags;
@@ -25,6 +40,21 @@ sealed class InlineCheck
                     (Flags(5) & 8) == 0 || (Flags(7) & 2) == 0 || (Flags(9) & 4) == 0 ||
                     grid.Colors(grid[1][9].Style, false).fg != 0x61dbef || grid[1][9].Text != "l" || grid[1][13].Text != "!" || grid[3][2].Text != "*")
                     throw new IOException("Incorrect inline styles, concealment or fenced text");
+                int StyleAt(int x) => grid.Colors(grid[6][x].Style, false).flags & 3;
+                if (grid.Colors(grid[1][0].Style, false).fg != 0xfdb457 ||
+                    grid.Colors(grid[1][7].Style, false).fg != 0x8499ce ||
+                    grid[6][0].Text != "両" || StyleAt(0) != 3 || StyleAt(5) != 1 || StyleAt(10) != 2 ||
+                    grid[6][15].Text != "*" || StyleAt(15) != 0 || (grid.Colors(grid[3][4].Style, false).flags & 3) != 0)
+                    throw new IOException("Markdown typography lost theme colors or leaked into code");
+                foreach (int row in new[] { 8, 9, 11, 12 })
+                {
+                    int Face(int x) => grid.Colors(grid[row][x].Style, false).flags;
+                    int start = row < 10 ? 5 : 2;
+                    int italic = row < 10 ? 10 : 4;
+                    if (grid[row][start].Text != "b" || (Face(start) & 1) == 0 ||
+                        (Face(italic) & 2) == 0 || (Face(start) >> 8) != (row is 8 or 11 ? 2 : 10))
+                        throw new IOException($"Heading markup failed at row {row}, {grid[row][start].Text}, {Face(start)}, {Face(italic)}");
+                }
                 step = Step.Edit;
                 rpc.Send("nvim_input", "jI");
                 break;
@@ -33,12 +63,21 @@ sealed class InlineCheck
                 rpc.Send("nvim_input", "<Esc>k");
                 break;
             case Step.Back when grid.Y == 0 && grid[1][0].Text == "a":
+                step = Step.Faces;
+                rpc.Send("nvim_command", """
+                    lua for _,name in ipairs({'strong','italic'}) do vim.api.nvim_set_hl(0,'@markup.'..name..'.markdown_inline',{}) end; vim.cmd('doautocmd ColorScheme'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'faces','漢','**漢**','*漢*','***漢***'})
+                    """);
+                break;
+            case Step.Faces when grid[0][0].Text == "f" && grid[4][0].Text == "漢":
+                var texture = currentTexture();
+                if (Enumerable.Range(1, 4).Select(row => headingRowHash(texture, row)).Distinct().Count() != 4)
+                    throw new IOException("Regular, bold, italic and combined CJK text did not produce distinct pixels");
                 step = Step.Disabled;
                 rpc.Send("nvim_command", """
                     lua vim.cmd('NagiMarkdown'); if vim.wo.conceallevel==0 and vim.wo.concealcursor=='' then vim.api.nvim_set_current_line('ok') end
                     """);
                 break;
-            case Step.Disabled when grid[0][0].Text == "o" && grid[1][0].Text == "*":
+            case Step.Disabled when grid[0][0].Text == "o" && grid[2][0].Text == "*":
                 return true;
         }
         return false;

@@ -164,7 +164,7 @@ sealed partial class Grid(Action<Grid> present)
                         n--;
                         break;
                     case "grid_line":
-                        Get(r.ReadInt32()).Line(ref r, Dirty);
+                        Get(r.ReadInt32()).Line(ref r, Dirty, styles);
                         n -= 4;
                         break;
                     case "grid_scroll":
@@ -216,6 +216,10 @@ sealed partial class Grid(Action<Grid> present)
             {
                 if (r.ReadString() != "hi_name") { r.Skip(); continue; }
                 var name = r.ReadString().AsSpan();
+                if (name.StartsWith("NagiSvg") && int.TryParse(name[7..], out int slot) && slot is >= 1 and <= 64)
+                    heading = 16 + slot;
+                if (name.StartsWith("NagiTag") && int.TryParse(name[7..], out int key) && key is >= 128 and < 0x800000)
+                    heading = key;
                 if (name.SequenceEqual("NagiPreview")) heading = 16;
                 if (name is not [.. var prefix, >= '1' and <= '6']) continue;
                 int level = name[^1] - '0';

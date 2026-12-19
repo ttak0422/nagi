@@ -32,6 +32,20 @@ sealed class DiagramCheck(bool customTheme)
     int token;
     public string Status => step.ToString();
 
+    [DllImport("TextureProbe")] static extern int fencePixel(nint texture, int x, int y, int lower);
+
+    static void CheckEdges(Grid grid, int background)
+    {
+        var texture = currentTexture();
+        foreach (var (row, column, opening) in new[] { (1, 0, true), (4, 30, false), (6, 10, true), (6, 60, true), (8, 0, false) })
+        {
+            if (grid[row][column].Text != (opening ? "▄" : "▀") ||
+                fencePixel(texture, column, row, opening ? 1 : 0) != background ||
+                fencePixel(texture, column, row, opening ? 0 : 1) != grid.Background)
+                throw new IOException($"Incorrect half-height code edge at {row},{column}");
+        }
+    }
+
     static void CheckCode(Grid grid, int row, int keyword, int literal, int bg, int offset = 0)
     {
         if (grid.Colors(grid[row][offset].Style, false).fg != keyword ||
@@ -149,6 +163,7 @@ sealed class DiagramCheck(bool customTheme)
                     """);
                 break;
             case Step.Fence when grid[2][2].Text == "l" && grid.Colors(grid[2][0].Style, false).bg == darkBackground:
+                CheckEdges(grid, darkBackground);
                 CheckCode(grid, 2, darkKeyword, 0xa5d6ff, darkBackground, 2);
                 if (grid[1][0].Text == "~" || grid[4][0].Text == "~" || grid[6][1].Text != "f" ||
                     grid.Colors(grid[6][1].Style, false).bg != (customTheme ? 0x36394a : 0x31455c) ||
@@ -171,6 +186,7 @@ sealed class DiagramCheck(bool customTheme)
                 rpc.Send("nvim_command", "lua vim.o.background='light'; vim.api.nvim_set_hl(0,'@keyword.lua',{fg=0xab87de}); vim.api.nvim_set_hl(0,'@string.lua',{fg=0x137455}); vim.api.nvim_set_hl(0,'@diff.plus.diff',{bg=0x123456})");
                 break;
             case Step.Light when grid.Colors(grid[2][0].Style, false).bg == 0xf6f8fa:
+                CheckEdges(grid, 0xf6f8fa);
                 CheckCode(grid, 2, lightKeyword, lightString, 0xf6f8fa, 2);
                 if (grid[6][1].Text != "f" || grid.Colors(grid[11][3].Style, false).bg != 0x123456 ||
                     grid.Colors(grid[6][1].Style, false).bg != (customTheme ? 0xafcddd : 0xe1e9f1))

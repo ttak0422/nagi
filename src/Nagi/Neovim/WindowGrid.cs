@@ -13,6 +13,32 @@ sealed class WindowGrid(int id)
     public bool Separate => Floating || Scale != 1;
     public (int Width, int Height) Requested;
     Cell[] cells = [];
+    public readonly record struct Hit(int Row, int Start, int End, int Id);
+    public Hit[] Tags { get; private set; } = [];
+    bool tagsChanged;
+    List<Hit>? scratch;
+
+    // Only windows containing interactive labels need a hit map.
+    public void UpdateTags(Dictionary<int, Style> styles)
+    {
+        if (!tagsChanged) return;
+        tagsChanged = false;
+        var hits = scratch ??= [];
+        hits.Clear();
+        for (int y = 0; y < Height; y++)
+        {
+            var row = this[y];
+            for (int x = 0; x < Width;)
+            {
+                int start = x, style = row[x++].Style;
+                while (x < Width && row[x].Style == style) x++;
+                if (styles.TryGetValue(style, out var s) && s.Decoration >= 128 && (s.Decoration & 64) != 0)
+                    hits.Add(new(y, start, x, s.Decoration >> 7));
+            }
+        }
+        if (!System.Runtime.InteropServices.CollectionsMarshal.AsSpan(hits).SequenceEqual(Tags))
+            Tags = hits.ToArray();
+    }
     public Span<Cell> this[int row] => cells.AsSpan(row * Width, Width);
 
     public void Resize(int width, int height)
@@ -26,9 +52,15 @@ sealed class WindowGrid(int id)
         Width = width;
         Height = height;
         cells = next;
+        tagsChanged |= Tags.Length != 0;
     }
 
-    public void Clear() => Array.Clear(cells);
+    public void Clear()
+    {
+        Array.Clear(cells);
+        Tags = [];
+        tagsChanged = false;
+    }
 
     public int ScreenRow(int row) => Top + (int)Math.Floor(row * Scale);
     public int ScreenColumn(int col) => Left + (int)Math.Floor(col * Scale);
@@ -41,16 +73,24 @@ sealed class WindowGrid(int id)
         if (last > first) dirty.AsSpan(first, last - first).Fill(true);
     }
 
-    public void Line(ref MessagePackReader r, bool[] dirty)
+    public void Line(ref MessagePackReader r, bool[] dirty, Dictionary<int, Style> styles)
     {
         int row = r.ReadInt32(), col = r.ReadInt32(), style = 0;
         Damage(dirty, row, row + 1);
+        if (!tagsChanged)
+            foreach (var tag in Tags)
+                if (tag.Row == row) { tagsChanged = true; break; }
         var line = this[row];
         for (int count = r.ReadArrayHeader(); count > 0; count--)
         {
             int n = r.ReadArrayHeader();
             var text = r.ReadString();
-            if (n >= 2) style = r.ReadInt32();
+            if (n >= 2)
+            {
+                style = r.ReadInt32();
+                if (!tagsChanged && styles.TryGetValue(style, out var s) && s.Decoration >= 128 && (s.Decoration & 64) != 0)
+                    tagsChanged = true;
+            }
             int repeat = n >= 3 ? r.ReadInt32() : 1;
             line.Slice(col, repeat).Fill(new(text, style));
             col += repeat;
@@ -60,6 +100,7 @@ sealed class WindowGrid(int id)
 
     public void Scroll(int top, int bottom, int left, int right, int rows)
     {
+        tagsChanged |= Tags.Length != 0;
         for (int i = 0; i < bottom - top; i++)
         {
             int y = rows > 0 ? top + i : bottom - 1 - i;

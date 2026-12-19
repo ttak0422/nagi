@@ -12,6 +12,7 @@ async function rasterize(url, width, height) {
 }
 
 if (kind === 3) return rasterize(source);
+if (kind === 4) return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source));
 let root, width, height;
 if (kind === 1 || kind === 2) {
   await MathJax.startup.promise;

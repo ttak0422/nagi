@@ -105,7 +105,7 @@ static unsafe partial class Program
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
-            using var session = new Rpc(args, grid, settings.CodeColors, settings.RemoteImages);
+            using var session = new Rpc(args, grid, settings.CodeColors, settings.RemoteImages, settings.Markdown.Auto);
             rpc = session;
             grid.TrackMouseMoves = enabled => trackMouseMoves(enabled ? 1 : 0);
             grid.ResizeGrid = session.ResizeGrid;

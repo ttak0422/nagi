@@ -21,6 +21,15 @@ int cellPixel(id<MTLTexture> texture, int x, int y) {
     return pixel & 0xffffff;
 }
 
+// Sample inside each half, away from the pixel-rounded center boundary.
+int fencePixel(id<MTLTexture> texture, int x, int y, int lower) {
+    int w = probeWidth * Scale, h = probeHeight * Scale;
+    uint32_t pixel = 0;
+    [texture getBytes:&pixel bytesPerRow:4 fromRegion:MTLRegionMake2D(
+        x*w+w/2, y*h+(lower ? 3 : 1)*h/4, 1, 1) mipmapLevel:0];
+    return pixel & 0xffffff;
+}
+
 static BOOL checkInsets(NSView *view, BOOL padded) {
     CALayer *surface = view.layer.sublayers.firstObject;
     if (!surface || !view.layer.backgroundColor) return NO;

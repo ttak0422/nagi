@@ -154,6 +154,7 @@ sealed partial class Grid
         }
         foreach (var layer in layers)
         {
+            layer.UpdateTags(styles);
             double scale = (FontSize(layer.Window) ?? baseSize) / baseSize;
             if (scale != layer.Scale)
             {

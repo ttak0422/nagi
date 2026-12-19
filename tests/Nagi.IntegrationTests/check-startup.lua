@@ -42,6 +42,34 @@ local function check_preview()
   check(other, false)
   vim.cmd.NagiMarkdown()
   check(buf, false)
+
+  -- A performance-oriented host may disable all inline injections before
+  -- FileType and cache that parser. Only the active preview should opt back in.
+  local ts = vim.treesitter
+  ts.query.set('markdown', 'injections', [[
+    (fenced_code_block (info_string (language) @injection.language)
+      (code_fence_content) @injection.content)
+  ]])
+  local restricted = sample()
+  api.nvim_set_current_buf(restricted)
+  api.nvim_buf_set_lines(restricted, 0, 0, false, { '**太字** *斜体*', '' })
+  local host = ts.get_parser(restricted)
+  host:parse(true)
+  assert(not host:children().markdown_inline)
+  for _ = 1, 2 do
+    vim.cmd.NagiMarkdown()
+    local preview = ts.highlighter.active[restricted].tree
+    assert(preview:children().markdown_inline, 'Preview lost inline Markdown')
+    local labels = {}
+    local ns = api.nvim_get_namespaces()['nagi.markdown']
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(restricted, ns, {0,0}, {0,-1}, {details=true})) do
+      labels[mark[4].hl_group] = true
+    end
+    assert(labels.NagiStrong and labels.NagiEmphasis, 'Missing preview typography')
+    assert(ts.get_parser(restricted) == host and not host:children().markdown_inline)
+    vim.cmd.NagiMarkdown()
+    assert(ts.highlighter.active[restricted].tree == host, 'Host parser was not restored')
+  end
 end
 
 local function verify()

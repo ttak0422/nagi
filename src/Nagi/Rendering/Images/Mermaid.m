@@ -7,6 +7,8 @@ typedef void (*Completion)(int, int, int);
 static WKWebView *page;
 static NSMutableDictionary<NSNumber *, id> *images;
 static int active, previewType;
+// SVG slots are reusable. Ignore late completions from a previous occupant.
+static uint64_t generation;
 static __weak WKWebView *mathPage;
 static Completion complete;
 
@@ -33,6 +35,7 @@ void configureMermaid(const char *script, const char *defaults, const char *comm
 
 static void render(int token, NSString *source, BOOL dark, int background) {
     if (active != token) return;
+    uint64_t request = generation;
     if ((previewType == 1 || previewType == 2) && mathPage != page) {
         NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_MATHJAX_JS"];
         NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
@@ -40,7 +43,7 @@ static void render(int token, NSString *source, BOOL dark, int background) {
         NSString *config = @"window.MathJax={startup:{typeset:false},svg:{fontCache:'none'},"
             "tex:{packages:['base','ams','newcommand','noundefined'],maxMacros:500,maxBuffer:8192}};";
         [page evaluateJavaScript:[config stringByAppendingString:script] completionHandler:^(id result,NSError *error) {
-            if (active != token) return;
+            if (active != token || request != generation) return;
             if (error) { finish(token,nil); return; }
             mathPage = page;
             render(token,source,dark,background);
@@ -54,7 +57,7 @@ static void render(int token, NSString *source, BOOL dark, int background) {
     };
     [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
-        if (token != active) return;
+        if (token != active || request != generation) return;
         if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
         NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
         NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
@@ -89,11 +92,12 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
         if (active || !source || token <= 0 || (type != 3 && source.length > 32768)) { callback(token,0,0); return; }
         if (!images) images = [NSMutableDictionary new];
         if (images.count >= 64) { callback(token,0,0); return; }
+        uint64_t request = ++generation;
         active = token;
         previewType = type;
         complete = callback;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
-            if (active != token) return;
+            if (active != token || request != generation) return;
             page = nil;
             finish(token,nil);
         });
@@ -126,8 +130,8 @@ void releasePreview(int token) {
 }
 
 // A row of the overlay carries an ASCII token, slice number and slice count.
-void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected) {
-    int fields[3] = {0}, field = 0;
+void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected, int slot) {
+    int fields[3] = {slot ? 100000000 + slot : 0}, field = 0;
     for (int i=0; i<length; i++) {
         if (text[i] == ':' && field < 2) { field++; continue; }
         if (text[i] < '0' || text[i] > '9' || fields[field] > 10000000) return;

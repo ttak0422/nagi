@@ -5,6 +5,11 @@ local ts = vim.treesitter
 local width = vim.fn.strdisplaywidth
 local M = {}
 local blocks, inline
+local typography = {
+  strong_emphasis = 'NagiStrong',
+  emphasis = 'NagiEmphasis',
+  strikethrough = 'NagiStrike',
+}
 local alerts = {
   NOTE = 'DiagnosticInfo',
   TIP = 'DiagnosticHint',
@@ -29,15 +34,17 @@ end
 
 -- Account for concealed delimiters using the active inline query, including
 -- offsets for escaped pipes. Byte ranges are distinct from display columns.
-local function hidden_widths(buf, tree, hidden)
+local function hidden_widths(buf, tree, hidden, headings)
   local query = ts.query.get('markdown_inline', 'highlights')
   if not query then return end
   for id, node, meta in query:iter_captures(tree:root(), buf) do
     local attrs = meta[id] or {}
     local conceal = attrs.conceal or meta.conceal
     if conceal then
-      local r, c, _, e = unpack(ts.get_range(node, buf, attrs))
-      if r == e then
+      local r, c, _, e, stop = unpack(ts.get_range(node, buf, attrs))
+      if r == e and headings[r] then
+        headings[r].hidden[c] = { stop, conceal }
+      elseif r == e then
         hidden[r] = hidden[r] or {}
         hidden[r][c] = width(ts.get_node_text(node, buf, { metadata = attrs })) - width(conceal)
       end
@@ -113,17 +120,94 @@ local function table_layout(buf, ns, node, hidden)
   end
 end
 
-function M.apply(buf, ns, parser, root, editing, media)
+-- Heading overlays are virtual text: they do not inherit inline extmarks.
+-- Split only at syntax boundaries, keeping byte offsets for multibyte titles.
+local function heading(buf, ns, row, h)
+  local top, bottom = {}, {}
+  local w = 0
+  local function append(text, groups)
+    if text == '' then return end
+    w = w + width(text)
+    top[#top + 1] = { text, { 'NagiHeadingTop' .. h.level, unpack(groups) } }
+    bottom[#bottom + 1] = { text, { 'NagiHeadingBottom' .. h.level, unpack(groups) } }
+  end
+  append((' '):rep(h.indent), {})
+  local pos, stop = h.indent, h.indent + #h.text
+  while pos < stop do
+    local skip = h.hidden[pos]
+    if skip and skip[1] > pos then
+      append(skip[2], {})
+      pos = skip[1]
+    else
+      local groups, next_pos = {}, stop
+      for _, span in ipairs(h.spans) do
+        if span[1] > pos then
+          next_pos = math.min(next_pos, span[1])
+        elseif span[2] > pos then
+          groups[#groups + 1] = span[3]
+          next_pos = math.min(next_pos, span[2])
+        end
+      end
+      for c in pairs(h.hidden) do
+        if c > pos then next_pos = math.min(next_pos, c) end
+      end
+      append(h.text:sub(pos - h.indent + 1, next_pos - h.indent), groups)
+      pos = next_pos
+    end
+  end
+  local extra = math.max(w - h.indent, h.cover - w)
+  local padding = (' '):rep(extra)
+  append(padding, {})
+  -- Overlays do not advance EOL. Reserve the enlarged title's trailing cells
+  -- before other annotations without affecting cursor positions or wrapping.
+  api.nvim_buf_set_extmark(buf, ns, row, 0, {
+    virt_text = { { padding } }, virt_text_pos = 'eol', priority = 0,
+  })
+  local opts = { virt_text_pos = 'overlay', virt_text = top }
+  if h.underline then
+    mark(buf, ns, row + 1, 0, { virt_text_pos = 'overlay', virt_text = bottom })
+  else
+    opts.virt_lines = { bottom }
+  end
+  mark(buf, ns, row, 0, opts)
+end
+
+local function reference_key(text)
+  local label = text:match('^%[(.*)%]$') or text
+  local normalized = vim.trim(label):gsub('%s+', ' ')
+  return vim.fn.tolower(normalized)
+end
+
+-- Definitions may follow the image. Full, collapsed and shortcut forms use
+-- the same destination policy as an explicit inline image.
+local function destination(node, buf, references)
+  local label
+  for child in node:iter_children() do
+    local kind = child:type()
+    if kind == 'link_destination' then return ts.get_node_text(child, buf) end
+    if kind == 'link_label' or kind == 'image_description' then label = ts.get_node_text(child, buf) end
+  end
+  return label and references[reference_key(label)]
+end
+
+function M.apply(buf, ns, parser, root, editing, indents, media)
   blocks = blocks
     or ts.query.parse(
       'markdown',
       [[
-    [(block_quote) (pipe_table) (thematic_break) (setext_heading)
+    [(block_quote) (pipe_table) (thematic_break) (link_reference_definition) (atx_heading) (setext_heading)
      (list_marker_minus) (list_marker_plus) (list_marker_star)
      (task_list_marker_checked) (task_list_marker_unchecked)] @block
   ]]
     )
-  inline = inline or ts.query.parse('markdown_inline', '[(shortcut_link) (image) (latex_block)] @inline')
+  inline = inline
+    or ts.query.parse(
+      'markdown_inline',
+      [[
+    [(shortcut_link) (image) (latex_block) (strong_emphasis) (emphasis) (strikethrough)] @inline
+  ]]
+    )
+  local references = {}
   local tables, hidden, headings, table_rows = {}, {}, {}, {}
   local function rendered_width(row, col, stop, text, columns)
     -- A preview replaces the whole span, including any concealed punctuation.
@@ -138,27 +222,45 @@ function M.apply(buf, ns, parser, root, editing, media)
     local kind = node:type()
     local row, col, last, stop = node:range()
     if stop == 0 then last = last - 1 end
-    if kind == 'pipe_table' then
+    if kind == 'link_reference_definition' then
+      local label = node:named_child(0)
+      local target = node:named_child(1)
+      if label and target and target:type() == 'link_destination' then
+        local key = reference_key(ts.get_node_text(label, buf))
+        references[key] = references[key] or ts.get_node_text(target, buf)
+      end
+    elseif kind == 'pipe_table' then
       local active = editing and editing >= row and editing <= last
       if not active then tables[#tables + 1] = node end
       for r = row, last do
         table_rows[r] = active and 'editing' or 'preview'
+      end
+    elseif kind == 'atx_heading' and col == 0 then
+      local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+      local prefix, spaces, text = line:match('^(#+)( +)(.+)$')
+      if prefix and #prefix <= 6 and not line:find('\t') then
+        text = vim.trim((text:gsub('%s+#+%s*$', '')))
+        if width(text) > 0 then
+          local indent = #prefix + #spaces
+          indents[row + 1] = indent
+          headings[row] =
+            { level = #prefix, text = text, indent = indent, cover = width(line), hidden = {}, spans = {} }
+        end
       end
     elseif kind == 'setext_heading' and col == 0 then
       local level = node:named_child(1):type() == 'setext_h1_underline' and 1 or 2
       local lines = api.nvim_buf_get_lines(buf, row, last + 1, false)
       if not editing or editing < row or editing > last then
         for i = 1, #lines - 1 do
-          local text = lines[i] .. (' '):rep(math.max(width(lines[i]), #lines[#lines]))
-          local opts = { virt_text_pos = 'overlay', virt_text = { { text, 'NagiHeadingTop' .. level } } }
-          local bottom = { { text, 'NagiHeadingBottom' .. level } }
-          if i == #lines - 1 then
-            mark(buf, ns, last, 0, { virt_text_pos = 'overlay', virt_text = bottom })
-          else
-            opts.virt_lines = { bottom }
-          end
-          mark(buf, ns, row + i - 1, 0, opts)
-          headings[row + i - 1] = true
+          headings[row + i - 1] = {
+            level = level,
+            text = lines[i],
+            indent = 0,
+            cover = math.max(width(lines[i]), #lines[#lines]),
+            underline = i == #lines - 1,
+            hidden = {},
+            spans = {},
+          }
         end
       end
     elseif kind == 'block_quote' then
@@ -205,10 +307,19 @@ function M.apply(buf, ns, parser, root, editing, media)
   end
   parser:for_each_tree(function(tree, lang)
     if lang:lang() ~= 'markdown_inline' then return end
-    if table_rows[tree:root():start()] == 'preview' then hidden_widths(buf, tree, hidden) end
+    local first = tree:root():start()
+    if table_rows[first] == 'preview' or headings[first] then hidden_widths(buf, tree, hidden, headings) end
     for _, node in inline:iter_captures(tree:root(), buf) do
       local row, col, last, stop = node:range()
-      if not headings[row] then
+      local style = typography[node:type()]
+      if style and headings[row] then
+        for r = row, last do
+          local h = headings[r]
+          if h then h.spans[#h.spans + 1] = { r == row and col or 0, r == last and stop or #h.text, style } end
+        end
+      elseif style then
+        mark(buf, ns, row, col, { end_row = last, end_col = stop, hl_group = style })
+      elseif not headings[row] then
         local text = ts.get_node_text(node, buf)
         if node:type() == 'shortcut_link' then
           local id = text:match('^%[%^([^%]]+)%]$')
@@ -220,7 +331,8 @@ function M.apply(buf, ns, parser, root, editing, media)
             if table_rows[row] then rendered_width(row, col, stop, text, width(label)) end
           end
         else
-          local item = media(node, text, row, col, last, stop)
+          local path = node:type() == 'image' and destination(node, buf, references)
+          local item = media(node, text, row, col, last, stop, path)
           if item then
             item.table_row = table_rows[row]
             if item.width and item.table_row == 'preview' then rendered_width(row, col, stop, text, item.columns) end
@@ -229,6 +341,10 @@ function M.apply(buf, ns, parser, root, editing, media)
       end
     end
   end)
+  for row, h in pairs(headings) do
+    if editing == row then h.hidden = {} end
+    heading(buf, ns, row, h)
+  end
   for _, node in ipairs(tables) do
     table_layout(buf, ns, node, hidden)
   end

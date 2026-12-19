@@ -13,7 +13,7 @@ sealed class Rpc : IDisposable
 
     readonly bool remoteImages;
 
-    public Rpc(string[] args, Grid grid, string? codeColors, bool remoteImages)
+    public Rpc(string[] args, Grid grid, string? codeColors, bool remoteImages, bool autoMarkdown)
     {
         this.grid = grid;
         this.remoteImages = remoteImages;
@@ -60,8 +60,8 @@ sealed class Rpc : IDisposable
         start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--cmd");
-        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
-            + "require('nagi.markdown').setup(" + codeColors + ")");
+        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); require('nagi.tag'); "
+            + $"require('nagi.markdown').setup({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }
@@ -79,10 +79,24 @@ sealed class Rpc : IDisposable
     }
 
     MouseCell? lastMove;
+    int pressedTag;
     public void Mouse(string button, string action, string modifiers, double x, double y)
     {
+        var cell = grid.Mouse.Locate(x, y, out int tag);
+        if (button == "left")
+        {
+            if (action == "press") pressedTag = modifiers.Length == 0 ? tag : 0;
+            if (pressedTag != 0)
+            {
+                if (action == "release")
+                {
+                    if (tag == pressedTag) Send("nvim_command", $"lua nagi._click_tag({tag})");
+                    pressedTag = 0;
+                }
+                return;
+            }
+        }
         if (!grid.MouseEnabled) return;
-        var cell = grid.Mouse.Locate(x, y);
         if (button == "move" && cell == lastMove) return;
         lastMove = button == "move" ? cell : null;
         lock (writeLock)
@@ -204,7 +218,7 @@ sealed class Rpc : IDisposable
                         string source = r.ReadString() ?? "";
                         int dark = r.ReadBoolean() ? 1 : 0;
                         int background = r.ReadInt32();
-                        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, _ => 0 };
+                        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
                         if (type == 3) _ = Task.Run(() => LoadImage(token, source));
                         else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, &Program.PreviewReady);
                         break;

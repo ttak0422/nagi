@@ -7,7 +7,10 @@ sealed class MouseCheck
 {
     [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
 
-    enum Step { Start, Ready, Click, Drag, Wheel, Done }
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern int fencePixel(nint texture, int x, int y, int lower);
+
+    enum Step { Start, Tag, Removed, Ready, Click, Drag, Wheel, Done }
     Step step;
     public string Status => step.ToString();
 
@@ -16,6 +19,32 @@ sealed class MouseCheck
         switch (step)
         {
             case Step.Start:
+                step = Step.Tag;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.cmd('set mouse=a');
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','ab'});
+                    local remove;
+                    remove=nagi.tag(0,1,1,{text='RUN',foreground='#ffffff',background='#f28b68',on_click=function(buf,row,col)
+                      assert(row==2 and col==1 and vim.api.nvim_buf_get_lines(buf,row,row+1,false)[1]=='ab');
+                      remove(); remove(); vim.api.nvim_buf_set_lines(buf,0,1,false,{'ok'})
+                    end});
+                    nagi.tag(0,0,0,{text='名前',foreground='#8899aa'});
+                    nagi.svg(0,0,4,{width=2,source=[[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#31bfac"/></svg>]]});
+                    vim.api.nvim_buf_set_lines(0,0,0,false,{'top'})
+                    """.Replace('\n', ' '));
+                break;
+            case Step.Tag when g[2][2].Text == "R" && g[1][1].Text == "名" && (g.Colors(g[1][10].Style, false).flags >> 8) == 17:
+                if (fencePixel(currentTexture(), 10, 1, 1) != 0x31bfac)
+                    throw new IOException("Inline SVG did not follow its anchor");
+                if (g[2][6].Text != "b" || fencePixel(currentTexture(), 1, 2, 1) != 0xf28b68)
+                    throw new IOException("Inline tag did not reserve cells or paint its background");
+                step = Step.Removed;
+                pointerEvent(0, 3.5, 2.5);
+                pointerEvent(2, 3.5, 2.5);
+                break;
+            case Step.Removed when g[0][0].Text == "o" && g[2][1].Text == "b":
+                rpc.Send("nvim_command", "bwipeout!");
                 step = Step.Ready;
                 rpc.Send("nvim_command", """
                     lua vim.cmd('set mouse=a mousescroll=ver:1,hor:1'); vim.api.nvim_buf_set_lines(0,0,-1,false,vim.tbl_map(function(i) return string.format('%02d abcdef',i) end,vim.fn.range(1,80))); vim.api.nvim_win_set_cursor(0,{1,0})

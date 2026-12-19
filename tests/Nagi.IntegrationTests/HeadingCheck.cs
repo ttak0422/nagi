@@ -29,10 +29,13 @@ sealed class HeadingCheck(bool enlargedH5)
             case Step.Start:
                 step = Step.Body;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'foo','# bar','baz'}); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'foo','# bar','baz'}); vim.api.nvim_buf_set_extmark(0,vim.api.nvim_create_namespace('annotation'),1,0,{virt_text={{'note'}},virt_text_pos='eol',priority=300}); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Body when grid[0][0].Text == "f" && grid[3][0].Text == "b":
+                if (!Enumerable.Range(8, 4).Any(x => grid[1][x].Text == "n") ||
+                    grid.Colors(grid[1][7].Style, false).flags != grid.Colors(grid[1][2].Style, false).flags)
+                    throw new IOException("EOL annotation overlaps the enlarged heading");
                 step = Step.Down;
                 rpc.Send("nvim_input", "<Down>");
                 break;
@@ -55,7 +58,7 @@ sealed class HeadingCheck(bool enlargedH5)
             case Step.First when grid.Y == 1 && grid.X == 2:
                 step = Step.Preview;
                 rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_set_hl(0,'@markup.heading.1.markdown',{fg=0xc496fa,italic=true}); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_create_namespace('annotation'),0,-1); vim.cmd('NagiMarkdown'); vim.api.nvim_set_hl(0,'@markup.heading.1.markdown',{fg=0xc496fa,italic=true}); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Preview when grid[1][2].Text == "H" && grid[12][2].Text == "#":
