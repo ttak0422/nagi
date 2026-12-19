@@ -53,6 +53,23 @@ sealed partial class Grid(Action<Grid> present)
     public volatile bool MouseEnabled;
     public Action<bool>? TrackMouseMoves;
     bool updating;
+    long[] deadlines = [];
+    long nextPreview = long.MaxValue;
+
+    public void SchedulePreview(int row, long stamp, int delay, bool overlay = false)
+    {
+        if (deadlines.Length != Height)
+        {
+            if (delay == 0 && deadlines.Length == 0) return;
+            deadlines = new long[Height];
+            nextPreview = long.MaxValue;
+        }
+        long due = delay > 0 ? stamp + delay : 0;
+        if (overlay && deadlines[row] != 0 && deadlines[row] < due) return;
+        deadlines[row] = due;
+        if (due > 0) nextPreview = Math.Min(nextPreview, due);
+    }
+
     public int Tick()
     {
         if (updating) return Timeout.Infinite;
@@ -64,7 +81,24 @@ sealed partial class Grid(Action<Grid> present)
             if (visible != Cursor.Visible) DamageCursor();
             if (blink != Timeout.Infinite && (delay == Timeout.Infinite || blink < delay)) delay = blink;
         }
+        long now = Environment.TickCount64;
+        if (nextPreview <= now)
+        {
+            nextPreview = long.MaxValue;
+            for (int y = 0; y < Math.Min(deadlines.Length, Height); y++)
+            {
+                long due = deadlines[y];
+                if (due == 0) continue;
+                if (due <= now) { Dirty[y] = true; deadlines[y] = 0; }
+                else nextPreview = Math.Min(nextPreview, due);
+            }
+        }
         Flush();
+        if (nextPreview != long.MaxValue)
+        {
+            int wait = (int)Math.Max(1, nextPreview - Environment.TickCount64);
+            if (delay == Timeout.Infinite || wait < delay) delay = wait;
+        }
         return delay;
     }
 
@@ -221,6 +255,9 @@ sealed partial class Grid(Action<Grid> present)
                 if (name.StartsWith("NagiTag") && int.TryParse(name[7..], out int key) && key is >= 128 and < 0x800000)
                     heading = key;
                 if (name.SequenceEqual("NagiPreview")) heading = 16;
+                if (name.SequenceEqual("NagiInlineCode")) heading = 81;
+                if (name.SequenceEqual("NagiCodeTop")) heading = 82;
+                if (name.SequenceEqual("NagiCodeBottom")) heading = 83;
                 if (name is not [.. var prefix, >= '1' and <= '6']) continue;
                 int level = name[^1] - '0';
                 if (prefix.SequenceEqual("NagiHeadingTop")) heading = level;

@@ -1,4 +1,6 @@
 #import <WebKit/WebKit.h>
+#import "PreviewSequence.h"
+#import <QuartzCore/QuartzCore.h>
 #import "Rendering/Canvas.h"
 
 // One offscreen page, created lazily. Only immutable snapshots cross from
@@ -6,19 +8,34 @@
 typedef void (*Completion)(int, int, int);
 static WKWebView *page;
 static NSMutableDictionary<NSNumber *, id> *images;
-static int active, previewType;
+static int active, previewType, requestedWidth;
+static NSMutableDictionary<NSNumber *, NSNumber *> *imageWidths;
+static void storeImage(int token, id image, CGFloat width) {
+    @synchronized (images) {
+        images[@(token)] = image;
+        if (width > 0) imageWidths[@(token)] = @(width);
+    }
+}
 // SVG slots are reusable. Ignore late completions from a previous occupant.
 static uint64_t generation;
 static __weak WKWebView *mathPage;
 static Completion complete;
+
+static NSUInteger sequenceBytes;
+static NSArray *cacheKey;
+static NSCache *snapshots;
 
 static void finish(int token, NSImage *snapshot) {
     if (token != active) return;
     active = 0;
     CGImageRef image = [snapshot CGImageForProposedRect:NULL context:nil hints:nil];
     if (image) {
-        @synchronized (images) { images[@(token)] = (__bridge id)image; }
+        CGFloat width = snapshot.size.width;
+        storeImage(token, (__bridge id)image, previewType == 3 ? MIN(width, requestedWidth) : 0);
+        if (cacheKey) [snapshots setObject:snapshot forKey:cacheKey
+            cost:CGImageGetBytesPerRow(image)*CGImageGetHeight(image)];
     }
+    cacheKey = nil;
     if (!images.count) page = nil;
     complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
 }
@@ -58,10 +75,13 @@ static void render(int token, NSString *source, BOOL dark, int background) {
     [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (token != active || request != generation) return;
+        NSArray *natural = previewType == 3 && [result isKindOfClass:NSArray.class] ? result : nil;
+        if (natural.count == 3) result = natural[0];
         if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
         NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
         NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
-        image.size = NSMakeSize(image.size.width/Scale, image.size.height/Scale);
+        image.size = natural ? NSMakeSize([natural[1] doubleValue], [natural[2] doubleValue])
+                             : NSMakeSize(image.size.width/Scale, image.size.height/Scale);
         finish(token,image);
     }];
 }
@@ -85,17 +105,42 @@ static void render(int token, NSString *source, BOOL dark, int background) {
 }
 @end
 
-void renderPreview(int token, int type, const char *text, int dark, int background, Completion callback) {
+void renderPreview(int token, int type, const char *text, int dark, int background, int limit, Completion callback) {
     NSString *source = [NSString stringWithUTF8String:text];
+    PreviewSequence *sequence = nil;
+    if (type == 3) {
+        @autoreleasepool { sequence = [PreviewSequence decode:source]; }
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         static DiagramPage *delegate;
         if (active || !source || token <= 0 || (type != 3 && source.length > 32768)) { callback(token,0,0); return; }
-        if (!images) images = [NSMutableDictionary new];
+        if (!images) {
+            images = [NSMutableDictionary new];
+            imageWidths = [NSMutableDictionary new];
+        }
+        requestedWidth = limit > 0 ? limit : INT_MAX;
         if (images.count >= 64) { callback(token,0,0); return; }
         uint64_t request = ++generation;
+        if (sequence && sequenceBytes + sequence.bytes <= 96*1024*1024) {
+            sequence.start = CACurrentMediaTime();
+            sequenceBytes += sequence.bytes;
+
+            CGImageRef first = (__bridge CGImageRef)sequence.frames.firstObject;
+            storeImage(token, sequence, MIN((CGFloat)CGImageGetWidth(first), requestedWidth));
+            callback(token,(int)CGImageGetWidth(first),(int)CGImageGetHeight(first));
+            return;
+        }
         active = token;
         previewType = type;
         complete = callback;
+        if (!snapshots) {
+            snapshots = [NSCache new];
+            snapshots.countLimit = 32;
+            snapshots.totalCostLimit = 32*1024*1024;
+        }
+        cacheKey = source.length <= 131072 ? @[@(type),source,@(dark),@(background)] : nil;
+        NSImage *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
+        if (cached) { finish(token,cached); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
             if (active != token || request != generation) return;
             page = nil;
@@ -124,13 +169,18 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
 
 void releasePreview(int token) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        @synchronized (images) { [images removeObjectForKey:@(token)]; }
+        @synchronized (images) {
+            id entry = images[@(token)];
+            if ([entry isKindOfClass:PreviewSequence.class]) sequenceBytes -= ((PreviewSequence *)entry).bytes;
+            [images removeObjectForKey:@(token)];
+            [imageWidths removeObjectForKey:@(token)];
+        }
         if (!images.count && !active) page = nil;
     });
 }
 
 // A row of the overlay carries an ASCII token, slice number and slice count.
-void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected, int slot) {
+void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected, int slot, double now, int *delay) {
     int fields[3] = {slot ? 100000000 + slot : 0}, field = 0;
     for (int i=0; i<length; i++) {
         if (text[i] == ':' && field < 2) { field++; continue; }
@@ -139,13 +189,23 @@ void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, 
     }
     // Single-row inline content only needs the token, preserving tight spacing.
     if (field == 0) fields[2] = 1;
-    else if (field != 2 || fields[1] >= fields[2] || fields[2] > 256) return;
+    else if (field != 2 || fields[1] >= fields[2] || fields[2] > 65535) return;
     id snapshot;
-    @synchronized (images) { snapshot = images[@(fields[0])]; }
+    CGFloat maxWidth;
+    @synchronized (images) {
+        snapshot = images[@(fields[0])];
+        maxWidth = [imageWidths[@(fields[0])] doubleValue];
+    }
     if (!snapshot) return;
+    if ([snapshot isKindOfClass:PreviewSequence.class])
+        snapshot = [(PreviewSequence *)snapshot frameAt:now delay:delay];
     CGImageRef image = (__bridge CGImageRef)snapshot;
     CGFloat height = fields[2]*CellH;
     CGFloat scale = MIN(box.size.width/CGImageGetWidth(image),height/CGImageGetHeight(image));
+    if (maxWidth > 0) {
+        CGFloat zoom = CGContextGetCTM(ctx).a / Scale;
+        scale = MIN(scale, maxWidth / (zoom * CGImageGetWidth(image)));
+    }
     CGFloat w = CGImageGetWidth(image)*scale, h = CGImageGetHeight(image)*scale;
     CGFloat top = CGRectGetMaxY(box) + fields[1]*CellH;
     CGContextSaveGState(ctx);

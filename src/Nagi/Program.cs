@@ -86,9 +86,17 @@ static unsafe partial class Program
     // AppKit owns a single application loop. Run once on the process main thread.
     internal static int Run(string[] args, Action<Grid, Rpc>? afterPresent = null, bool background = false)
     {
+        (int Width, int Height, double Points) lastMetrics = default;
         var grid = new Grid(g =>
         {
             FrameRenderer.Present(g);
+            var metrics = FrameRenderer.Metrics;
+            if (metrics != lastMetrics)
+            {
+                lastMetrics = metrics;
+                rpc.Send("nvim_command", FormattableString.Invariant(
+                    $"lua nagi._cell_metrics({metrics.Width},{metrics.Height},{metrics.Points})"));
+            }
             g.Mouse.Publish(g.VisibleLayers);
             afterPresent?.Invoke(g, rpc);
         });

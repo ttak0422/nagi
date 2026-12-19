@@ -4,6 +4,10 @@
 #import "BoxDrawing.h"
 
 int CellW = 10, CellH = 21;
+void getCellSize(int *width, int *height) {
+    *width = CellW;
+    *height = CellH;
+}
 static CGFloat baseline = 5;
 static NSCache<NSString *, id> *lines;
 static id ascii[4][128];
@@ -265,9 +269,10 @@ static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *
     CGContextRestoreGState(canvas);
 }
 
-void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int);
+void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int, double, int *);
 
-void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+    int delay = 0;
     const unichar *base = text;
     Canvas target = currentCanvas();
     CGContextRef canvas = target.context;
@@ -279,6 +284,22 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         color(canvas, bg);
         CGContextFillRect(canvas,CGRectMake(start*CellW,bottom,(x-start)*CellW,CellH));
     }
+    // Paint rounded spans behind the existing shaped glyphs.
+    for (int i=0, x=0; i<count;) {
+        DrawCell c = cells[i++];
+        int start = x;
+        x += c.width;
+        if ((c.flags >> 8) != 81) continue;
+        while (i<count && (cells[i].flags >> 8)==81 && cells[i].tagFill==c.tagFill)
+            x += cells[i++].width;
+        CGRect rect = CGRectInset(CGRectMake(start*CellW,bottom,(x-start)*CellW,CellH),0.5,1);
+        CGFloat radius = MIN(3,MIN(rect.size.width,rect.size.height)/2);
+        CGPathRef path = CGPathCreateWithRoundedRect(rect,radius,radius,NULL);
+        color(canvas,c.tagFill);
+        CGContextAddPath(canvas,path);
+        CGContextFillPath(canvas);
+        CGPathRelease(path);
+    }
     int previous = -1;
     for (int i=0, x=0; i<count; i++) {
         DrawCell c = cells[i];
@@ -286,16 +307,33 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         x += c.width;
         BOOL selected = i == cursor->index;
         int decoration = c.flags >> 8;
-        if (decoration > 16 && decoration < 128) {
-            drawPreview(canvas,box,NULL,0,selected,decoration-16);
+        if (decoration == 82 || decoration == 83) {
+            BOOL opening = decoration == 82;
+            CGFloat half = CellH / 2.;
+            CGFloat radius = MIN(4,MIN(half,box.size.width/2));
+            if (opening) box.origin.y -= half;
+            else box.origin.y += half;
+            CGContextSaveGState(canvas);
+            CGContextClipToRect(canvas,CGRectMake(box.origin.x,bottom,box.size.width,CellH));
+            CGPathRef path = CGPathCreateWithRoundedRect(box,radius,radius,NULL);
+            color(canvas,c.fg);
+            CGContextAddPath(canvas,path);
+            CGContextFillPath(canvas);
+            CGPathRelease(path);
+            CGContextRestoreGState(canvas);
+            text += c.length;
+            continue;
+        }
+        if (decoration > 16 && decoration <= 80) {
+            drawPreview(canvas,box,NULL,0,selected,decoration-16,now,&delay);
             text += c.length;
             continue;
         }
         if (!selected && !c.length && !(c.flags & (4 | 8))) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
-        if ((c.flags >> 8) && c.length) {
+        if (decoration && decoration != 81 && c.length) {
             if ((c.flags >> 8) >= 128) drawTag(canvas,box,c,text);
-            else if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected,0);
+            else if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected,0,now,&delay);
             else drawHeading(canvas,box,c,text,styles+(text-base),selected ? cursor : NULL);
             text += c.length;
             continue;
@@ -313,6 +351,7 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         }
         text += c.length;
     }
+    return delay;
 }
 
 // Transform vector text before rasterization. Keep the global font and window

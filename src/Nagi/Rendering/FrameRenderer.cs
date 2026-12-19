@@ -12,8 +12,12 @@ static unsafe class FrameRenderer
     [DllImport("MacView")] static extern void frame(delegate* unmanaged<void> draw);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
+    [DllImport("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
+    static extern double CACurrentMediaTime();
     static string requestedFont = "";
     static double baseSize = 16;
+    [DllImport("MacView")] static extern void getCellSize(out int width, out int height);
+    public static (int Width, int Height, double Points) Metrics { get; private set; }
     [DllImport("MacView")] static extern void beginWindow(int left, int top, int columns,
         double scale, int first, int end, int background);
     [DllImport("MacView")] static extern void endWindow();
@@ -66,9 +70,16 @@ static unsafe class FrameRenderer
     {
         try
         {
-            if (grid.GuiFont != requestedFont) UpdateFont(grid.GuiFont);
+            if (grid.GuiFont != requestedFont || Metrics.Width == 0)
+            {
+                if (grid.GuiFont != requestedFont) UpdateFont(grid.GuiFont);
+                getCellSize(out int width, out int height);
+                Metrics = (width, height, baseSize);
+            }
             grid.Compose(baseSize);
             if (beginFrame(grid.Width,grid.Height) == 0) throw new IOException("Failed to allocate Metal texture");
+            double now = CACurrentMediaTime();
+            long stamp = Environment.TickCount64;
             bool rootCursor = true;
             foreach (var layer in grid.VisibleLayers)
                 if (layer.Id == grid.CursorGrid) rootCursor = !layer.Separate;
@@ -78,7 +89,7 @@ static unsafe class FrameRenderer
                 int end = first + 1;
                 while (end < grid.Height && grid.Dirty[end]) end++;
                 for (int y = first; y < end; y++)
-                    renderer.Draw(grid, y, grid[y], rootCursor ? grid.X : -1, grid.Y);
+                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, grid[y], rootCursor ? grid.X : -1, grid.Y));
                 foreach (var layer in grid.VisibleLayers)
                 {
                     if (!layer.Separate) continue;
@@ -92,7 +103,11 @@ static unsafe class FrameRenderer
                         for (int y = from; y < to; y++)
                         {
                             int x = layer.Id == grid.CursorGrid ? grid.LocalX : -1;
-                            renderer.Draw(grid, y, layer[y], x, grid.LocalY);
+                            int delay = renderer.Draw(now, grid, y, layer[y], x, grid.LocalY);
+                            if (delay > 0)
+                                for (int row = Math.Max(start, layer.ScreenRow(y));
+                                     row < Math.Min(stop, layer.Top + (int)Math.Ceiling((y+1)*layer.Scale)); row++)
+                                    grid.SchedulePreview(row, stamp, delay, overlay: true);
                             grid.Graphics.Paint(grid, y, layer[y], virtualOnly: true);
                         }
                     }

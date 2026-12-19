@@ -4,11 +4,15 @@ async function rasterize(url, width, height) {
   img.src = url;
   await img.decode();
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 800 / img.naturalWidth, 640 / img.naturalHeight);
+  // Bound raster memory independently of the layout in logical pixels.
+  const scale = kind === 3
+    ? Math.min(1, 2048 / img.naturalWidth, 2048 / img.naturalHeight)
+    : Math.min(1, 800 / img.naturalWidth, 640 / img.naturalHeight);
   canvas.width = width || Math.ceil(img.naturalWidth * scale);
   canvas.height = height || Math.ceil(img.naturalHeight * scale);
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL().split(',')[1];
+  const png = canvas.toDataURL().split(',')[1];
+  return kind === 3 ? [png, img.naturalWidth, img.naturalHeight] : png;
 }
 
 if (kind === 3) return rasterize(source);

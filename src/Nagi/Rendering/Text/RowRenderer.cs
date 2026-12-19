@@ -21,7 +21,7 @@ sealed class RowRenderer
     }
 
     [DllImport("MacView")]
-    static extern unsafe void drawRow(int y, DrawCell* cells, int count, char* text, byte* typography, DrawCursor* cursor);
+    static extern unsafe int drawRow(double now, int y, DrawCell* cells, int count, char* text, byte* typography, DrawCursor* cursor);
 
     DrawCell[] cells = [];
     char[] text = [];
@@ -42,7 +42,7 @@ sealed class RowRenderer
         };
     }
 
-    public unsafe void Draw(Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX, int cursorY)
+    public unsafe int Draw(double now, Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX, int cursorY)
     {
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
@@ -56,6 +56,13 @@ sealed class RowRenderer
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
             int decoration = dst.Flags >> 8;
+            // Inline code keeps one draw cell per glyph for cursor and wide text.
+            if (decoration == 81)
+            {
+                dst.TagFill = dst.Background;
+                dst.Background = grid.Background;
+                decoration = 0;
+            }
             int target = decoration is >= 9 and <= 14 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
             if (decoration != 0)
             {
@@ -128,6 +135,6 @@ sealed class RowRenderer
         fixed (DrawCell* row = cells)
         fixed (char* chars = text)
         fixed (byte* styles = typography)
-            drawRow(y, row, count, chars, styles, &cursor);
+            return drawRow(now, y, row, count, chars, styles, &cursor);
     }
 }

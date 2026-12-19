@@ -9,7 +9,7 @@ function M.pump()
     local item = table.remove(pending, 1)
     if not item.removed then
       active = item
-      vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind)
+      vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind, item.pixels or 0)
       return
     end
   end

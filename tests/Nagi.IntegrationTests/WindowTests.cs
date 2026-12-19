@@ -18,6 +18,11 @@ public class WindowTests
                   <rect width="120" height="32" fill="red"/>
                 </svg>
                 """);
+            // Two 140 ms frames, red then green.
+            File.WriteAllBytes(Path.Combine(temp.FullName, "two.gif"), Convert.FromBase64String(
+                "R0lGODlhDAAMAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADgAAACwAAAAADAAMAAACCoSPqcvtD6OclBUAIfkEAA4AAAAsAAAAAAwADACAAP8AAAAAAgqEj6nL7Q+jnJQVADs="));
+            File.WriteAllBytes(Path.Combine(temp.FullName, "two.webp"), Convert.FromBase64String(
+                "UklGRsQAAABXRUJQVlA4WAoAAAACAAAACwAACwAAQU5JTQYAAAD/////AABBTk1GSAAAAAAAAAAAAAsAAAsAAIwAAAJWUDggMAAAANABAJ0BKgwADAACADQloAJ0ugH4AAOwAP7wxAv/ILlhdcjX/yA/5Af8gP/48gAAAEFOTUZIAAAAAAAAAAAACwAACwAAjAAAAFZQOCAwAAAAFAIAnQEqDAAMAAAANCWgAnS6AfgB+AADyAD+5mnf+1oDg1X+Z//774UR26/zFAAA"));
             var fallback = temp.CreateSubdirectory(".config/nagi");
             var custom = temp.CreateSubdirectory("custom");
             var config = custom.CreateSubdirectory("nagi");

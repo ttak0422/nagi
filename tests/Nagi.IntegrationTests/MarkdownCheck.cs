@@ -9,8 +9,9 @@ sealed class MarkdownCheck
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Table, Edit, Back, Media, Disabled }
+    enum Step { Start, Table, Edit, Back, Media, Animation, Disabled }
     Step step;
+    int gifColors, webpColors;
     public string Status => step.ToString();
 
     public bool Advance(Grid grid, Rpc rpc)
@@ -52,10 +53,24 @@ sealed class MarkdownCheck
                 if (cellPixel(texture, 2, Decoration(5) == 16 ? 5 : 6) != 0xff0000 || headingRowHash(texture, 1) == headingRowHash(texture, 2)
                     || headingRowHash(texture, 3) == headingRowHash(texture, 2))
                     throw new IOException("Image or math missing from Metal texture");
+                step = Step.Animation;
+                rpc.Send("nvim_command", """
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','![gif]('..vim.env.HOME..'/two.gif)','','![webp]('..vim.env.HOME..'/two.webp)'})
+                    """);
+                break;
+            case Step.Animation when Decoration(1) == 16 && Decoration(3) == 16:
+                static int Frame(int row)
+                {
+                    int pixel = cellPixel(currentTexture(), 0, row);
+                    return (pixel >> 16 & 255) > 200 ? 1 : (pixel >> 8 & 255) > 200 ? 2 : 0;
+                }
+                gifColors |= Frame(1);
+                webpColors |= Frame(3);
+                if (gifColors != 3 || webpColors != 3) break;
                 step = Step.Disabled;
                 rpc.Send("nvim_command", "NagiMarkdown");
                 break;
-            case Step.Disabled when grid[1][0].Text == "$" && grid[5][0].Text == "!":
+            case Step.Disabled when grid[1][0].Text == "!" && grid[3][0].Text == "!":
                 return true;
         }
         return false;

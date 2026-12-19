@@ -35,16 +35,16 @@ sealed class InlineCheck
                 break;
             case Step.Preview when grid[1][0].Text == "a":
                 int Flags(int x) => grid.Colors(grid[1][x].Style, false).flags;
-                if ((Flags(0) & 1) == 0 || grid[1][2].Text != "あ" || grid[1][3].Text != "" ||
-                    grid.Colors(grid[1][2].Style, false).bg != 0x374458 ||
-                    (Flags(5) & 8) == 0 || (Flags(7) & 2) == 0 || (Flags(9) & 4) == 0 ||
-                    grid.Colors(grid[1][9].Style, false).fg != 0x61dbef || grid[1][9].Text != "l" || grid[1][13].Text != "!" || grid[3][2].Text != "*")
+                if ((Flags(0) & 1) == 0 || grid[1][3].Text != "あ" || grid[1][4].Text != "" ||
+                    grid.Colors(grid[1][3].Style, false).bg != 0x374458 ||
+                    (Flags(7) & 8) == 0 || (Flags(9) & 2) == 0 || (Flags(11) & 4) == 0 ||
+                    grid.Colors(grid[1][11].Style, false).fg != 0x61dbef || grid[1][11].Text != "l" || grid[1][15].Text != "!" || grid[3][2].Text != "*")
                     throw new IOException("Incorrect inline styles, concealment or fenced text");
                 int StyleAt(int x) => grid.Colors(grid[6][x].Style, false).flags & 3;
                 if (grid.Colors(grid[1][0].Style, false).fg != 0xfdb457 ||
-                    grid.Colors(grid[1][7].Style, false).fg != 0x8499ce ||
+                    grid.Colors(grid[1][9].Style, false).fg != 0x8499ce ||
                     grid[6][0].Text != "両" || StyleAt(0) != 3 || StyleAt(5) != 1 || StyleAt(10) != 2 ||
-                    grid[6][15].Text != "*" || StyleAt(15) != 0 || (grid.Colors(grid[3][4].Style, false).flags & 3) != 0)
+                    grid[6][16].Text != "*" || StyleAt(16) != 0 || (grid.Colors(grid[3][4].Style, false).flags & 3) != 0)
                     throw new IOException("Markdown typography lost theme colors or leaked into code");
                 foreach (int row in new[] { 8, 9, 11, 12 })
                 {

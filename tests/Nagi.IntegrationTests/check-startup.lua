@@ -17,8 +17,13 @@ local function check_preview()
   local function sample()
     local buf = api.nvim_create_buf(false, true)
     api.nvim_buf_set_lines(buf, 0, -1, false, {
-      '~~~lua:file.lua', 'local a = 1', '~~~',
-      '~~~diff lua', '-local b = 2', '+local b = 3', '~~~',
+      '~~~lua:file.lua',
+      'local a = 1',
+      '~~~',
+      '~~~diff lua',
+      '-local b = 2',
+      '+local b = 3',
+      '~~~',
     })
     vim.bo[buf].filetype = 'markdown'
     vim.treesitter.start(buf, 'markdown')
@@ -29,11 +34,184 @@ local function check_preview()
     for _, row in ipairs({ 1, 4, 5 }) do
       local found = false
       for _, capture in ipairs(vim.treesitter.get_captures_at_pos(buf, row, 1)) do
-        if capture.lang == 'lua' and capture.capture == 'keyword' then found = true end
+        if capture.lang == 'lua' and capture.capture == 'keyword' then
+          found = true
+        end
       end
       assert(found == enabled, 'Unexpected injection at row ' .. row)
     end
   end
+  -- Exercise independent layouts and lazy decoration in a long document.
+  local wide = api.nvim_get_current_win()
+  local doc = sample()
+  api.nvim_set_current_buf(doc)
+  local lines = {
+    '---',
+    'title: example',
+    '---',
+    '',
+    '# A title that requires more than twenty cells',
+    '',
+    '> outer',
+    '> > inner',
+    '',
+    '1. item',
+    '',
+    '<b>label</b> <img src="badge.svg">',
+    '',
+    '<div align="center">',
+    '  <img src="badge.svg">',
+    '</div>',
+    '',
+    '[^note]: a longer note',
+    '',
+    '| First column | Second column |',
+    '| --- | --- |',
+    '| one | two |',
+  }
+  for _ = 1, 500 do
+    lines[#lines + 1] = ''
+  end
+  lines[#lines + 1] = '# Tail'
+  api.nvim_buf_set_lines(doc, 0, -1, false, lines)
+  -- HTML must stay literal, including inline and block images. Catch requests
+  -- before loading so a failed download cannot make the test pass.
+  local preview = require('nagi.preview')
+  local enqueue = preview.enqueue
+  local requests = 0
+  preview.enqueue = function() requests = requests + 1 end
+  local enabled, err = pcall(vim.cmd.NagiMarkdown)
+  preview.enqueue = enqueue
+  assert(enabled, err)
+  assert(requests == 0, 'HTML triggered a preview request')
+  local function labels(name)
+    local id = api.nvim_get_namespaces()[name]
+    local result = {}
+    if not id then
+      return result
+    end
+    for _, m in ipairs(api.nvim_buf_get_extmarks(doc, id, 0, -1, { details = true })) do
+      local d = m[4]
+      if d.hl_group then
+        result[d.hl_group] = true
+      end
+      if d.virt_text then
+        result[d.virt_text[1][1]] = true
+      end
+      if d.virt_lines then
+        result[m[2]] = true
+      end
+    end
+    return result
+  end
+  local initial = labels('nagi.markdown')
+  assert(initial.NagiMetadata and initial.YAML and not initial.NagiStrong and initial['〔note〕'])
+  assert(initial['│'] and initial['@markup.list'] and initial.NagiTableHeader)
+  assert(initial[4] and not initial[#lines - 1], 'Unexpected viewport coverage')
+  vim.cmd('vsplit')
+  vim.cmd('vertical resize 20')
+  local narrow = api.nvim_get_current_win()
+  assert(vim.wait(1000, function()
+    return labels('nagi.markdown.' .. wide)[4]
+  end, 10))
+  local compact = labels('nagi.markdown.' .. narrow)
+  assert(compact.NagiMetadata and not compact[4] and not compact.NagiTableHeader)
+  vim.cmd('close')
+  vim.cmd('normal! Gzt')
+  vim.cmd('redraw')
+  assert(
+    vim.wait(1000, function()
+      return labels('nagi.markdown')[#lines - 1]
+    end, 10),
+    'Missing heading after scroll'
+  )
+  vim.cmd.NagiMarkdown()
+
+  -- Only a leading slash selects the workspace, even when a local file is missing.
+  local root = vim.fn.tempname()
+  vim.fn.mkdir(root .. '/.git', 'p')
+  root = assert(vim.uv.fs_realpath(root))
+  vim.fn.mkdir(root .. '/note/assets', 'p')
+  vim.fn.mkdir(root .. '/assets', 'p')
+  for _, path in ipairs({ '/note/assets/a.png', '/assets/a.png', '/assets/b.png' }) do
+    vim.fn.writefile({}, root .. path)
+  end
+  local gallery = sample()
+  api.nvim_buf_set_name(gallery, root .. '/note/test.md')
+  api.nvim_set_current_buf(gallery)
+  api.nvim_buf_set_lines(gallery, 0, -1, false, {
+    '| ![a](assets/a.png) | ![b](/assets/b.png) |',
+    '| --- | --- |',
+    '| A | B |',
+    '',
+    '![missing](assets/b.png)',
+    '',
+    '![parent](../assets/a.png)',
+  })
+  local items = {}
+  preview.enqueue = function(item, ready)
+    item.id, item.ready = #items + 1, ready
+    items[item.id] = item
+  end
+  local started, reason = pcall(vim.cmd.NagiMarkdown)
+  preview.enqueue = enqueue
+  assert(started, reason)
+  assert(#items == 4)
+  table.sort(items, function(a, b)
+    return a.first < b.first or (a.first == b.first and a.col < b.col)
+  end)
+  assert(items[3].source == root .. '/note/assets/b.png', items[3].source)
+  assert(items[4].source == root .. '/assets/a.png', items[4].source)
+  assert(items[1].source == root .. '/note/assets/a.png', items[1].source)
+  assert(items[2].source == root .. '/assets/b.png', items[2].source)
+  for i = 1, 2 do
+    local item = items[i]
+    item.width, item.height = 600, 300 * i
+    item.ready(item)
+  end
+  local function slices(row)
+    local result = {}
+    for _, chunk in ipairs(row) do
+      if chunk[2] == 'NagiPreview' then
+        result[#result + 1] = chunk[1]
+      end
+    end
+    return result
+  end
+  local extra
+  local ns = api.nvim_get_namespaces()['nagi.markdown']
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(gallery, ns, 0, -1, { details = true })) do
+    assert(mark[4].hl_group ~= 'NagiTableHeader', 'Image cells inherited the header background')
+    extra = mark[4].virt_lines or extra
+  end
+  assert(extra and #extra > 1 and #slices(extra[1]) == 2 and #slices(extra[#extra]) == 1)
+  local view = items[2].view
+  local columns = #slices(extra[1])[2]
+  assert(#extra + 1 == math.min(view.height, math.ceil(math.min(600, columns * view.cell_width) / view.cell_height)))
+  local function fit(width, height, pixels)
+    return view:fit_image({ width = width, height = height, pixels = pixels }, 180, 90)
+  end
+  local w, h = fit(view.cell_width * 150, view.cell_height * 60)
+  assert(w == 150 and h == 60)
+  w, h = fit(1, 1)
+  assert(w == 1 and h == 1)
+  w, h = fit(1600, 800, 250)
+  assert(w == math.ceil(250 / view.cell_width) and h == math.ceil(125 / view.cell_height))
+  local before = view.width
+  local win = api.nvim_get_current_win()
+  local function resized()
+    local info = vim.fn.getwininfo(win)[1]
+    return view.width == info.width - info.textoff
+  end
+  nagi.set_font_size(win, nagi.get_font_size(win) * 1.5)
+  assert(vim.wait(2000, function() return view.width < before and resized() end, 10),
+    'Table retained its pre-zoom dimensions')
+  nagi.set_font_size(win, nil)
+  assert(vim.wait(2000, function() return view.width == before and resized() end, 10),
+    'Table retained its zoomed dimensions')
+  vim.cmd.NagiMarkdown()
+  vim.fn.delete(root, 'rf')
+
   local buf, other = sample(), sample()
   api.nvim_set_current_buf(buf)
   check(buf, false)
@@ -46,10 +224,14 @@ local function check_preview()
   -- A performance-oriented host may disable all inline injections before
   -- FileType and cache that parser. Only the active preview should opt back in.
   local ts = vim.treesitter
-  ts.query.set('markdown', 'injections', [[
+  ts.query.set(
+    'markdown',
+    'injections',
+    [[
     (fenced_code_block (info_string (language) @injection.language)
       (code_fence_content) @injection.content)
-  ]])
+  ]]
+  )
   local restricted = sample()
   api.nvim_set_current_buf(restricted)
   api.nvim_buf_set_lines(restricted, 0, 0, false, { '**太字** *斜体*', '' })
@@ -62,7 +244,7 @@ local function check_preview()
     assert(preview:children().markdown_inline, 'Preview lost inline Markdown')
     local labels = {}
     local ns = api.nvim_get_namespaces()['nagi.markdown']
-    for _, mark in ipairs(api.nvim_buf_get_extmarks(restricted, ns, {0,0}, {0,-1}, {details=true})) do
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(restricted, ns, { 0, 0 }, { 0, -1 }, { details = true })) do
       labels[mark[4].hl_group] = true
     end
     assert(labels.NagiStrong and labels.NagiEmphasis, 'Missing preview typography')
@@ -78,33 +260,50 @@ local function verify()
   assert(not pcall(nagi.set_font_size, -1, 18))
   assert(not pcall(nagi.set_font_size, 0, 0))
   assert(not pcall(nagi.set_font_size, 0, 129))
-  assert(not pcall(nagi.set_font_size, 0, 0/0))
+  assert(not pcall(nagi.set_font_size, 0, 0 / 0))
   assert(nagi.get_font_size(0) == base)
   vim.api.nvim_ui_send('\27]11;?\7\27[5n\27]11;?\27\\')
-  local ready = vim.wait(1000, function() return #replies >= 3 end, 5)
+  local ready = vim.wait(1000, function()
+    return #replies >= 3
+  end, 5)
   local messages = vim.fn.execute('messages')
-  local ok = identified and not messages:find('E1568') and ready
+  local ok = identified
+    and not messages:find('E1568')
+    and ready
     and replies[1]:match('^\27%]11;rgb:%x%x/%x%x/%x%x$')
-    and replies[2] == '\27[0n' and replies[3] == replies[1]
+    and replies[2] == '\27[0n'
+    and replies[3] == replies[1]
   if vim.env.NAGI_CASE then
-    ok = ok and vim.env.NAGI_WRAPPED == '1'
+    ok = ok
+      and vim.env.NAGI_WRAPPED == '1'
       and vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(vim.env.NAGI_CASE)
       and vim.api.nvim_get_current_line() == 'test'
   end
   if not ok then
-    io.stderr:write(vim.inspect({
-      nagi = identified, messages = messages, replies = replies,
-      wrapped = vim.env.NAGI_WRAPPED, expected = vim.env.NAGI_CASE,
-      actual = vim.api.nvim_buf_get_name(0), line = vim.api.nvim_get_current_line(),
-    }), '\n')
+    io.stderr:write(
+      vim.inspect({
+        nagi = identified,
+        messages = messages,
+        replies = replies,
+        wrapped = vim.env.NAGI_WRAPPED,
+        expected = vim.env.NAGI_CASE,
+        actual = vim.api.nvim_buf_get_name(0),
+        line = vim.api.nvim_get_current_line(),
+      }),
+      '\n'
+    )
   end
   local passed, err = pcall(check_preview)
-  if not passed then io.stderr:write(tostring(err), '\n') end
+  if not passed then
+    io.stderr:write(tostring(err), '\n')
+  end
   vim.cmd(ok and passed and 'qa!' or 'cquit 1')
 end
 
 -- Wait until Neovim has opened the argument file, even on a cold start.
 vim.api.nvim_create_autocmd('VimEnter', {
   once = true,
-  callback = function() vim.defer_fn(verify, 100) end,
+  callback = function()
+    vim.defer_fn(verify, 100)
+  end,
 })

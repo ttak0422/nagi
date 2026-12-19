@@ -38,6 +38,9 @@ sealed class Rpc : IDisposable
               return win
             end
             _G.nagi = {}
+            function nagi._window_scale(win, base)
+              return (sizes[win] or base) / base
+            end
             function nagi.get_font_size(win)
               return sizes[window(win)] or tonumber(vim.o.guifont:match("^[^,]-:h([%d.]+)")) or 16
             end
@@ -48,6 +51,7 @@ sealed class Rpc : IDisposable
               if sizes[win] == size then return end
               vim.rpcnotify(1, "nagi_set_font_size", win, size or vim.NIL)
               sizes[win] = size
+              nagi._refresh_metrics(win)
             end
             vim.api.nvim_create_autocmd("WinClosed", { callback = function(ev)
               local win = tonumber(ev.match)
@@ -76,6 +80,9 @@ sealed class Rpc : IDisposable
             w.WriteArrayHeader(3); w.WriteInt32(id); w.WriteInt32(width); w.WriteInt32(height);
             w.WriteTo(process.StandardInput.BaseStream);
         }
+        // Grid-only resize does not always emit WinResized. Queue after the
+        // resize request so getwininfo observes the new column and row counts.
+        Send("nvim_command", "lua nagi._refresh_metrics()");
     }
 
     MouseCell? lastMove;
@@ -187,10 +194,10 @@ sealed class Rpc : IDisposable
     }
 
     [DllImport("MacView")] static extern unsafe void renderPreview(int token, int type,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, int background, delegate* unmanaged<int, int, int, void> completed);
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, int background, int limit, delegate* unmanaged<int, int, int, void> completed);
     [DllImport("MacView")] static extern void releasePreview(int token);
 
-    async Task LoadImage(int token, string path)
+    async Task LoadImage(int token, string path, int limit)
     {
         var data = await MarkdownImage.Load(path, remoteImages);
         if (data is null)
@@ -199,7 +206,7 @@ sealed class Rpc : IDisposable
             catch (Exception e) when (e is IOException or ObjectDisposedException) { }
             return;
         }
-        unsafe { renderPreview(token, 3, data, 0, 0, &Program.PreviewReady); }
+        unsafe { renderPreview(token, 3, data, 0, 0, limit, &Program.PreviewReady); }
     }
 
     unsafe void Decode(ReadOnlySpan<byte> frame)
@@ -213,14 +220,15 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
-                    case "nagi_preview" when r.ReadArrayHeader() == 5:
+                    case "nagi_preview" when r.ReadArrayHeader() == 6:
                         int token = r.ReadInt32();
                         string source = r.ReadString() ?? "";
                         int dark = r.ReadBoolean() ? 1 : 0;
                         int background = r.ReadInt32();
                         int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
-                        if (type == 3) _ = Task.Run(() => LoadImage(token, source));
-                        else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, &Program.PreviewReady);
+                        int limit = r.ReadInt32();
+                        if (type == 3) _ = Task.Run(() => LoadImage(token, source, limit));
+                        else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, 0, &Program.PreviewReady);
                         break;
                     case "nagi_preview_release" when r.ReadArrayHeader() == 1:
                         releasePreview(r.ReadInt32());

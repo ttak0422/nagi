@@ -16,7 +16,8 @@ local function colors()
   local p = palettes[vim.o.background]
   api.nvim_set_hl(0, 'NagiCodeFile', { bg = defaults[vim.o.background].background })
   api.nvim_set_hl(0, 'NagiCode', { bg = p.background })
-  api.nvim_set_hl(0, 'NagiCodeEdge', { fg = p.background })
+  api.nvim_set_hl(0, 'NagiCodeTop', { fg = p.background })
+  api.nvim_set_hl(0, 'NagiCodeBottom', { fg = p.background })
   api.nvim_set_hl(0, 'NagiCodeTab', { bg = p.tab_background, fg = p.tab_foreground })
 end
 
@@ -39,7 +40,7 @@ local function fence(buf, row, width, edge, title, editing)
     width = width - vim.fn.strdisplaywidth(label)
   end
   if width > 0 then
-    chunks[#chunks+1] = { edge:rep(math.ceil(width / vim.fn.strdisplaywidth(edge))), 'NagiCodeEdge' }
+    chunks[#chunks+1] = { edge:rep(math.ceil(width / vim.fn.strdisplaywidth(edge))), edge == '▄' and 'NagiCodeTop' or 'NagiCodeBottom' }
   end
   api.nvim_buf_set_extmark(buf, ns, row, 0, {
     virt_text = chunks, virt_text_pos = 'overlay', priority = 200, ephemeral = true,

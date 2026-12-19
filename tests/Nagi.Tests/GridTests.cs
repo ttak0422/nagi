@@ -19,6 +19,18 @@ public class GridTests : IDisposable
     }
 
     [Test]
+    public async Task PreviewFramesWakeOnlyWhenDue()
+    {
+        InitializeGrid();
+        int before = frames;
+        grid.SchedulePreview(1, Environment.TickCount64 - 100, 10);
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(frames).IsEqualTo(before + 1);
+        grid.Tick();
+        await Assert.That(frames).IsEqualTo(before + 1);
+    }
+
+    [Test]
     public async Task DrawOnceAfterFlush()
     {
         await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
