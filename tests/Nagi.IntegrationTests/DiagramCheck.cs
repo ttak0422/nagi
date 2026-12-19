@@ -26,7 +26,7 @@ sealed class DiagramCheck(bool customTheme)
         if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
     }
 
-    enum Step { Start, Preview, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, File, Restore }
+    enum Step { Start, Preview, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore }
     Step step;
     ulong original;
     int token;
@@ -46,7 +46,7 @@ sealed class DiagramCheck(bool customTheme)
         }
     }
 
-    static void CheckCode(Grid grid, int row, int keyword, int literal, int bg, int offset = 0)
+    static void CheckCode(Grid grid, int row, int keyword, int literal, int bg, int offset)
     {
         if (grid.Colors(grid[row][offset].Style, false).fg != keyword ||
             grid.Colors(grid[row][offset + 11].Style, false).fg != literal ||
@@ -191,17 +191,10 @@ sealed class DiagramCheck(bool customTheme)
                 if (grid[6][1].Text != "f" || grid.Colors(grid[11][3].Style, false).bg != 0x123456 ||
                     grid.Colors(grid[6][1].Style, false).bg != (customTheme ? 0xafcddd : 0xe1e9f1))
                     throw new IOException("Code preview did not restore in light mode");
-                step = Step.File;
-                rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.bo.filetype='lua'; vim.api.nvim_buf_set_lines(0,0,-1,false,{'local s = "text"',''}); vim.cmd('NagiCode')
-                    """);
-                break;
-            case Step.File when grid[0][0].Text == "l" && grid.Colors(grid[0][0].Style, false).bg == 0xf6f8fa:
-                CheckCode(grid, 0, lightKeyword, lightString, 0xf6f8fa);
                 step = Step.Restore;
-                rpc.Send("nvim_command", "lua vim.cmd('NagiCode'); vim.o.background='dark'");
+                rpc.Send("nvim_command", "NagiMarkdown");
                 break;
-            case Step.Restore when grid.Colors(grid[0][0].Style, false).bg != 0xf6f8fa:
+            case Step.Restore when grid[1][0].Text == "~" && grid.Colors(grid[2][0].Style, false).bg != 0xf6f8fa:
                 return true;
         }
         return false;

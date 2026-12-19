@@ -13,6 +13,7 @@ vim.api.nvim_create_autocmd('TermResponse', {
 -- Verify that the packaged runtime extends Neovim's own language trees only
 -- while the current buffer has a preview. No rendered colors are needed here.
 local function check_preview()
+  assert(vim.fn.exists(':NagiCode') == 0, 'unexpected standalone code command')
   local api = vim.api
   local function sample()
     local buf = api.nvim_create_buf(false, true)
