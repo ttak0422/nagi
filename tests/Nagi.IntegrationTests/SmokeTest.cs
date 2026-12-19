@@ -8,6 +8,7 @@ sealed class SmokeTest(string mode)
     [DllImport("MacView")] static extern nint currentFont();
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
+    readonly WebCheck web = new(persistent: mode == "full");
     readonly MouseCheck mouse = new();
     readonly HeadingCheck headings = new(enlargedH5: mode == "none");
     readonly MarkdownCheck markdown = new();
@@ -19,7 +20,7 @@ sealed class SmokeTest(string mode)
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -30,6 +31,11 @@ sealed class SmokeTest(string mode)
                 return; // The initial UI flush can precede --cmd.
             if (checkWindow(mode == "none" ? 1 : 0, currentFont()) == 0)
                 throw new IOException($"Font, window style, focus or resize failed for {mode}");
+            frames = -21;
+            web.Open(rpc);
+        }
+        else if (frames == -21 && web.Advance(g, rpc))
+        {
             frames = -20;
             mouse.Advance(g, rpc);
         }
@@ -145,6 +151,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, mouse, headings, markdown, diagrams, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

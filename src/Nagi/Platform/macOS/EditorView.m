@@ -1,5 +1,6 @@
 #import <QuartzCore/CATransaction.h>
 #import <AppKit/AppKit.h>
+#import "WebView.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
 
@@ -33,6 +34,7 @@ static void layoutSurface(NSSize size) {
     [CATransaction setDisableActions:YES];
     surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
     [CATransaction commit];
+    layoutWebViews(window.contentView, surface.frame);
 }
 
 static void resizeGrid(void) {
@@ -45,6 +47,9 @@ static void resizeGrid(void) {
 @interface EditorWindow : NSWindow
 @end
 @implementation EditorWindow
+- (void)sendEvent:(NSEvent *)event {
+    if (!handleWebEvent(self, event)) [super sendEvent:event];
+}
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
@@ -214,10 +219,10 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, int wid
     Editor *view = [[Editor alloc] initWithFrame:frame];
     view.layer = [CALayer layer];
     [view.layer addSublayer:surface];
-    layoutSurface(frame.size);
     view.wantsLayer = YES;
     window.title = @"Nagi";
     window.contentView = view;
+    layoutSurface(frame.size);
     window.contentMinSize = paddedSize(300,168);
     window.contentResizeIncrements = NSMakeSize(CellW,CellH);
     [window center];

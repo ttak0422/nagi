@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <WebKit/WebKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import "Rendering/Canvas.h"
@@ -189,4 +190,65 @@ uint64_t headingRowHash(id<MTLTexture> texture, int row) {
         for (int x=0; x<w; x++)
             hash = (hash ^ pixels[y][x]) * 1099511628211ULL;
     return hash;
+}
+
+// Check the live WebKit view independently of the underlying Metal grid.
+static __weak WKWebView *original;
+
+int webState(int persistent) {
+    __block int state = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqualToString:@"Nagi"]) continue;
+            for (NSView *view in window.contentView.subviews) {
+                if (![view isKindOfClass:WKWebView.class]) continue;
+                WKWebView *page = (WKWebView *)view;
+                if (NSIsEmptyRect(view.frame) || !NSContainsRect(window.contentView.bounds, view.frame) ||
+                    NSWidth(view.frame) > NSWidth(window.contentView.bounds) * 0.65) { state = -1; return; }
+                if (original && original != page) { state = -2; return; }
+                WKWebsiteDataStore *store = page.configuration.websiteDataStore;
+                if (store.isPersistent != persistent) { state = -3; return; }
+                if (@available(macOS 14.0, *)) {
+                    if (persistent && !store.identifier) { state = -3; return; }
+                }
+                original = page;
+                state = 1;
+                if (page.isLoading) return;
+                if ([page.title isEqual:@"Unexpected click"]) { state = -4; return; }
+                if ([page.title isEqual:@"Web ready"]) state = 2;
+                if ([page.title isEqual:@"Web reloaded"]) {
+                    if ([page.URL.fragment isEqual:@"second"] && page.canGoBack) state = 4;
+                    else state = page.canGoForward ? 5 : 3;
+                }
+                if ([page.title isEqual:@"No click"]) state = 6;
+            }
+        }
+    });
+    return state;
+}
+
+void webClick(int button) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        WKWebView *page = original;
+        BOOL atEnd = button == 4 && !page.canGoForward;
+        NSPoint point = [page convertPoint:NSMakePoint(NSMidX(page.bounds), NSMidY(page.bounds)) toView:nil];
+        NSEventType types[] = {button ? NSEventTypeOtherMouseDown : NSEventTypeLeftMouseDown,
+                               button ? NSEventTypeOtherMouseUp : NSEventTypeLeftMouseUp};
+        for (int i = 0; i < 2; i++) {
+            NSEvent *event = [NSEvent mouseEventWithType:types[i] location:point modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:page.window.windowNumber
+                context:nil eventNumber:1 clickCount:1 pressure:1];
+            if (button) {
+                CGEventRef mouse = event.CGEvent;
+                CGEventSetIntegerValueField(mouse, kCGMouseEventButtonNumber, button);
+                event = [NSEvent eventWithCGEvent:mouse];
+            }
+            [page.window sendEvent:event];
+        }
+        if (atEnd) {
+            [page evaluateJavaScript:@"if (document.title === 'Web reloaded' && "
+                "document.elementFromPoint(innerWidth/2, innerHeight/2).tagName === 'BUTTON') "
+                "document.title = 'No click'" completionHandler:nil];
+        }
+    });
 }

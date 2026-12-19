@@ -81,6 +81,13 @@ static unsafe partial class Program
         });
     }
 
+    [UnmanagedCallersOnly]
+    internal static void ActivateWeb(int buffer)
+    {
+        try { rpc.Send("nvim_command", $"lua nagi._web_activate({buffer})"); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+    }
+
     static int Main(string[] args) => Run(args);
 
     // AppKit owns a single application loop. Run once on the process main thread.
@@ -90,6 +97,7 @@ static unsafe partial class Program
         var grid = new Grid(g =>
         {
             FrameRenderer.Present(g);
+            g.Web.Layout(g.VisibleLayers);
             var metrics = FrameRenderer.Metrics;
             if (metrics != lastMetrics)
             {
@@ -103,6 +111,7 @@ static unsafe partial class Program
         try
         {
             var settings = Settings.Load();
+            grid.Web.Persistent = settings.PersistentWeb;
             var mermaid = settings.Markdown.Mermaid;
             configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
                 mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "");

@@ -62,6 +62,19 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments(null, true)]
+    [Arguments("", true)]
+    [Arguments("[web]", true)]
+    [Arguments("[web]\npersistent = true", true)]
+    [Arguments("[web]\npersistent = false", false)]
+    public async Task WebPersistence(string? text, bool persistent)
+    {
+        var (settings, errors, _) = Load(text);
+        await Assert.That(settings.PersistentWeb).IsEqualTo(persistent);
+        await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
     public async Task RemoteImagesDefaultToAutomatic()
     {
         await Assert.That(Load(null).Value.RemoteImages).IsTrue();
@@ -110,6 +123,7 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments("[web]\npersistent = 'false'")]
     [Arguments("[markdown.code]\nbackground = 'red'")]
     [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]
     [Arguments("[markdown.code.light]\ntab_foreground = '#fffffg'")]

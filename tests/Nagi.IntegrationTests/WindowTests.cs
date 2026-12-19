@@ -13,6 +13,8 @@ public class WindowTests
         var temp = Directory.CreateTempSubdirectory("nagi-frame-");
         try
         {
+            var webFile = Path.Combine(temp.FullName, "日本語 test.html");
+            File.WriteAllText(webFile, "<title>Web ready</title>");
             File.WriteAllText(Path.Combine(temp.FullName, "sample.svg"), """
                 <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
                   <rect width="120" height="120" fill="red"/>
@@ -28,6 +30,8 @@ public class WindowTests
             var config = custom.CreateSubdirectory("nagi");
             File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """"
                 frame = 'none'
+                [web]
+                persistent = false
                 [window_padding]
                 top = 3
                 bottom = 7
@@ -61,7 +65,12 @@ public class WindowTests
             {
                 UseShellExecute = false,
                 ArgumentList = { typeof(SmokeTest).Assembly.Location, "--gui", mode },
-                Environment = { ["HOME"] = temp.FullName }
+                Environment =
+                {
+                    ["HOME"] = temp.FullName,
+                    ["CFFIXED_USER_HOME"] = temp.FullName, // Keep WebKit's persistent profile inside the fixture.
+                    ["NAGI_WEB_FIXTURE"] = webFile
+                }
             };
             if (mode == "full") start.Environment["XDG_CONFIG_HOME"] = custom.FullName;
             else start.Environment.Remove("XDG_CONFIG_HOME");

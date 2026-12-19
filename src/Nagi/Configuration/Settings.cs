@@ -16,8 +16,16 @@ sealed class ConfigFile
     [TomlPropertyName("window_padding")]
     public WindowPadding WindowPadding { get; init; }
 
+    [TomlPropertyName("web")]
+    public WebSettings Web { get; init; }
+
     [TomlPropertyName("markdown")]
     public MarkdownSettings Markdown { get; init; }
+}
+
+readonly record struct WebSettings
+{
+    [TomlPropertyName("persistent")] public bool? Persistent { get; init; }
 }
 
 readonly record struct MarkdownSettings
@@ -77,9 +85,10 @@ readonly record struct WindowPadding
     [TomlPropertyName("left")] public int Left { get; init; }
 }
 
-readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown)
+readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown, WebSettings Web)
 {
     public string? CodeColors { get; private init; }
+    public bool PersistentWeb => Web.Persistent ?? true;
     public bool RemoteImages => Markdown.RemoteImages ?? true;
     public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
 
@@ -111,7 +120,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
                 throw new FormatException("window_padding values must be non-negative pixel counts");
             var markdown = config?.Markdown ?? default;
             markdown.HeadingScale?.Validate();
-            return new(frame, padding, markdown) { CodeColors = markdown.Code?.ToLua() };
+            return new(frame, padding, markdown, config?.Web ?? default) { CodeColors = markdown.Code?.ToLua() };
         }
         catch (FileNotFoundException) { return default; }
         catch (DirectoryNotFoundException) { return default; }

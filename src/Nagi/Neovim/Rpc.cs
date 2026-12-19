@@ -64,7 +64,7 @@ sealed class Rpc : IDisposable
         start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--cmd");
-        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); require('nagi.tag'); "
+        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); require('nagi.tag'); nagi.web = require('nagi.web'); "
             + $"require('nagi.markdown').setup({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
@@ -220,6 +220,18 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
+                    case "nagi_web_open" when r.ReadArrayHeader() == 2:
+                        grid.Web.Open(r.ReadInt32(), r.ReadString() ?? "");
+                        break;
+                    case "nagi_web_window" when r.ReadArrayHeader() == 3:
+                        grid.Web.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
+                        break;
+                    case "nagi_web_reload" when r.ReadArrayHeader() == 1:
+                        grid.Web.Reload(r.ReadInt32());
+                        break;
+                    case "nagi_web_close" when r.ReadArrayHeader() == 1:
+                        grid.Web.Close(r.ReadInt32());
+                        break;
                     case "nagi_preview" when r.ReadArrayHeader() == 6:
                         int token = r.ReadInt32();
                         string source = r.ReadString() ?? "";
