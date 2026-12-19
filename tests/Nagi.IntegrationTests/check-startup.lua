@@ -10,9 +10,36 @@ vim.api.nvim_create_autocmd('TermResponse', {
   end,
 })
 
+-- Each document uses a real renderer slot. A deleted buffer may still exist
+-- in the buffer list, so its slot must be released before the next document.
+local function check_preview_lifetime()
+  local api = vim.api
+  local root = vim.fn.tempname()
+  vim.fn.mkdir(root, 'p')
+  vim.fn.writefile({
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>',
+  }, root .. '/sample.svg')
+  local ns = api.nvim_get_namespaces()['nagi.preview']
+  for i = 1, 65 do
+    local path = root .. '/' .. i .. '.md'
+    vim.fn.writefile({ '![sample](sample.svg)' }, path)
+    vim.cmd.edit(vim.fn.fnameescape(path))
+    local buf = api.nvim_get_current_buf()
+    vim.bo[buf].filetype = 'markdown'
+    vim.cmd.NagiMarkdown()
+    assert(vim.wait(3000, function()
+      return #api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}) > 0
+    end, 5), 'Missing image in document ' .. i)
+    vim.cmd.bdelete()
+    assert(not api.nvim_buf_is_loaded(buf))
+  end
+  vim.fn.delete(root, 'rf')
+end
+
 -- Verify that the packaged runtime extends Neovim's own language trees only
 -- while the current buffer has a preview. No rendered colors are needed here.
 local function check_preview()
+  check_preview_lifetime()
   assert(vim.fn.exists(':NagiCode') == 0, 'unexpected standalone code command')
   local api = vim.api
   local function sample()

@@ -524,7 +524,7 @@ local function restore(state, win)
   end
 end
 
-local function disable(buf, wiping)
+local function disable(buf, unloading)
   local state = buffers[buf]
   if not state then
     return
@@ -536,10 +536,10 @@ local function disable(buf, wiping)
     restore(state, win)
   end
   buffers[buf] = nil
-  if not wiping then
+  if not unloading then
     state.parser:invalidate(true)
   end
-  if not wiping and vim.treesitter.highlighter.active[buf] == state.highlighter then
+  if not unloading and vim.treesitter.highlighter.active[buf] == state.highlighter then
     vim.treesitter.stop(buf)
     if state.highlighted then
       vim.treesitter.start(buf, 'markdown')
@@ -598,7 +598,7 @@ local function enable(buf)
     buffer = buf,
     callback = function()
       vim.schedule(function()
-        if buffers[buf] then
+        if buffers[buf] == state then
           update(buf, true)
         end
       end)
@@ -619,7 +619,7 @@ local function enable(buf)
     buffer = buf,
     callback = function()
       vim.schedule(function()
-        if buffers[buf] then
+        if buffers[buf] == state then
           update(buf, true)
         end
       end)
@@ -639,7 +639,8 @@ local function enable(buf)
       skip_marker(buf)
     end,
   })
-  api.nvim_create_autocmd('BufWipeout', {
+  -- :bdelete unloads the buffer but can leave its handle valid indefinitely.
+  api.nvim_create_autocmd('BufUnload', {
     group = group,
     buffer = buf,
     callback = function()

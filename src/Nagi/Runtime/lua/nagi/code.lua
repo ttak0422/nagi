@@ -89,7 +89,6 @@ local function set_view(buf, parser, fences)
   api.nvim__redraw({ buf = buf, valid = false, flush = false })
 end
 
-api.nvim_create_autocmd('BufWipeout', { callback = function(ev) views[ev.buf] = nil end })
 api.nvim_create_autocmd('ColorScheme', { callback = function() if next(views) then colors() end end })
 api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = function()
   if next(views) then colors() end
