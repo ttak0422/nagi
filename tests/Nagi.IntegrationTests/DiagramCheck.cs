@@ -3,7 +3,7 @@ using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
-sealed class DiagramCheck(bool customCss)
+sealed class DiagramCheck(bool customTheme)
 {
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
@@ -20,7 +20,7 @@ sealed class DiagramCheck(bool customCss)
 
     void CheckSurface(bool dark)
     {
-        int expected = customCss
+        int expected = customTheme
             ? (dark ? 0x37546a : 0xafe1cb)
             : (dark ? 0x303947 : 0xf6f8fa);
         if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
@@ -42,6 +42,10 @@ sealed class DiagramCheck(bool customCss)
 
     public bool Advance(Grid grid, Rpc rpc)
     {
+        int darkBackground = customTheme ? 0x212332 : 0x161b22;
+        const int darkKeyword = 0x93b4ef;
+        const int lightKeyword = 0xab87de;
+        const int lightString = 0x137455;
         bool preview = grid.Colors(grid[1][0].Style, false).flags >> 8 == 16;
         switch (step)
         {
@@ -134,20 +138,22 @@ sealed class DiagramCheck(bool customCss)
                 rpc.Send("nvim_command", "NagiMarkdown");
                 step = Step.Fence;
                 rpc.Send("nvim_command", """
-                    lua vim.o.background='dark'; vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~lua','local s = "text"','','~~~','tail','~~~lua:file.lua','local x = 1','~~~','~~~diff lua','-local x = 1','+local x = 2','~~~'}); vim.cmd('NagiMarkdown')
+                    lua vim.o.background='dark'; vim.api.nvim_set_hl(0,'@keyword.lua',{fg=0x93b4ef}); vim.api.nvim_set_hl(0,'@string.lua',{fg=0xa5d6ff}); vim.api.nvim_set_hl(0,'@diff.plus.diff',{bg=0x214e35}); vim.api.nvim_set_hl(0,'@diff.minus.diff',{bg=0x492631}); vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~lua','local s = "text"','','~~~','tail','~~~lua:file.lua','local x = 1','~~~','~~~diff lua','-local x = 1','+local x = 2','~~~'}); vim.cmd('NagiMarkdown')
                     """);
                 break;
-            case Step.Fence when grid[2][2].Text == "l" && grid.Colors(grid[2][0].Style, false).bg == 0x161b22:
-                CheckCode(grid, 2, 0xff7b72, 0xa5d6ff, 0x161b22, 2);
+            case Step.Fence when grid[2][2].Text == "l" && grid.Colors(grid[2][0].Style, false).bg == darkBackground:
+                CheckCode(grid, 2, darkKeyword, 0xa5d6ff, darkBackground, 2);
                 if (grid[1][0].Text == "~" || grid[4][0].Text == "~" || grid[6][1].Text != "f" ||
-                    grid.Colors(grid[7][2].Style, false).fg != 0xff7b72 ||
+                    grid.Colors(grid[6][1].Style, false).bg != (customTheme ? 0x36394a : 0x31455c) ||
+                    grid.Colors(grid[6][1].Style, false).fg != (customTheme ? 0xab87de : 0xe6edf3) ||
+                    grid.Colors(grid[7][2].Style, false).fg != darkKeyword ||
                     grid.Colors(grid[10][3].Style, false).bg != 0x492631 ||
-                    grid.Colors(grid[11][3].Style, false).bg != 0x15392c ||
-                    grid.Colors(grid[11][3].Style, false).fg != 0xff7b72 ||
-                    grid.Colors(grid[11][30].Style, false).bg != 0x161b22)
+                    grid.Colors(grid[11][3].Style, false).bg != 0x214e35 ||
+                    grid.Colors(grid[11][3].Style, false).fg != darkKeyword ||
+                    grid.Colors(grid[11][30].Style, false).bg != darkBackground)
                     throw new IOException("Unexpected code label, diff range or language highlighting");
-                if (grid.Colors(grid[0][0].Style, false).bg == 0x161b22 ||
-                    grid.Colors(grid[5][0].Style, false).bg == 0x161b22)
+                if (grid.Colors(grid[0][0].Style, false).bg == darkBackground ||
+                    grid.Colors(grid[5][0].Style, false).bg == darkBackground)
                     throw new IOException("Code background leaked into prose");
                 step = Step.EditFence;
                 rpc.Send("nvim_input", "7GI");
@@ -155,11 +161,12 @@ sealed class DiagramCheck(bool customCss)
             case Step.EditFence when grid.Y == 6 && grid[6][0].Text == "~":
                 rpc.Send("nvim_input", "<Esc>gg");
                 step = Step.Light;
-                rpc.Send("nvim_command", "set background=light");
+                rpc.Send("nvim_command", "lua vim.o.background='light'; vim.api.nvim_set_hl(0,'@keyword.lua',{fg=0xab87de}); vim.api.nvim_set_hl(0,'@string.lua',{fg=0x137455}); vim.api.nvim_set_hl(0,'@diff.plus.diff',{bg=0x123456})");
                 break;
             case Step.Light when grid.Colors(grid[2][0].Style, false).bg == 0xf6f8fa:
-                CheckCode(grid, 2, 0xcf222e, 0x0a3069, 0xf6f8fa, 2);
-                if (grid[6][1].Text != "f" || grid.Colors(grid[11][3].Style, false).bg != 0xdafbe1)
+                CheckCode(grid, 2, lightKeyword, lightString, 0xf6f8fa, 2);
+                if (grid[6][1].Text != "f" || grid.Colors(grid[11][3].Style, false).bg != 0x123456 ||
+                    grid.Colors(grid[6][1].Style, false).bg != (customTheme ? 0xafcddd : 0xe1e9f1))
                     throw new IOException("Code preview did not restore in light mode");
                 step = Step.File;
                 rpc.Send("nvim_command", """
@@ -167,7 +174,7 @@ sealed class DiagramCheck(bool customCss)
                     """);
                 break;
             case Step.File when grid[0][0].Text == "l" && grid.Colors(grid[0][0].Style, false).bg == 0xf6f8fa:
-                CheckCode(grid, 0, 0xcf222e, 0x0a3069, 0xf6f8fa);
+                CheckCode(grid, 0, lightKeyword, lightString, 0xf6f8fa);
                 step = Step.Restore;
                 rpc.Send("nvim_command", "lua vim.cmd('NagiCode'); vim.o.background='dark'");
                 break;

@@ -26,6 +26,14 @@ public class WindowTests
                 [markdown.heading_scale]
                 h5 = 1.7
 
+                [markdown.code]
+                tab_foreground = "#ab87de"
+                tab_background = "#36394a"
+                [markdown.code.dark]
+                background = "#212332"
+                [markdown.code.light]
+                tab_background = "#afcddd"
+
                 [markdown.mermaid]
                 css = """
                 .pele {

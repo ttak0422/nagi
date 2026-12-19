@@ -73,6 +73,31 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task CodeColorsAllowPartialOverrides()
+    {
+        var (settings, errors, _) = Load("""
+            [markdown.code]
+            background = "#001122"
+            tab_foreground = "#DfA812"
+            [markdown.code.dark]
+            background = "#111111"
+            [markdown.code.light]
+            tab_background = "#000000"
+            """);
+        await Assert.That(errors).IsEmpty();
+        var code = settings.Markdown.Code!;
+        await Assert.That(code.Background).IsEqualTo("#001122");
+        await Assert.That(code.TabForeground).IsEqualTo("#DfA812");
+        await Assert.That(code.Dark!.Background).IsEqualTo("#111111");
+        await Assert.That(code.Light!.TabBackground).IsEqualTo("#000000");
+        await Assert.That(code.Light.Background).IsNull();
+    }
+
+    [Test]
+    [Arguments("[markdown.code]\nbackground = 'red'")]
+    [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]
+    [Arguments("[markdown.code.light]\ntab_foreground = '#fffffg'")]
+    [Arguments("[markdown.code]\nbackground = 123456")]
     [Arguments("[markdown.mermaid]\ncss = false")]
     [Arguments("[markdown.mermaid.light]\ncss = 10")]
     [Arguments("[markdown.heading_scale]\nh1 = 0.0")]

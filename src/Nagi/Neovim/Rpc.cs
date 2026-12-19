@@ -11,7 +11,7 @@ sealed class Rpc : IDisposable
     int sequence;
     readonly Lock writeLock = new();
 
-    public Rpc(string[] args, Grid grid)
+    public Rpc(string[] args, Grid grid, string? codeColors)
     {
         this.grid = grid;
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
@@ -54,10 +54,10 @@ sealed class Rpc : IDisposable
               end
             end })
             """);
-        using var code = new StreamReader(typeof(Rpc).Assembly.GetManifestResourceStream("code.lua")!);
-        using var markdown = new StreamReader(typeof(Rpc).Assembly.GetManifestResourceStream("markdown.lua")!);
+        start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--cmd");
-        start.ArgumentList.Add("lua local code_view = (function()\n" + code.ReadToEnd() + "\nend)()\n" + markdown.ReadToEnd());
+        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
+            + "require('nagi.markdown').setup(" + codeColors + ")");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }

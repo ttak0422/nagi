@@ -86,7 +86,7 @@ static unsafe partial class Program
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
-            using var session = new Rpc(args, grid);
+            using var session = new Rpc(args, grid, settings.CodeColors);
             rpc = session;
             grid.ResizeGrid = session.ResizeGrid;
             grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);

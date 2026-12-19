@@ -10,6 +10,40 @@ vim.api.nvim_create_autocmd('TermResponse', {
   end,
 })
 
+-- Verify that the packaged runtime extends Neovim's own language trees only
+-- while the current buffer has a preview. No rendered colors are needed here.
+local function check_preview()
+  local api = vim.api
+  local function sample()
+    local buf = api.nvim_create_buf(false, true)
+    api.nvim_buf_set_lines(buf, 0, -1, false, {
+      '~~~lua:file.lua', 'local a = 1', '~~~',
+      '~~~diff lua', '-local b = 2', '+local b = 3', '~~~',
+    })
+    vim.bo[buf].filetype = 'markdown'
+    vim.treesitter.start(buf, 'markdown')
+    return buf
+  end
+  local function check(buf, enabled)
+    vim.treesitter.get_parser(buf):parse(true)
+    for _, row in ipairs({ 1, 4, 5 }) do
+      local found = false
+      for _, capture in ipairs(vim.treesitter.get_captures_at_pos(buf, row, 1)) do
+        if capture.lang == 'lua' and capture.capture == 'keyword' then found = true end
+      end
+      assert(found == enabled, 'Unexpected injection at row ' .. row)
+    end
+  end
+  local buf, other = sample(), sample()
+  api.nvim_set_current_buf(buf)
+  check(buf, false)
+  vim.cmd.NagiMarkdown()
+  check(buf, true)
+  check(other, false)
+  vim.cmd.NagiMarkdown()
+  check(buf, false)
+end
+
 local function verify()
   local win = vim.api.nvim_get_current_win()
   local base = nagi.get_font_size(win)
@@ -36,7 +70,9 @@ local function verify()
       actual = vim.api.nvim_buf_get_name(0), line = vim.api.nvim_get_current_line(),
     }), '\n')
   end
-  vim.cmd(ok and 'qa!' or 'cquit 1')
+  local passed, err = pcall(check_preview)
+  if not passed then io.stderr:write(tostring(err), '\n') end
+  vim.cmd(ok and passed and 'qa!' or 'cquit 1')
 end
 
 -- Wait until Neovim has opened the argument file, even on a cold start.

@@ -3,6 +3,25 @@ local api = vim.api
 local ns = api.nvim_create_namespace('nagi.markdown')
 local buffers = {}
 local query
+local code_view
+
+-- Scope the extra injection patterns to buffers with preview enabled.
+vim.treesitter.query.add_predicate('nagi-preview?', function(_, _, buf)
+  return buffers[buf] ~= nil
+end)
+
+-- Neovim already injects diff. Only supply the optional language after "diff".
+vim.treesitter.query.add_directive('nagi-diff-language!', function(match, _, buf, args, metadata)
+  local tree = buffers[buf].parser:trees()[1]
+  if not tree then return end
+  local row, col = match[args[2]][1]:start()
+  local node = tree:root():named_descendant_for_range(row, col, row, col)
+  while node and node:type() ~= 'fenced_code_block' do node = node:parent() end
+  local info = node and node:field('info_string')[1]
+  if not info then return end
+  local lang = vim.treesitter.get_node_text(info, buf):match('^diff%s+([%w_+%.%-]+)')
+  if lang and lang ~= 'diff' then metadata['injection.language'] = lang end
+end)
 
 local diagrams = api.nvim_create_namespace('nagi.mermaid')
 local pending, active, serial = {}, nil, 0
@@ -143,10 +162,11 @@ end
 local function highlights()
   api.nvim_set_hl(0, 'NagiMermaid', { nocombine = true })
   for level = 1, 5 do
-    local source = api.nvim_get_hl(0, { name = '@markup.heading.' .. level .. '.markdown', link = false, create = false })
-    local fg = source.fg or api.nvim_get_hl(0, { name = 'Title', link = false }).fg
+    -- A link loses the distinct top/bottom names in the UI highlight metadata.
+    local group = '@markup.heading.' .. level .. '.markdown'
+    local attrs = api.nvim_get_hl(0, { name = group, link = false })
     for _, part in ipairs({ 'Top', 'Bottom' }) do
-      api.nvim_set_hl(0, 'NagiHeading' .. part .. level, { fg = fg, bold = true })
+      api.nvim_set_hl(0, 'NagiHeading' .. part .. level, attrs)
     end
   end
 end
@@ -202,24 +222,18 @@ local function update(buf, force)
 end
 
 -- Keep fence lines in the grid: each carries one slice of the diagram.
--- Limit the query override to this preview, including its inline injections.
+-- Preserve conceal rules outside fences and leave injected languages untouched.
 local function preview_highlighter(buf, state)
   local parts = {}
   for _, path in ipairs(vim.treesitter.query.get_files('markdown', 'highlights')) do
     local text = table.concat(vim.fn.readfile(path), '\n')
-    parts[#parts+1] = text:gsub('%(#set!%s+conceal_lines%s+""%)', ''):gsub('%(#set!%s+conceal%s+""%)', '')
+    parts[#parts+1] = text:gsub('%b()', function(pattern)
+      if not pattern:find('(fenced_code_block', 1, true) then return pattern end
+      return pattern:gsub('%(#set!%s+conceal_lines%s+""%)', ''):gsub('%(#set!%s+conceal%s+""%)', '')
+    end)
   end
   local queries = {
     markdown = table.concat(parts, '\n'),
-    markdown_inline = [[
-      (strong_emphasis) @nagi.strong
-      (emphasis) @nagi.emphasis
-      (strikethrough) @nagi.strike
-      (code_span) @nagi.code @nospell
-      (inline_link (link_text) @nagi.link)
-      ([(emphasis_delimiter) (code_span_delimiter)] @conceal (#set! conceal ""))
-      (inline_link ["[" "]" "(" (link_destination) (link_title) ")"] @conceal (#set! conceal ""))
-    ]],
   }
   state.highlighted = vim.treesitter.highlighter.active[buf] ~= nil
   vim.treesitter.stop(buf)
@@ -249,12 +263,13 @@ local function disable(buf, wiping)
   for _, item in ipairs(state.blocks) do release(item) end
   api.nvim_buf_clear_namespace(buf, diagrams, 0, -1)
   for win in pairs(state.windows) do restore(state, win) end
+  buffers[buf] = nil
+  if not wiping then state.parser:invalidate(true) end
   if not wiping and vim.treesitter.highlighter.active[buf] == state.highlighter then
     vim.treesitter.stop(buf)
     if state.highlighted then vim.treesitter.start(buf, 'markdown') end
   end
   code_view(buf)
-  buffers[buf] = nil
   api.nvim_del_augroup_by_id(state.group)
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
 end
@@ -273,6 +288,7 @@ api.nvim_create_user_command('NagiMarkdown', function()
   buffers[buf] = { parser = parser, group = group, blocks = {}, windows = {},
     fences = vim.treesitter.query.parse('markdown', '(fenced_code_block) @block') }
   local state = buffers[buf]
+  parser:invalidate(true)
   preview_highlighter(buf, state)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do conceal(state, win) end
   api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
@@ -330,3 +346,9 @@ api.nvim_create_autocmd('ColorScheme', { callback = function()
     refresh_diagrams()
   end
 end })
+
+return {
+  setup = function(overrides)
+    code_view = require('nagi.code')(overrides)
+  end,
+}

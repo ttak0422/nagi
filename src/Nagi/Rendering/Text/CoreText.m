@@ -89,7 +89,7 @@ void setHeadingScales(double h1, double h2, double h3, double h4, double h5) {
 // scroll offscreen or be repainted independently without an extra texture.
 static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const DrawCursor *cursor) {
     int heading = c.flags >> 8;
-    id line = glyphLine(text,c.length,1);
+    id line = glyphLine(text,c.length,c.flags & 3);
     CTLineRef title = (__bridge CTLineRef)line;
     CGRect ink = CTLineGetBoundsWithOptions(title,kCTLineBoundsUseGlyphPathBounds);
     if (CGRectIsEmpty(ink)) return;

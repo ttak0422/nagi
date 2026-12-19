@@ -22,6 +22,9 @@ sealed class ConfigFile
 
 readonly record struct MarkdownSettings
 {
+    [TomlPropertyName("code")]
+    public CodeTheme? Code { get; init; }
+
     [TomlPropertyName("mermaid")]
     public MermaidSettings Mermaid { get; init; }
 
@@ -69,6 +72,7 @@ readonly record struct WindowPadding
 
 readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown)
 {
+    public string? CodeColors { get; private init; }
     public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
 
     public static Settings Load()
@@ -99,7 +103,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
                 throw new FormatException("window_padding values must be non-negative pixel counts");
             var markdown = config?.Markdown ?? default;
             markdown.HeadingScale?.Validate();
-            return new(frame, padding, markdown);
+            return new(frame, padding, markdown) { CodeColors = markdown.Code?.ToLua() };
         }
         catch (FileNotFoundException) { return default; }
         catch (DirectoryNotFoundException) { return default; }

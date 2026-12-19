@@ -11,8 +11,7 @@
     <InternalsVisibleTo Include="Nagi.Tests" />
     <InternalsVisibleTo Include="Nagi.IntegrationTests" />
     <InternalsVisibleTo Include="Nagi.Benchmarks" />
-    <EmbeddedResource Include="Runtime/code.lua" LogicalName="code.lua" />
-    <EmbeddedResource Include="Runtime/markdown.lua" LogicalName="markdown.lua" />
+    <Content Include="Runtime/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Rendering/Images/Mermaid.css" LogicalName="Mermaid.css" />
     <EmbeddedResource Include="Rendering/Images/Mermaid.js" LogicalName="Mermaid.js" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />

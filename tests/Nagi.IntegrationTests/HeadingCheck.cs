@@ -55,10 +55,13 @@ sealed class HeadingCheck(bool enlargedH5)
             case Step.First when grid.Y == 1 && grid.X == 2:
                 step = Step.Preview;
                 rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_set_hl(0,'@markup.heading.1.markdown',{fg=0xc496fa,italic=true}); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Preview when grid[1][2].Text == "H" && grid[12][2].Text == "#":
+                var heading = grid.Colors(grid[1][2].Style, false);
+                if (heading.fg != 0xc496fa || (heading.flags & 3) != 2)
+                    throw new IOException("Heading did not respect the editor highlight");
                 titleWidth = headingWidth(currentTexture(), 1);
                 int previous = int.MaxValue;
                 for (int level = 1; level <= 5; level++)
