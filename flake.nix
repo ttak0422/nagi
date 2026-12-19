@@ -30,8 +30,59 @@
             path = dep.src;
           }) deps
         );
+      core = pkgs.buildDotnetModule {
+        pname = "nagi";
+        meta.mainProgram = "nagi";
+        nativeBuildInputs = [ pkgs.stdenv.cc ];
+        buildInputs = [ pkgs.darwin.ICU ];
+        # Nixpkgs fallback packages have empty content hashes (NU1403).
+        preConfigure = "unset NUGET_FALLBACK_PACKAGES";
+        # Swift core stubs live in the toolchain, Foundation in the SDK.
+        preInstall = ''
+          export NIX_LDFLAGS="$NIX_LDFLAGS -L${pkgs.swiftPackages.stdlib.dev}/lib/swift/macosx -L${pkgs.apple-sdk.sdkroot}/usr/lib/swift"
+        '';
+        outputs = [ "out" "debug" ];
+        postInstall = ''
+          test ! -e "$out/lib/nagi/nagi.dll"
+          moveToOutput lib/nagi/nagi.dSYM "$debug"
+        '';
+        selfContainedBuild = true;
+        dotnetFlags = [
+          "-p:PublishAot=true"
+          "-p:SysRoot=${pkgs.apple-sdk.sdkroot}"
+          "-p:UseLdClassicXCodeLinker=false"
+        ];
+        dotnetInstallFlags = [ "-p:UseNixClangTarget=true" ];
+        makeWrapperArgs = [
+          "--set-default"
+          "NAGI_DEFAULT_NVIM"
+          (pkgs.lib.getExe pkgs.neovim)
+        ];
+        version = "1";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./Directory.Build.props
+            ./Directory.Packages.props
+            ./src/Nagi
+          ];
+        };
+        runtimeId = "osx-arm64";
+        projectFile = "src/Nagi/Nagi.csproj";
+        dotnetRestoreFlags = [
+          "--locked-mode"
+          "--source"
+          "${feedFor appLocks}"
+        ];
+        nugetDeps = [ ];
+        dotnet-sdk = sdk;
+        dotnet-runtime = null;
+        executables = [ "nagi" ];
+      };
+      bundle = neovim: import ./nix/app.nix { inherit pkgs core neovim; };
     in
     {
+      darwinModules.default = import ./nix/darwin.nix { inherit bundle; defaultNeovim = pkgs.neovim; };
       devShells.${system}.default = pkgs.mkShell {
         RestoreSources = "${feedFor devLocks}";
         RestoreLockedMode = "true";
@@ -43,55 +94,7 @@
       };
       packages.${system} = rec {
         default = nagi;
-        nagi = pkgs.buildDotnetModule {
-          pname = "nagi";
-          meta.mainProgram = "nagi";
-          nativeBuildInputs = [ pkgs.stdenv.cc ];
-          buildInputs = [ pkgs.darwin.ICU ];
-          # Nixpkgs fallback packages have empty content hashes (NU1403).
-          preConfigure = "unset NUGET_FALLBACK_PACKAGES";
-          # Swift core stubs live in the toolchain, Foundation in the SDK.
-          preInstall = ''
-            export NIX_LDFLAGS="$NIX_LDFLAGS -L${pkgs.swiftPackages.stdlib.dev}/lib/swift/macosx -L${pkgs.apple-sdk.sdkroot}/usr/lib/swift"
-          '';
-          outputs = [ "out" "debug" ];
-          postInstall = ''
-            test ! -e "$out/lib/nagi/nagi.dll"
-            moveToOutput lib/nagi/nagi.dSYM "$debug"
-          '';
-          selfContainedBuild = true;
-          dotnetFlags = [
-            "-p:PublishAot=true"
-            "-p:SysRoot=${pkgs.apple-sdk.sdkroot}"
-            "-p:UseLdClassicXCodeLinker=false"
-          ];
-          dotnetInstallFlags = [ "-p:UseNixClangTarget=true" ];
-          makeWrapperArgs = [
-            "--set-default"
-            "NAGI_DEFAULT_NVIM"
-            (pkgs.lib.getExe pkgs.neovim)
-          ];
-          version = "1";
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              ./Directory.Build.props
-              ./Directory.Packages.props
-              ./src/Nagi
-            ];
-          };
-          runtimeId = "osx-arm64";
-          projectFile = "src/Nagi/Nagi.csproj";
-          dotnetRestoreFlags = [
-            "--locked-mode"
-            "--source"
-            "${feedFor appLocks}"
-          ];
-          nugetDeps = [ ];
-          dotnet-sdk = sdk;
-          dotnet-runtime = null;
-          executables = [ "nagi" ];
-        };
+        nagi = bundle pkgs.neovim;
       };
     };
 }
