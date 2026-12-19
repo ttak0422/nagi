@@ -36,10 +36,44 @@ local function check_preview_lifetime()
   vim.fn.delete(root, 'rf')
 end
 
+local function check_demo_reload()
+  local api = vim.api
+  local dir = vim.fn.tempname()
+  local demo = assert(loadfile('scripts/demo.lua'))
+  vim.fn.mkdir(dir, 'p')
+  vim.cmd.lcd(vim.fn.fnameescape(dir))
+  vim.fn.writefile({ 'NAGI  /  MARKDOWN     [Flowchart](#flowchart)  [Inline SVG](#inline-svg)' }, 'demo.md')
+  demo()
+  local ns = api.nvim_get_namespaces()
+  local function marks(name)
+    return api.nvim_buf_get_extmarks(0, ns[name], 0, -1, { details = true })
+  end
+  assert(#marks('nagi.tag') == 2)
+  local header = 'NAGI  /  MARKDOWN     [Inline SVG](#inline-svg)'
+  vim.fn.writefile({ '', header, '', '## Inline SVG' }, 'demo.md')
+  vim.bo.autoread = true
+  vim.cmd.checktime()
+  local function check()
+    local tags, ranges = marks('nagi.tag'), marks('nagi.demo')
+    assert(#tags == 1 and #ranges == 1 and #marks('nagi.svg') == 1)
+    assert(tags[1][4].virt_text[1][1] == ' Inline SVG ')
+    assert(tags[1][2] == 1 and tags[1][3] == header:find('[', 1, true) - 1)
+    assert(ranges[1][2] == 1 and ranges[1][3] == tags[1][3] and ranges[1][4].end_col == #header)
+    assert(vim.wo.conceallevel == 2 and not vim.bo.modified)
+  end
+  check()
+  vim.cmd.edit()
+  check()
+  vim.cmd.bwipeout()
+  vim.cmd('lcd -')
+  vim.fn.delete(dir, 'rf')
+end
+
 -- Verify that the packaged runtime extends Neovim's own language trees only
 -- while the current buffer has a preview. No rendered colors are needed here.
 local function check_preview()
   check_preview_lifetime()
+  check_demo_reload()
   assert(vim.fn.exists(':NagiCode') == 0, 'unexpected standalone code command')
   local api = vim.api
   local function sample()

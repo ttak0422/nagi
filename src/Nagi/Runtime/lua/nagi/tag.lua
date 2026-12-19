@@ -54,8 +54,12 @@ function nagi._click_tag(id)
 end
 
 api.nvim_create_autocmd('BufUnload', { callback = function(ev)
+  -- :edit can retain extmarks after their tag IDs have been released.
   for id, tag in pairs(tags) do
-    if tag.buf == ev.buf then release(id) end
+    if tag.buf == ev.buf then
+      api.nvim_buf_del_extmark(ev.buf, ns, tag.mark)
+      release(id)
+    end
   end
 end })
 api.nvim_create_autocmd('ColorScheme', { callback = function()
