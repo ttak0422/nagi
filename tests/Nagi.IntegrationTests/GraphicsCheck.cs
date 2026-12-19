@@ -11,6 +11,7 @@ sealed class GraphicsCheck
     [DllImport("TextureProbe")] static extern int hasInk(nint texture);
 
     [DllImport("TextureProbe")] static extern int continuousLines(nint texture);
+    [DllImport("TextureProbe")] static extern int branchInk(nint texture, int column, int foreground);
 
     [DllImport("TextureProbe")] static extern int cursorMatches(nint texture, int x, int y, int width, int height, int rgb);
 
@@ -24,6 +25,32 @@ sealed class GraphicsCheck
     {
         if (continuousLines(currentTexture()) == 0)
             throw new IOException("Broken line, junction, double stroke or full block");
+    }
+
+    public static void CheckBranches(Grid grid)
+    {
+        // Edge contacts in code point order. Node pairs differ only at the center.
+        const int L = 1, R = 2, U = 4, D = 8, All = L|R|U|D, Center = 16;
+        ReadOnlySpan<int> paths = [
+            L|R, U|D, L, R, U, D, R|D, L|D, R|U, L|U,
+            U|D|R, U|D|R, U|D|R, U|D|L, U|D|L, U|D|L,
+            L|R|D, L|R|D, L|R|D, L|R|U, L|R|U, L|R|U,
+            All, All, All, All, All, All, All, All
+        ];
+        ReadOnlySpan<int> nodes = [
+            0, R, L, L|R, D, U, U|D, R|D, L|D, R|U, L|U, U|D|R, U|D|L, L|R|D, L|R|U, All
+        ];
+        var texture = currentTexture();
+        for (int x = 0; x < paths.Length + nodes.Length * 2; x++)
+        {
+            int code = 0xf5d0 + x;
+            if (grid[0][x].Text != ((char)code).ToString()) throw new IOException($"Branch U+{code:X} shifted");
+            int ink = branchInk(texture, x, 0x35bcdc);
+            if (ink < 0) throw new IOException($"Blank branch U+{code:X}");
+            int expected = x < paths.Length ? paths[x] : nodes[(x-paths.Length)/2] | (code % 2 == 0 ? Center : 0);
+            if (x < paths.Length) ink &= All;
+            if (ink != expected) throw new IOException($"Branch U+{code:X}: expected {expected}, got {ink}");
+        }
     }
 
     public static bool HasInk() => hasInk(currentTexture()) != 0;

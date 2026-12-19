@@ -6,9 +6,10 @@ namespace Nagi.IntegrationTests;
 sealed class ZoomCheck
 {
     [DllImport("TextureProbe")] static extern int blockWidth(nint texture, int column);
+    [DllImport("TextureProbe")] static extern int branchJoins(nint texture, int column, double scale);
     [DllImport("MacView")] static extern nint currentTexture();
     int zoomWindow, floatingWindow;
-    enum Step { Start, Split, Enlarged, Floating, Closed, Hidden, Restored, Reduced, Reset, Single }
+    enum Step { Start, Split, Enlarged, Floating, Closed, Hidden, Restored, Fractional, Reduced, Reset, Single }
     Step step;
     public string Status => step.ToString();
 
@@ -64,9 +65,23 @@ sealed class ZoomCheck
         }
         else if (step == Step.Restored && g.Layers.Any(w => w.Window == zoomWindow && w.Scale == 2 && w.Width == w.Columns / 2))
         {
+            step = Step.Fractional;
+            rpc.Send("nvim_command", $$"""
+                lua local h, v = vim.fn.nr2char(0xf5d0), vim.fn.nr2char(0xf5d1)
+                vim.api.nvim_buf_set_lines(0,-1,-1,false,{v, '│', v, h..'─'..h})
+                local base = nagi.get_font_size(0)
+                assert(nagi.get_font_size({{zoomWindow}})==base*2)
+                nagi.set_font_size({{zoomWindow}}, base*1.1)
+                """);
+        }
+        else if (step == Step.Fractional && g.Layers.FirstOrDefault(w => w.Window == zoomWindow &&
+            w.Scale == 1.1 && w.Width == (int)(w.Columns / w.Scale) && w.Height >= 6 && w[5][0].Text == "\uF5D0") is { } scaled)
+        {
+            if (branchJoins(currentTexture(), scaled.Left, scaled.Scale) == 0)
+                throw new IOException("Gap between graph and box characters at fractional zoom");
             step = Step.Reduced;
             rpc.Send("nvim_command", $$"""
-                lua local base = nagi.get_font_size(0); vim.api.nvim_set_current_win({{zoomWindow}}); assert(nagi.get_font_size(0)==base*2); nagi.set_font_size(0, base/2)
+                lua local base = nagi.get_font_size(0); vim.api.nvim_set_current_win({{zoomWindow}}); assert(nagi.get_font_size(0)==base*1.1); nagi.set_font_size(0, base/2)
                 """);
         }
         else if (step == Step.Reduced && g.Layers.Any(w => w.Id == g.CursorGrid && w.Window == zoomWindow &&

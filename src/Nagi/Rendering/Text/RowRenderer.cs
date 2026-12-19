@@ -28,7 +28,7 @@ sealed class RowRenderer
     byte[] typography = [];
 
     // A private-use icon can borrow a following space without moving the grid.
-    // Separators meet at cell edges and must keep their original dimensions.
+    // Separators and graph connections must end at the original cell edges.
     internal static int IconColumns(ReadOnlySpan<char> glyph, bool canBorrowSpace)
     {
         if (Rune.DecodeFromUtf16(glyph, out var rune, out _) != System.Buffers.OperationStatus.Done)
@@ -36,6 +36,7 @@ sealed class RowRenderer
         return rune.Value switch
         {
             >= 0xE0A0 and <= 0xE0D7 => 0,
+            >= 0xF5D0 and <= 0xF60D when glyph.Length == 1 => 0,
             >= 0xE000 and <= 0xF8FF or >= 0xF0000 and <= 0xFFFFD or >= 0x100000 and <= 0x10FFFD
                 => canBorrowSpace ? 2 : 1,
             _ => 0

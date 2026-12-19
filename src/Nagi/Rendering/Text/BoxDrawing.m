@@ -45,9 +45,13 @@ static const Arms shapes[128] = {
 static void arm(CGContextRef ctx, CGFloat end, CGFloat unit, int weight, int opposite,
                 int above, int below, bool vertical, int sign) {
     if (!weight) return;
+    // A straight stroke split in two would blend the center pixel twice
+    // when the zoomed cell has an odd number of device pixels.
+    bool straight = weight == opposite && !above && !below;
+    if (straight && sign < 0) return;
     CGFloat thickness = weight == 2 ? 2*unit : unit;
     for (int lane = weight == 3 ? -1 : 0; lane <= 1; lane += 2) {
-        CGFloat start = 0;
+        CGFloat start = straight ? -end : 0;
         if (above || below) {
             if (weight == 3 && (above == 3 || below == 3)) {
                 // Stop the inner rail at the near turn, extend the outer to the far turn.
@@ -85,13 +89,18 @@ static void block(CGContextRef ctx, int code, int w, int h) {
 }
 
 bool drawBoxCharacter(CGContextRef ctx, CGRect box, uint16_t ch) {
-    if (ch < 0x2500 || ch > 0x259f) return false;
+    bool branch = ch >= 0xf5d0 && ch <= 0xf60d;
+    if (!branch && (ch < 0x2500 || ch > 0x259f)) return false;
     int w = box.size.width * Scale, h = box.size.height * Scale;
+    CGAffineTransform t = CGContextGetCTM(ctx);
+    alignCellSpan(&box.origin.x,&box.size.width,t.a,t.tx);
+    alignCellSpan(&box.origin.y,&box.size.height,t.d,t.ty);
+    if (CGRectIsEmpty(box)) return true;
     CGContextSaveGState(ctx);
     CGContextClipToRect(ctx,box);
     CGContextTranslateCTM(ctx,box.origin.x,box.origin.y);
-    CGContextScaleCTM(ctx,1.0/Scale,1.0/Scale);
-    if (ch >= 0x2580) {
+    CGContextScaleCTM(ctx,box.size.width/w,box.size.height/h);
+    if (!branch && ch >= 0x2580) {
         block(ctx,ch-0x2580,w,h);
         CGContextRestoreGState(ctx);
         return true;
@@ -101,7 +110,9 @@ bool drawBoxCharacter(CGContextRef ctx, CGRect box, uint16_t ch) {
     CGFloat unit = 2 * MAX(1,(h+18)/36);
     CGFloat x = w/2, y = h/2;
     CGContextTranslateCTM(ctx,x,y);
-    if (ch >= 0x256d && ch <= 0x2573) {
+    if (branch) {
+        drawBranchCharacter(ctx,ch,x,y,unit);
+    } else if (ch >= 0x256d && ch <= 0x2573) {
         CGContextBeginPath(ctx);
         if (ch <= 0x2570) {
             CGFloat dx = ch == 0x256d || ch == 0x2570 ? x : -x;

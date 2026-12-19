@@ -93,12 +93,17 @@ sealed class SmokeTest(string mode)
             GraphicsCheck.CheckCursor(g, 100, 100);
             frames = -11;
             rpc.Send("nvim_command", """
-                lua vim.o.guicursor='n:block,t:ver25-TestCaret'; vim.cmd('enew'); vim.fn.jobstart({'/bin/sh','-c',[[printf '\033[0 qA'; read line; printf '\033[6 qB'; read line]]},{term=true}); vim.cmd('startinsert')
+                lua vim.o.guicursor='n:block,t:ver25-TestCaret'
+                vim.cmd('enew')
+                local symbols = vim.fn.list2str(vim.fn.range(0xf5d0, 0xf60d))
+                vim.fn.jobstart({'/bin/sh','-c',[[printf '\033[38;2;53;188;220m%s\033[0m\r\n\033[0 qA' "$1"; read line; printf '\033[6 qB'; read line]],'sh',symbols},{term=true})
+                vim.cmd('startinsert')
                 """);
         }
-        else if (frames == -11 && g.Cursor.Visible && g[0][0].Text == "A" && g.X == 1 &&
+        else if (frames == -11 && g.Cursor.Visible && g[1][0].Text == "A" && g.X == 1 && g.Y == 1 &&
             g.Cursor.Style.Shape == CursorShape.Block)
         {
+            GraphicsCheck.CheckBranches(g);
             GraphicsCheck.CheckCursor(g, 100, 100);
             frames = -12;
             rpc.Send("nvim_input", "<CR>");
@@ -151,6 +156,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, branch symbols, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

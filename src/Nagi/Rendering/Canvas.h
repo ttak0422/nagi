@@ -5,15 +5,19 @@ enum { Scale = 2 };
 extern int CellW, CellH;
 void updateCellSize(int width, int height, int snapWindow);
 
-// Snap shared edges, never the row height. Adjacent slices and background
-// fills must agree on which device pixel belongs to the next row.
+// Snap shared edges so strokes, image slices and background fills agree
+// on which device pixel belongs to the next cell at fractional zoom.
+static inline void alignCellSpan(CGFloat *origin, CGFloat *length, CGFloat scale, CGFloat offset) {
+    if (scale == Scale) return;
+    CGFloat first = round(*origin * scale + offset);
+    CGFloat last = round((*origin + *length) * scale + offset);
+    *origin = (first - offset) / scale;
+    *length = (last - first) / scale;
+}
+
 static inline CGRect pixelAlignedRow(CGContextRef ctx, CGRect row) {
     CGAffineTransform t = CGContextGetCTM(ctx);
-    if (t.d == Scale) return row;
-    CGFloat first = round(CGRectGetMinY(row) * t.d + t.ty);
-    CGFloat last = round(CGRectGetMaxY(row) * t.d + t.ty);
-    row.origin.y = (first - t.ty) / t.d;
-    row.size.height = (last - first) / t.d;
+    alignCellSpan(&row.origin.y,&row.size.height,t.d,t.ty);
     return row;
 }
 

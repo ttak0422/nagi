@@ -112,6 +112,41 @@ int continuousLines(id<MTLTexture> texture) {
     return 1;
 }
 
+// A branch must reach the exact edge in its terminal foreground color.
+int branchInk(id<MTLTexture> texture, int column, int foreground) {
+    int w = probeWidth*Scale, h = probeHeight*Scale;
+    uint32_t pixels[h][w];
+    [texture getBytes:pixels bytesPerRow:w*4
+        fromRegion:MTLRegionMake2D(column*w,0,w,h) mipmapLevel:0];
+    uint32_t fg = (uint32_t)foreground;
+    // An isolated hollow node has no ink at any edge or at its center.
+    int count = 0;
+    for (int y=0; y<h; y++)
+        for (int x=0; x<w; x++) count += (pixels[y][x] & 0xffffff) == fg;
+    if (!count) return -1;
+    return ((pixels[h/2][0] & 0xffffff) == fg)
+        | (((pixels[h/2][w-1] & 0xffffff) == fg) << 1)
+        | (((pixels[0][w/2] & 0xffffff) == fg) << 2)
+        | (((pixels[h-1][w/2] & 0xffffff) == fg) << 3)
+        | (((pixels[h/2][w/2] & 0xffffff) == fg) << 4);
+}
+
+// Sample through both joins of a vertical and a horizontal three-cell line.
+int branchJoins(id<MTLTexture> texture, int column, double scale) {
+    double w = probeWidth*Scale*scale, h = probeHeight*Scale*scale;
+    int width = ceil(3*w), height = ceil(6*h);
+    uint32_t pixels[height][width];
+    [texture getBytes:pixels bytesPerRow:width*4
+        fromRegion:MTLRegionMake2D(column*probeWidth*Scale,0,width,height) mipmapLevel:0];
+    uint32_t fg = pixels[0][0]; // full block
+    if (fg == pixels[0][width-1]) return 0;
+    for (int y = ceil(2*h); y < floor(5*h); y++)
+        if (pixels[y][(int)(w/2)] != fg) return 0;
+    for (int x = 0; x < floor(3*w); x++)
+        if (pixels[(int)(5.5*h)][x] != fg) return 0;
+    return 1;
+}
+
 // A blank cell isolates the cursor from glyph antialiasing.
 int cursorMatches(id<MTLTexture> texture, int col, int row, int widthPercent, int heightPercent, int rgb) {
     int w = probeWidth*Scale, h = probeHeight*Scale;
