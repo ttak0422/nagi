@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="576" viewBox="0 0 880 288">
+  <title>Nagi — Construction and finished mark</title>
+  <defs>
+    <path id="mark" d="M0 0H8A65 65 0 0 1 64.580311 33.005181A31.5 31.5 0 0 0 92 49V0H120V100H112A65 65 0 0 1 55.419689 66.994819A31.5 31.5 0 0 0 28 51V100H0Z"/>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <path d="M16 0H0V16" fill="none" stroke="#c6d6d4" stroke-width=".8"/>
+    </pattern>
+    <clipPath id="board"><rect width="880" height="288" rx="12"/></clipPath>
+    <clipPath id="sea"><rect x="552" width="328" height="288"/></clipPath>
+    <linearGradient id="depth" x2=".7" y2="1">
+      <stop stop-color="#167982"/>
+      <stop offset="1" stop-color="#103148"/>
+    </linearGradient>
+    <g id="arcs" fill="none">
+      <circle cx="8" cy="65" r="65"/>
+      <circle cx="92" cy="17.5" r="31.5"/>
+      <path d="M8 65L92 17.5" stroke-dasharray="2 2"/>
+      <path d="M4 65H12M8 61V69M88 17.5H96M92 13.5V21.5"/>
+    </g>
+    <g id="edge" fill="none" stroke-width="2">
+      <path d="M8 0A65 65 0 0 1 64.580311 33.005181A31.5 31.5 0 0 0 92 49"/>
+      <circle cx="64.580311" cy="33.005181" r="2.8" fill="#f7faf5" stroke-width="1.5"/>
+    </g>
+    <path id="wave" d="M520 146C647 -38 779 352 908 116" fill="none"/>
+    <g id="swell">
+      <use href="#wave"/>
+      <use href="#wave" y="8"/>
+      <use href="#wave" y="16"/>
+      <use href="#wave" y="24"/>
+    </g>
+  </defs>
+  <g clip-path="url(#board)">
+    <rect width="552" height="288" fill="#edf3ef"/>
+    <rect width="552" height="288" fill="url(#grid)"/>
+    <g transform="translate(180 64) scale(1.6)">
+      <path d="M-80 0H200M-80 100H200M0 -27V127M120 -27V127M28 -12V112M92 -12V112"
+            fill="none" stroke="#759995" stroke-width=".5" stroke-dasharray="3 2"/>
+      <use href="#mark" fill="#203B47" fill-opacity=".92"/>
+      <g stroke-width=".75">
+        <use href="#arcs" stroke="#e77336"/>
+        <use href="#arcs" transform="rotate(180 60 50)" stroke="#169792"/>
+      </g>
+      <use href="#edge" stroke="#f77830"/>
+      <use href="#edge" transform="rotate(180 60 50)" stroke="#13b3a7"/>
+    </g>
+    <g fill="none" stroke="#395966">
+      <path d="M180 30H372M180 24V36M372 24V36M502 64V224M496 64H508M496 224H508"/>
+      <path d="M48 104H111.7" stroke="#cc5625"/>
+      <path d="M377.6 92H441" stroke="#cc5625"/>
+    </g>
+    <g font-family="Menlo,monospace" font-size="13" fill="#294955">
+      <text x="276" y="24" text-anchor="middle">120</text>
+      <text x="510" y="149">100</text>
+      <g fill="#ad481a" font-weight="bold">
+        <text x="48" y="98">R 65</text>
+        <text x="388" y="84">R 31.5</text>
+      </g>
+      <text x="24" y="265" letter-spacing="2">01 / ARCS</text>
+    </g>
+    <g clip-path="url(#sea)">
+      <rect x="552" width="328" height="288" fill="url(#depth)"/>
+      <g stroke="#70e5d6" stroke-width=".9" opacity=".53">
+        <use href="#swell" transform="translate(0 -144)"/>
+        <use href="#swell" transform="translate(0 -112)"/>
+        <use href="#swell" transform="translate(0 -80)"/>
+        <use href="#swell" transform="translate(0 -48)"/>
+        <use href="#swell" transform="translate(0 -16)"/>
+        <use href="#swell" transform="translate(0 16)"/>
+        <use href="#swell" transform="translate(0 48)"/>
+        <use href="#swell" transform="translate(0 80)"/>
+        <use href="#swell" transform="translate(0 112)"/>
+        <use href="#swell" transform="translate(0 144)"/>
+      </g>
+      <use href="#mark" transform="translate(620 64) scale(1.6)" fill="#F8F7F1"/>
+      <text x="576" y="265" font-family="Menlo,monospace" font-size="13" letter-spacing="2" fill="#F8F7F1">02 / NAGI</text>
+    </g>
+  </g>
+</svg>
