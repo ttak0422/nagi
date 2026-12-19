@@ -227,6 +227,14 @@ int webState(int persistent) {
     return state;
 }
 
+// WebKit can suppress the first DOM click in a background window. Create
+// history independently of focus and exercise the side buttons via AppKit.
+void webNavigate(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [original evaluateJavaScript:@"location.hash = 'second'" completionHandler:nil];
+    });
+}
+
 void webClick(int button) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         WKWebView *page = original;

@@ -7,6 +7,7 @@ typedef void (*Activate)(int);
 @property int buffer;
 @property Activate activate;
 @property NSRect cells;
+@property NSURL *initialURL;
 @property NSURL *localFile;
 @property NSURLRequest *failedRequest;
 @end
@@ -41,6 +42,15 @@ static WKWebsiteDataStore *webProfile(void) {
     self.frame = NSMakeRect(NSMinX(grid) + NSMinX(cells)*CellW, NSMaxY(grid) - NSMaxY(cells)*CellH,
                             cells.size.width*CellW, cells.size.height*CellH);
     if (!self.superview) [host addSubview:self];
+    // Only start a load once the editor has successfully opened the split.
+    NSURL *url = self.initialURL;
+    if (url) {
+        self.initialURL = nil;
+        if (url.isFileURL) {
+            self.localFile = url;
+            [self loadFileURL:url allowingReadAccessToURL:url];
+        } else [self loadRequest:[NSURLRequest requestWithURL:url]];
+    }
 }
 
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -117,11 +127,10 @@ BOOL handleWebEvent(NSWindow *window, NSEvent *event) {
     return NO;
 }
 
-void openWeb(int buffer, const char *source, int persistent, Activate activate) {
-    NSString *address = [[NSString alloc] initWithUTF8String:source];
+int openWeb(int buffer, const char *source, int persistent, Activate activate) {
+    NSURL *url = [[NSURL alloc] initWithString:[[NSString alloc] initWithUTF8String:source]];
+    if (!url) return 0;
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSURL *url = [NSURL URLWithString:address];
-        if (!url) return;
         if (!pages) pages = [NSMutableDictionary new];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = persistent ? webProfile() : WKWebsiteDataStore.nonPersistentDataStore;
@@ -130,12 +139,10 @@ void openWeb(int buffer, const char *source, int persistent, Activate activate) 
         page.activate = activate;
         page.navigationDelegate = page;
         page.allowsBackForwardNavigationGestures = YES;
+        page.initialURL = url;
         pages[@(buffer)] = page;
-        if (url.isFileURL) {
-            page.localFile = url;
-            [page loadFileURL:url allowingReadAccessToURL:url];
-        } else [page loadRequest:[NSURLRequest requestWithURL:url]];
     });
+    return 1;
 }
 
 void placeWeb(int buffer, int left, int top, int width, int height) {

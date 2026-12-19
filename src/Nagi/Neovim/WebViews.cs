@@ -6,7 +6,7 @@ namespace Nagi.Neovim;
 sealed unsafe partial class WebViews
 {
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial void openWeb(int buffer, string url, int persistent, delegate* unmanaged<int, void> activate);
+    private static partial int openWeb(int buffer, string url, int persistent, delegate* unmanaged<int, void> activate);
     [LibraryImport("MacView")]
     private static partial void reloadWeb(int buffer);
     [LibraryImport("MacView")]
@@ -23,12 +23,13 @@ sealed unsafe partial class WebViews
     readonly Dictionary<int, Page> pages = [];
     public bool Persistent { get; set; } = true;
 
-    public void Open(int buffer, string url)
+    public bool TryOpen(int buffer, string url)
     {
-        if (buffer <= 0 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("http" or "https" or "file")) return;
-        pages[buffer] = new();
-        openWeb(buffer, uri.AbsoluteUri, Persistent ? 1 : 0, &Program.ActivateWeb);
+        if (buffer <= 0 || pages.ContainsKey(buffer) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https" or "file")) return false;
+        if (openWeb(buffer, uri.AbsoluteUri, Persistent ? 1 : 0, &Program.ActivateWeb) == 0) return false;
+        pages.Add(buffer, new());
+        return true;
     }
 
     public void Reload(int buffer)

@@ -43,37 +43,47 @@ function nagi._web_activate(buf)
   end
 end
 
+local function close(buf)
+  if not pages[buf] then return end
+  pages[buf] = nil
+  vim.rpcnotify(1, 'nagi_web_close', buf)
+end
+
 ---Open an HTTP(S) URL or a local file in a new split. Delete the buffer to close it.
 ---@param source string
 ---@return integer bufnr
 function web.open(source)
   assert(type(source) == 'string' and source ~= '', 'expected a URL or file path')
   local url = source
-  if not source:match('^https?://[^/%s]+') then
+  local host = source:lower():match('^https?://([^/?#]+)')
+  if not host then
     local path = vim.fn.fnamemodify(source, ':p')
     assert(vim.fn.filereadable(path) == 1, 'expected an HTTP(S) URL or readable file')
     url = vim.uri_from_fname(path)
   end
-  local buf = api.nvim_create_buf(true, true)
-  vim.bo[buf].bufhidden = 'hide'
-  local host = source:match('^https?://([^/?#]+)')
-  local label = host and host:gsub('^.*@', '') or vim.fn.fnamemodify(source, ':t')
-  api.nvim_buf_set_name(buf, 'nagi-web://' .. buf .. '/' .. label)
-  api.nvim_buf_set_lines(buf, 0, -1, false, { label })
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = 'nagiweb'
-  pages[buf] = {}
-  api.nvim_create_autocmd({ 'BufDelete', 'BufWipeout' }, { buffer = buf, once = true, callback = function()
-    pages[buf] = nil
-    vim.rpcnotify(1, 'nagi_web_close', buf)
-  end })
-  local ok, err = pcall(api.nvim_open_win, buf, true, { split = 'right' })
+  local buf = api.nvim_create_buf(false, true)
+  local ok, err = pcall(function()
+    assert(vim.rpcrequest(1, 'nagi_web_open', buf, url), 'invalid web address')
+    pages[buf] = {}
+    local label = host and host:gsub('^.*@', '') or vim.fn.fnamemodify(source, ':t')
+    api.nvim_buf_set_name(buf, 'nagi-web://' .. buf .. '/' .. label)
+    api.nvim_create_autocmd({ 'BufDelete', 'BufWipeout' }, {
+      buffer = buf, once = true, callback = function() close(buf) end,
+    })
+    api.nvim_buf_set_lines(buf, 0, -1, false, { label })
+    vim.bo[buf].bufhidden = 'hide'
+    vim.bo[buf].buflisted = true
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].filetype = 'nagiweb'
+    local win = api.nvim_open_win(buf, true, { split = 'right' })
+    assert(pages[buf] and api.nvim_win_get_buf(win) == buf, 'web buffer closed while opening')
+    sync()
+  end)
   if not ok then
-    api.nvim_buf_delete(buf, { force = true })
-    error(err)
+    close(buf)
+    if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
+    error(err, 0)
   end
-  vim.rpcnotify(1, 'nagi_web_open', buf, url)
-  sync()
   return buf
 end
 

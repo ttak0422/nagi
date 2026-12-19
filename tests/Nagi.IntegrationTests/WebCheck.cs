@@ -5,10 +5,11 @@ namespace Nagi.IntegrationTests;
 
 sealed class WebCheck(bool persistent)
 {
-    enum Step { Open, Reload, Navigate, Back, Forward, End, Hidden, Restored, Closed }
+    enum Step { Open, Unfocus, Activate, Reload, Navigate, Back, Forward, End, Hidden, Restored, Closed }
     enum State { Hidden, Loading, Ready, Reloaded, Second, First, NoClick }
 
     [DllImport("TextureProbe")] static extern State webState(int persistent);
+    [DllImport("TextureProbe")] static extern void webNavigate();
     [DllImport("TextureProbe")] static extern void webClick(int button);
 
     Step step;
@@ -17,7 +18,13 @@ sealed class WebCheck(bool persistent)
     public void Open(Rpc rpc)
     {
         rpc.Send("nvim_command", """
-            lua assert(not pcall(nagi.web.open,'javascript:alert(1)'))
+            lua local api = vim.api
+            local buffers, windows = api.nvim_list_bufs(), api.nvim_list_wins()
+            for _, url in ipairs({'javascript:alert(1)', 'https://example.org:bad', 'https://[invalid'}) do
+              assert(not pcall(nagi.web.open, url))
+              assert(vim.deep_equal(buffers, api.nvim_list_bufs()) and vim.deep_equal(windows, api.nvim_list_wins()))
+            end
+            assert(not pcall(vim.cmd.NagiWeb, 'https://example.org:65536'))
             assert(not pcall(nagi.web.reload))
             local buf = nagi.web.open(vim.env.NAGI_WEB_FIXTURE)
             assert(buf == vim.api.nvim_get_current_buf() and vim.bo[buf].filetype == 'nagiweb')
@@ -40,23 +47,28 @@ sealed class WebCheck(bool persistent)
         switch (step)
         {
             case Step.Open when state == State.Ready:
+                step = Step.Unfocus;
+                rpc.Send("nvim_command", "wincmd h");
+                break;
+            case Step.Unfocus when grid.Layers.Any(w => w.Id == grid.CursorGrid && w.Left == 0):
+                step = Step.Activate;
+                webClick(0); // The editor must activate the clicked split even in a background window.
+                break;
+            case Step.Activate when grid.Layers.Any(w => w.Id == grid.CursorGrid && w.Left > 0):
                 step = Step.Reload;
                 File.WriteAllText(Environment.GetEnvironmentVariable("NAGI_WEB_FIXTURE")!, """
                     <title>Web reloaded</title>
                     <button style="position:fixed;inset:0">Click target</button>
                     <script>
-                      document.addEventListener('click', () => {
-                        location.hash = 'second';
-                        for (const type of ['mousedown', 'mouseup', 'click', 'auxclick'])
-                          document.addEventListener(type, () => document.title = 'Unexpected click');
-                      }, {once: true});
+                      for (const type of ['mousedown', 'mouseup', 'click', 'auxclick'])
+                        document.addEventListener(type, () => document.title = 'Unexpected click');
                     </script>
                     """);
                 rpc.Send("nvim_command", "lua nagi.web.reload()");
                 break;
             case Step.Reload when state == State.Reloaded:
                 step = Step.Navigate;
-                webClick(0); // A normal left click must reach the page.
+                webNavigate();
                 break;
             case Step.Navigate when state == State.Second:
                 step = Step.Back;

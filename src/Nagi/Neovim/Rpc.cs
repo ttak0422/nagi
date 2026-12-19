@@ -209,20 +209,41 @@ sealed class Rpc : IDisposable
         unsafe { renderPreview(token, 3, data, 0, 0, limit, &Program.PreviewReady); }
     }
 
+    // Reply before the caller creates a split. Never wait for the AppKit event loop or a page load.
+    void Request(ref MessagePackReader r)
+    {
+        int id = r.ReadInt32();
+        string? method = r.ReadString();
+        bool supported = method == "nagi_web_open" && r.NextMessagePackType == MessagePackType.Array &&
+            r.ReadArrayHeader() == 2 && r.NextMessagePackType == MessagePackType.Integer;
+        int buffer = supported ? r.ReadInt32() : 0;
+        bool accepted = supported && r.NextMessagePackType == MessagePackType.String &&
+            grid.Web.TryOpen(buffer, r.ReadString()!);
+        lock (writeLock)
+        {
+            using var w = new MessagePackWriter();
+            w.WriteArrayHeader(4);
+            w.WriteInt32(1);
+            w.WriteInt32(id);
+            if (supported) w.WriteNil();
+            else w.WriteString("Unsupported UI request");
+            w.WriteBoolean(accepted);
+            w.WriteTo(process.StandardInput.BaseStream);
+        }
+    }
+
     unsafe void Decode(ReadOnlySpan<byte> frame)
     {
         var r = new MessagePackReader(frame);
         try
         {
             int size = r.ReadArrayHeader(), kind = r.ReadInt32();
-            if (kind == 2 && size == 3)
+            if (kind == 0 && size == 4) Request(ref r);
+            else if (kind == 2 && size == 3)
             {
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
-                    case "nagi_web_open" when r.ReadArrayHeader() == 2:
-                        grid.Web.Open(r.ReadInt32(), r.ReadString() ?? "");
-                        break;
                     case "nagi_web_window" when r.ReadArrayHeader() == 3:
                         grid.Web.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
                         break;
