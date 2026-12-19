@@ -4,7 +4,7 @@ using Nagi.Kitty;
 namespace Nagi.Neovim;
 
 readonly record struct Cell(string? Text, int Style);
-readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline, int Decoration = 0);
+readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline, bool Strikethrough = false, int Decoration = 0);
 
 sealed partial class Grid(Action<Grid> present)
 {
@@ -46,7 +46,7 @@ sealed partial class Grid(Action<Grid> present)
                 (fg, bg) = (cursorFg, cursorBg);
             }
         }
-        return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0) | (s.Decoration << 8));
+        return (fg, bg, (s.Bold ? 1 : 0) | (s.Italic ? 2 : 0) | (s.Underline ? 4 : 0) | (s.Strikethrough ? 8 : 0) | (s.Decoration << 8));
     }
 
     bool updating;
@@ -214,7 +214,7 @@ sealed partial class Grid(Action<Grid> present)
     static Style ReadStyle(ref MessagePackReader r)
     {
         int fg = -1, bg = -1;
-        bool reverse = false, bold = false, italic = false, underline = false;
+        bool reverse = false, bold = false, italic = false, underline = false, strike = false;
         for (int i = r.ReadMapHeader(); i > 0; i--)
         {
             switch (r.ReadString())
@@ -224,10 +224,11 @@ sealed partial class Grid(Action<Grid> present)
                 case "reverse": reverse = r.ReadBoolean(); break;
                 case "bold": bold = r.ReadBoolean(); break;
                 case "italic": italic = r.ReadBoolean(); break;
+                case "strikethrough": strike = r.ReadBoolean(); break;
                 case "underline": case "undercurl": underline = r.ReadBoolean(); break;
                 default: r.Skip(); break;
             }
         }
-        return new(fg, bg, reverse, bold, italic, underline);
+        return new(fg, bg, reverse, bold, italic, underline, strike);
     }
 }

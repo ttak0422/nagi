@@ -8,15 +8,26 @@ sealed class DiagramCheck
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Preview, Source, Edited, Disabled, Sequence, Fence, Light, File, Restore }
+    [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
+
+    // The first node has a pale explicit fill and inherits the label color.
+    static bool HasPaleFill()
+    {
+        for (int x = 0; x < 20; x++)
+            if (cellPixel(currentTexture(), x, 3) == 0xe3f2fd) return true;
+        return false;
+    }
+
+    enum Step { Start, Preview, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, File, Restore }
     Step step;
     ulong original;
+    string? token;
     public string Status => step.ToString();
 
-    static void CheckCode(Grid grid, int row, int keyword, int literal, int bg)
+    static void CheckCode(Grid grid, int row, int keyword, int literal, int bg, int offset = 0)
     {
-        if (grid.Colors(grid[row][0].Style, false).fg != keyword ||
-            grid.Colors(grid[row][11].Style, false).fg != literal ||
+        if (grid.Colors(grid[row][offset].Style, false).fg != keyword ||
+            grid.Colors(grid[row][offset + 11].Style, false).fg != literal ||
             grid.Colors(grid[row + 1][30].Style, false).bg != bg)
             throw new IOException("Unexpected syntax colors or empty line background");
     }
@@ -29,17 +40,40 @@ sealed class DiagramCheck
             case Step.Start:
                 step = Step.Preview;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~mermaid','flowchart LR','A --> B','~~~','tail'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~mermaid','flowchart LR','A --> B','style A fill:#e3f2fd','~~~','tail'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Preview when preview:
                 original = headingRowHash(currentTexture(), 2);
                 if (original == headingRowHash(currentTexture(), 1))
                     throw new IOException("Empty diagram");
+                if (HasPaleFill()) throw new IOException("Explicit fill remained pale on dark background");
+                token = grid[1][0].Text;
+                step = Step.PaleLight;
+                rpc.Send("nvim_command", "set background=light");
+                break;
+            case Step.PaleLight when preview && token != grid[1][0].Text:
+                if (!HasPaleFill()) throw new IOException("Explicit fill missing on light background");
+                token = grid[1][0].Text;
+                step = Step.PaleDark;
+                rpc.Send("nvim_command", "set background=dark");
+                break;
+            case Step.PaleDark when preview && token != grid[1][0].Text:
+                step = Step.Annotation;
+                rpc.Send("nvim_command", """
+                    lua local ns=vim.api.nvim_create_namespace('test.annotation'); vim.api.nvim_buf_set_extmark(0,ns,2,0,{virt_text={{string.rep('x',100),'Comment'}},virt_text_pos='eol',priority=300}); vim.api.nvim_win_set_cursor(0,{1,1})
+                    """);
+                break;
+            case Step.Annotation when grid.Y == 0 && grid.X == 1:
+                if (grid[2][83].Text == "x" || headingRowHash(currentTexture(), 2) != original)
+                    throw new IOException("End-of-line annotation obscured or rescaled a diagram row");
                 step = Step.Source;
                 rpc.Send("nvim_input", "3jA");
                 break;
             case Step.Source when grid.Y == 3 && grid[1][0].Text == "~" && grid[3][6].Text == "B":
+                if (grid[2][83].Text != "x")
+                    throw new IOException("Source view did not restore the annotation");
+                rpc.Send("nvim_command", "lua vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_get_namespaces()['test.annotation'],0,-1)");
                 step = Step.Edited;
                 rpc.Send("nvim_input", " --> C<Esc>");
                 break;
@@ -49,7 +83,7 @@ sealed class DiagramCheck
                 step = Step.Disabled;
                 rpc.Send("nvim_command", "NagiMarkdown");
                 break;
-            case Step.Disabled when grid[1][0].Text == "~" && grid[3][12].Text == "C" && grid[5][0].Text == "t":
+            case Step.Disabled when grid[1][0].Text == "~" && grid[3][12].Text == "C" && grid[6][0].Text == "t":
                 step = Step.Sequence;
                 rpc.Send("nvim_command", """
                     lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~mermaid','sequenceDiagram','participant E as Editor','participant R as Renderer','E->>R: Markdown','R-->>E: Preview','~~~','tail'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
@@ -60,22 +94,51 @@ sealed class DiagramCheck
                 int tail = 8;
                 while (tail <= 18 && grid[tail][0].Text != "t") tail++;
                 if (tail > 18) throw new IOException("Excess whitespace around sequence diagram");
+                original = headingRowHash(currentTexture(), 2);
+                token = grid[1][0].Text;
+                step = Step.LightDiagram;
+                rpc.Send("nvim_command", "set background=light");
+                break;
+            case Step.LightDiagram when preview && token != grid[1][0].Text:
+                if (headingRowHash(currentTexture(), 2) == original)
+                    throw new IOException("Diagram did not switch to the light theme");
+                token = grid[1][0].Text;
+                step = Step.DarkDiagram;
+                rpc.Send("nvim_command", "set background=dark");
+                break;
+            case Step.DarkDiagram when preview && token != grid[1][0].Text:
+                if (headingRowHash(currentTexture(), 2) != original)
+                    throw new IOException("Diagram did not restore the dark theme");
                 rpc.Send("nvim_command", "NagiMarkdown");
                 step = Step.Fence;
                 rpc.Send("nvim_command", """
-                    lua vim.o.background='dark'; vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~lua','local s = "text"','','~~~','tail'}); vim.cmd('NagiMarkdown')
+                    lua vim.o.background='dark'; vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~lua','local s = "text"','','~~~','tail','~~~lua:file.lua','local x = 1','~~~','~~~diff lua','-local x = 1','+local x = 2','~~~'}); vim.cmd('NagiMarkdown')
                     """);
                 break;
-            case Step.Fence when grid[2][0].Text == "l" && grid.Colors(grid[2][0].Style, false).bg == 0x161b22:
-                CheckCode(grid, 2, 0xff7b72, 0xa5d6ff, 0x161b22);
+            case Step.Fence when grid[2][2].Text == "l" && grid.Colors(grid[2][0].Style, false).bg == 0x161b22:
+                CheckCode(grid, 2, 0xff7b72, 0xa5d6ff, 0x161b22, 2);
+                if (grid[1][0].Text == "~" || grid[4][0].Text == "~" || grid[6][1].Text != "f" ||
+                    grid.Colors(grid[7][2].Style, false).fg != 0xff7b72 ||
+                    grid.Colors(grid[10][3].Style, false).bg != 0x492631 ||
+                    grid.Colors(grid[11][3].Style, false).bg != 0x15392c ||
+                    grid.Colors(grid[11][3].Style, false).fg != 0xff7b72 ||
+                    grid.Colors(grid[11][30].Style, false).bg != 0x161b22)
+                    throw new IOException("Unexpected code label, diff range or language highlighting");
                 if (grid.Colors(grid[0][0].Style, false).bg == 0x161b22 ||
                     grid.Colors(grid[5][0].Style, false).bg == 0x161b22)
                     throw new IOException("Code background leaked into prose");
+                step = Step.EditFence;
+                rpc.Send("nvim_input", "7GI");
+                break;
+            case Step.EditFence when grid.Y == 6 && grid[6][0].Text == "~":
+                rpc.Send("nvim_input", "<Esc>gg");
                 step = Step.Light;
                 rpc.Send("nvim_command", "set background=light");
                 break;
             case Step.Light when grid.Colors(grid[2][0].Style, false).bg == 0xf6f8fa:
-                CheckCode(grid, 2, 0xcf222e, 0x0a3069, 0xf6f8fa);
+                CheckCode(grid, 2, 0xcf222e, 0x0a3069, 0xf6f8fa, 2);
+                if (grid[6][1].Text != "f" || grid.Colors(grid[11][3].Style, false).bg != 0xdafbe1)
+                    throw new IOException("Code preview did not restore in light mode");
                 step = Step.File;
                 rpc.Send("nvim_command", """
                     lua vim.cmd('NagiMarkdown'); vim.bo.filetype='lua'; vim.api.nvim_buf_set_lines(0,0,-1,false,{'local s = "text"',''}); vim.cmd('NagiCode')

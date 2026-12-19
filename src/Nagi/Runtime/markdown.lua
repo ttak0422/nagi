@@ -1,4 +1,4 @@
--- Opt-in per buffer. The source and window-local conceal settings stay untouched.
+-- Opt-in per buffer. Restore window-local conceal settings when leaving the preview.
 local api = vim.api
 local ns = api.nvim_create_namespace('nagi.markdown')
 local buffers = {}
@@ -32,9 +32,16 @@ local function editing_block(buf, state)
   end
 end
 
-local function display(buf)
+local function display(buf, resized)
   local state = buffers[buf]
   if not state or state.tick ~= api.nvim_buf_get_changedtick(buf) then return end
+  if #state.blocks == 0 and not state.overlay_width then return end
+  local width = vim.o.columns
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    width = math.max(width, api.nvim_win_get_width(win))
+  end
+  if resized and state.overlay_width == width then return end
+  state.overlay_width = #state.blocks > 0 and width or nil
   api.nvim_buf_clear_namespace(buf, diagrams, 0, -1)
   state.editing = editing_block(buf, state)
   for _, item in ipairs(state.blocks) do
@@ -44,14 +51,18 @@ local function display(buf)
         local key = ('%d:%d:%d'):format(item.id, index, rows)
         return { { key .. string.rep(' ', item.columns - #key), 'NagiMermaid' } }
       end
+      -- Cover trailing annotations without changing the width of the image.
+      local padding = width > item.columns and { string.rep(' ', width - item.columns), 'Normal' }
       for line = item.first, item.last do
         local extra = {}
         if line == item.last then
           for index = line - item.first + 1, rows - 1 do extra[#extra + 1] = slice(index) end
         end
+        local overlay = slice(line - item.first)
+        if padding then overlay[2] = padding end
         api.nvim_buf_set_extmark(buf, diagrams, line, 0, {
-          virt_text = slice(line - item.first), virt_text_pos = 'overlay',
-          virt_lines = extra, priority = 250,
+          virt_text = overlay, virt_text_pos = 'overlay',
+          virt_lines = extra, priority = 65535,
         })
       end
     end
@@ -73,9 +84,10 @@ function nagi._diagram_ready(id, width, height)
   pump()
 end
 
-local function update_diagrams(buf, state, root)
+local function update_blocks(buf, state, root, layout)
   local old, blocks = state.blocks, {}
-  local editing = api.nvim_get_mode().mode:match('^[iR]')
+  state.dark = vim.o.background == 'dark'
+  local editing = buf == api.nvim_get_current_buf() and api.nvim_get_mode().mode:match('^[iR]')
   local cursor = api.nvim_win_get_cursor(0)[1] - 1
   for _, node in state.fences:iter_captures(root, buf) do
     local first, col = node:start()
@@ -83,10 +95,18 @@ local function update_diagrams(buf, state, root)
     if col == 0 and last:type() == 'fenced_code_block_delimiter' and last:start() > first + 1 then
       local stop = last:start()
       local lang = api.nvim_buf_get_lines(buf, first, first+1, false)[1]:match('^[`~]+%s*(%S+)')
+      if layout and lang ~= 'mermaid' then
+        -- Inline padding must participate in cursor positioning before redraw.
+        for row = first+1, stop-1 do
+          api.nvim_buf_set_extmark(buf, ns, row, 0, {
+            virt_text = { { '  ', 'NagiCode' } }, virt_text_pos = 'inline', right_gravity = false,
+          })
+        end
+      end
       if lang == 'mermaid' and stop - first < 128 and #blocks < 16 then
         local lines = api.nvim_buf_get_lines(buf, first+1, stop, false)
         local source = table.concat(lines, '\n')
-        local dark = vim.o.background == 'dark'
+        local dark = state.dark
         local item
         for i, prev in pairs(old) do
           if prev.source == source and prev.dark == dark then item, old[i] = prev, nil; break end
@@ -170,15 +190,62 @@ local function update(buf, force)
       end
     end
   end
-  update_diagrams(buf, state, tree:root())
+  update_blocks(buf, state, tree:root(), true)
   skip_marker(buf)
 end
 
-local function disable(buf)
+-- Keep fence lines in the grid: each carries one slice of the diagram.
+-- Limit the query override to this preview, including its inline injections.
+local function preview_highlighter(buf, state)
+  local parts = {}
+  for _, path in ipairs(vim.treesitter.query.get_files('markdown', 'highlights')) do
+    local text = table.concat(vim.fn.readfile(path), '\n')
+    parts[#parts+1] = text:gsub('%(#set!%s+conceal_lines%s+""%)', ''):gsub('%(#set!%s+conceal%s+""%)', '')
+  end
+  local queries = {
+    markdown = table.concat(parts, '\n'),
+    markdown_inline = [[
+      (strong_emphasis) @nagi.strong
+      (emphasis) @nagi.emphasis
+      (strikethrough) @nagi.strike
+      (code_span) @nagi.code @nospell
+      (inline_link (link_text) @nagi.link)
+      ([(emphasis_delimiter) (code_span_delimiter)] @conceal (#set! conceal ""))
+      (inline_link ["[" "]" "(" (link_destination) (link_title) ")"] @conceal (#set! conceal ""))
+    ]],
+  }
+  state.highlighted = vim.treesitter.highlighter.active[buf] ~= nil
+  vim.treesitter.stop(buf)
+  state.highlighter = vim.treesitter.highlighter.new(state.parser, { queries = queries })
+end
+
+local function conceal(state, win)
+  if state.windows[win] then return end
+  local opts = vim.wo[win][0]
+  state.windows[win] = { opts.conceallevel, opts.concealcursor }
+  opts.conceallevel, opts.concealcursor = 2, 'nc'
+end
+
+local function restore(state, win)
+  local saved = state.windows[win]
+  if not saved then return end
+  state.windows[win] = nil
+  if not api.nvim_win_is_valid(win) then return end
+  local opts = vim.wo[win][0]
+  if opts.conceallevel == 2 then opts.conceallevel = saved[1] end
+  if opts.concealcursor == 'nc' then opts.concealcursor = saved[2] end
+end
+
+local function disable(buf, wiping)
   local state = buffers[buf]
   if not state then return end
   for _, item in ipairs(state.blocks) do release(item) end
   api.nvim_buf_clear_namespace(buf, diagrams, 0, -1)
+  for win in pairs(state.windows) do restore(state, win) end
+  if not wiping and vim.treesitter.highlighter.active[buf] == state.highlighter then
+    vim.treesitter.stop(buf)
+    if state.highlighted then vim.treesitter.start(buf, 'markdown') end
+  end
   code_view(buf)
   buffers[buf] = nil
   api.nvim_del_augroup_by_id(state.group)
@@ -196,9 +263,23 @@ api.nvim_create_user_command('NagiMarkdown', function()
   query = query or vim.treesitter.query.parse('markdown', '(atx_heading) @heading')
   highlights()
   local group = api.nvim_create_augroup('NagiMarkdown' .. buf, {})
-  buffers[buf] = { parser = parser, group = group, blocks = {},
+  buffers[buf] = { parser = parser, group = group, blocks = {}, windows = {},
     fences = vim.treesitter.query.parse('markdown', '(fenced_code_block) @block') }
-  code_view(buf, parser, buffers[buf].fences)
+  local state = buffers[buf]
+  preview_highlighter(buf, state)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do conceal(state, win) end
+  api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter' }, {
+    group = group, buffer = buf, callback = function() conceal(state, api.nvim_get_current_win()) end,
+  })
+  api.nvim_create_autocmd('BufWinLeave', {
+    group = group, buffer = buf, callback = function() restore(state, api.nvim_get_current_win()) end,
+  })
+  code_view(buf, parser, state.fences)
+  api.nvim_create_autocmd({ 'VimResized', 'WinResized' }, {
+    group = group, callback = function()
+      display(buf, true)
+    end,
+  })
   api.nvim_create_autocmd('InsertEnter', {
     group = group, buffer = buf, callback = function()
       vim.schedule(function() if buffers[buf] then display(buf) end end)
@@ -222,11 +303,23 @@ api.nvim_create_user_command('NagiMarkdown', function()
     group = group, buffer = buf, callback = function() skip_marker(buf) end,
   })
   api.nvim_create_autocmd('BufWipeout', {
-    group = group, buffer = buf, callback = function() disable(buf) end,
+    group = group, buffer = buf, callback = function() disable(buf, true) end,
   })
   update(buf)
-end, { desc = 'Toggle inline Markdown headings and diagrams for this buffer' })
+end, { desc = 'Toggle Markdown preview for this buffer' })
 
-api.nvim_create_autocmd('ColorScheme', {
-  callback = function() if next(buffers) then highlights() end end,
-})
+local function refresh_diagrams()
+  for buf, state in pairs(buffers) do
+    if state.dark ~= (vim.o.background == 'dark') and api.nvim_buf_is_loaded(buf) then
+      update_blocks(buf, state, state.parser:parse()[1]:root(), false)
+    end
+  end
+end
+api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = refresh_diagrams })
+
+api.nvim_create_autocmd('ColorScheme', { callback = function()
+  if next(buffers) then
+    highlights()
+    refresh_diagrams()
+  end
+end })

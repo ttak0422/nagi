@@ -24,8 +24,11 @@ static void render(int token, NSString *source, BOOL dark) {
     if (active != token) return;
     // Source is an argument, never interpolated into executable JavaScript.
     NSString *script =
-        @"mermaid.initialize({startOnLoad:false,securityLevel:'strict',"
-         "theme:dark?'dark':'default',htmlLabels:false,suppressErrorRendering:true});"
+        @"document.documentElement.style.colorScheme='only light';"
+         "document.body.style.background=dark?'#202530':'#ffffff';"
+         "document.body.style.color='#1f2328';"
+         "mermaid.initialize({startOnLoad:false,securityLevel:'strict',"
+         "theme:'default',htmlLabels:false,suppressErrorRendering:true});"
          "document.body.replaceChildren();"
          "const {svg}=await mermaid.render('diagram',source);"
          "document.body.innerHTML=svg;"
@@ -39,7 +42,8 @@ static void render(int token, NSString *source, BOOL dark) {
          "el.style.overflow='visible';document.body.style.margin='12px';"
          "const w=Math.ceil(b.width*scale), h=Math.ceil(b.height*scale);"
          "el.style.width=w+'px';el.style.height=h+'px';"
-         "document.body.style.background=dark?'#202530':'#ffffff';"
+         // Transform explicit fills and inherited label colors together.
+         "if(dark) el.style.filter='invert(100%) hue-rotate(180deg) saturate(1.25)';"
          "return [w+24,h+24];";
     [page callAsyncJavaScript:script arguments:@{@"source":source,@"dark":@(dark)}
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
@@ -97,6 +101,7 @@ void renderMermaid(int token, const char *text, int dark, Completion callback) {
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bundle
             injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
         page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,800,640) configuration:config];
+        page.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
         delegate = [DiagramPage new];
         delegate.source = source;
         delegate.dark = dark;

@@ -118,6 +118,7 @@ static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unich
 static void drawGlyph(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
     CGFloat bottom = box.origin.y;
     if (c.flags & 4) CGContextFillRect(canvas,CGRectMake(box.origin.x,bottom+2,box.size.width,1));
+    if (c.flags & 8) CGContextFillRect(canvas,CGRectMake(box.origin.x,round(CGRectGetMidY(box)),box.size.width,1));
     if (!c.length) return;
     if (c.length == 1 && text[0] >= 0x2500 && drawBoxCharacter(canvas,box,text[0])) return;
     CGContextSaveGState(canvas);
@@ -172,7 +173,7 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         CGRect box = CGRectMake(x*CellW,bottom,c.width*CellW,CellH);
         x += c.width;
         BOOL selected = i == cursor->index;
-        if (!selected && !c.length && !(c.flags & 4)) continue;
+        if (!selected && !c.length && !(c.flags & (4 | 8))) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
         if ((c.flags >> 8) && c.length) {
             if ((c.flags >> 8) == 16) drawMermaid(canvas,box,text,c.length,selected);

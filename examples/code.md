@@ -1,20 +1,31 @@
-# Lua
+# コードブロック
 
-通常のテキストはエディタの配色を使います。
+言語を指定すると、コードにハイライトが付きます。
 
 ```lua
--- ウィンドウごとに文字サイズを調整
-local function zoom(win, delta)
-  local size = nagi.get_font_size(win)
-  nagi.set_font_size(win, math.max(8, size + delta))
+local function greet(name)
+  print("Hello, " .. name)
 end
-
-vim.keymap.set("n", "+", function() zoom(0, 1) end)
 ```
 
-## 設定例
+## ファイル名を表示する
 
-```lua
-local options = { enabled = true, theme = "dark" }
-print(options.theme)
+`言語:ファイル名` と書くと、ファイル名を上部に表示します。
+
+```lua:greet.lua
+local function greet(name)
+  print("Hello, " .. name)
+end
+```
+
+## 差分を表示する
+
+`diff lua` で追加行と削除行を色分けします。
+
+```diff lua
+@@ -1,3 +1,3 @@
+ local function greet(name)
+-  print("Hello, " .. name)
++  print("こんにちは、" .. name)
+ end
 ```

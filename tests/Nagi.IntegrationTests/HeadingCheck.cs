@@ -18,7 +18,7 @@ sealed class HeadingCheck
 
     void CheckLayout(Grid grid)
     {
-        if (grid[1][2].Text != "H" || grid[12][0].Text != "#" || headingWidth(currentTexture(), 1) != titleWidth)
+        if (grid[1][2].Text != "H" || grid[12][2].Text != "#" || headingWidth(currentTexture(), 1) != titleWidth)
             throw new IOException("Moving the cursor changed heading size or line positions");
     }
 
@@ -58,7 +58,7 @@ sealed class HeadingCheck
                     lua vim.cmd('NagiMarkdown'); vim.api.nvim_win_set_cursor(0,{1,0}); local lines = {'body'}; for n=1,5 do table.insert(lines, string.rep('#',n)..' Heading 見出し') end; vim.list_extend(lines,{'~~~','# fenced','~~~'}); vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
                     """);
                 break;
-            case Step.Preview when grid[1][2].Text == "H" && grid[12][0].Text == "#":
+            case Step.Preview when grid[1][2].Text == "H" && grid[12][2].Text == "#":
                 int previous = int.MaxValue;
                 for (int level = 1; level <= 5; level++)
                 {
