@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using MessagePack;
 
 namespace Nagi.Neovim;
@@ -10,9 +11,12 @@ sealed class Rpc : IDisposable
     int sequence;
     readonly Lock writeLock = new();
 
-    public Rpc(string[] args, Grid grid)
+    readonly bool remoteImages;
+
+    public Rpc(string[] args, Grid grid, string? codeColors, bool remoteImages)
     {
         this.grid = grid;
+        this.remoteImages = remoteImages;
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
@@ -53,6 +57,11 @@ sealed class Rpc : IDisposable
               end
             end })
             """);
+        start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
+        start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
+        start.ArgumentList.Add("--cmd");
+        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
+            + "require('nagi.markdown').setup(" + codeColors + ")");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }
@@ -111,7 +120,8 @@ sealed class Rpc : IDisposable
             w.WriteInt32(width); w.WriteInt32(height);
             if (attach)
             {
-                w.WriteMapHeader(4);
+                w.WriteMapHeader(5);
+                w.WriteString("ext_hlstate"); w.WriteBoolean(true);
                 w.WriteString("ext_multigrid"); w.WriteBoolean(true);
                 w.WriteString("stdout_tty"); w.WriteBoolean(true);
                 w.WriteString("rgb"); w.WriteBoolean(true);
@@ -162,7 +172,23 @@ sealed class Rpc : IDisposable
         if (!process.WaitForExit(2000) || process.ExitCode != 0) throw new IOException("Neovim exited abnormally");
     }
 
-    void Decode(ReadOnlySpan<byte> frame)
+    [DllImport("MacView")] static extern unsafe void renderPreview(int token, int type,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, int background, delegate* unmanaged<int, int, int, void> completed);
+    [DllImport("MacView")] static extern void releasePreview(int token);
+
+    async Task LoadImage(int token, string path)
+    {
+        var data = await MarkdownImage.Load(path, remoteImages);
+        if (data is null)
+        {
+            try { Send("nvim_command", $"lua nagi._preview_ready({token},0,0)"); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            return;
+        }
+        unsafe { renderPreview(token, 3, data, 0, 0, &Program.PreviewReady); }
+    }
+
+    unsafe void Decode(ReadOnlySpan<byte> frame)
     {
         var r = new MessagePackReader(frame);
         try
@@ -173,6 +199,18 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
+                    case "nagi_preview" when r.ReadArrayHeader() == 5:
+                        int token = r.ReadInt32();
+                        string source = r.ReadString() ?? "";
+                        int dark = r.ReadBoolean() ? 1 : 0;
+                        int background = r.ReadInt32();
+                        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, _ => 0 };
+                        if (type == 3) _ = Task.Run(() => LoadImage(token, source));
+                        else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, &Program.PreviewReady);
+                        break;
+                    case "nagi_preview_release" when r.ReadArrayHeader() == 1:
+                        releasePreview(r.ReadInt32());
+                        break;
                     case "nagi_window_closed" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
                         if (r.NextMessagePackType == MessagePackType.Integer) grid.ForgetWindow(r.ReadInt32());
                         break;

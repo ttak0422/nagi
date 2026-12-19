@@ -42,6 +42,78 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("[markdown.heading_scale]")]
+    public async Task DefaultHeadingScales(string? text)
+    {
+        var (settings, errors, _) = Load(text);
+        var s = settings.HeadingScale;
+        await Assert.That((s.H1, s.H2, s.H3, s.H4, s.H5, s.H6)).IsEqualTo((1.45, 1.30, 1.15, 1.05, 1.00, 1.00));
+        await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
+    public async Task RemoteImagesDefaultToAutomatic()
+    {
+        await Assert.That(Load(null).Value.RemoteImages).IsTrue();
+        await Assert.That(Load("[markdown]\nremote_images = false").Value.RemoteImages).IsFalse();
+        await Assert.That(Load("[markdown]\nremote_images = true").Value.RemoteImages).IsTrue();
+    }
+
+    [Test]
+    public async Task OverrideSelectedHeadingScales()
+    {
+        var (settings, errors, _) = Load("[markdown.heading_scale]\nh1 = 1.75\nh3 = 1");
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.HeadingScale).IsEqualTo(new HeadingScale { H1 = 1.75, H3 = 1 });
+    }
+
+    [Test]
+    public async Task MermaidStylesAreOptionalAndIndependent()
+    {
+        var (settings, errors, _) = Load("[markdown.mermaid.dark]\ncss = '.pele { --pele-line: #abcdff; }'");
+        var diagram = settings.Markdown.Mermaid;
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(diagram.Css).IsNull();
+        await Assert.That(diagram.Light.Css).IsNull();
+        await Assert.That(diagram.Dark.Css).IsEqualTo(".pele { --pele-line: #abcdff; }");
+    }
+
+    [Test]
+    public async Task CodeColorsAllowPartialOverrides()
+    {
+        var (settings, errors, _) = Load("""
+            [markdown.code]
+            background = "#001122"
+            tab_foreground = "#DfA812"
+            [markdown.code.dark]
+            background = "#111111"
+            [markdown.code.light]
+            tab_background = "#000000"
+            """);
+        await Assert.That(errors).IsEmpty();
+        var code = settings.Markdown.Code!;
+        await Assert.That(code.Background).IsEqualTo("#001122");
+        await Assert.That(code.TabForeground).IsEqualTo("#DfA812");
+        await Assert.That(code.Dark!.Background).IsEqualTo("#111111");
+        await Assert.That(code.Light!.TabBackground).IsEqualTo("#000000");
+        await Assert.That(code.Light.Background).IsNull();
+    }
+
+    [Test]
+    [Arguments("[markdown.code]\nbackground = 'red'")]
+    [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]
+    [Arguments("[markdown.code.light]\ntab_foreground = '#fffffg'")]
+    [Arguments("[markdown.code]\nbackground = 123456")]
+    [Arguments("[markdown.mermaid]\ncss = false")]
+    [Arguments("[markdown.mermaid.light]\ncss = 10")]
+    [Arguments("[markdown.heading_scale]\nh1 = 0.0")]
+    [Arguments("[markdown.heading_scale]\nh2 = -1.0")]
+    [Arguments("[markdown.heading_scale]\nh3 = nan")]
+    [Arguments("[markdown.heading_scale]\nh4 = inf")]
+    [Arguments("[markdown.heading_scale]\nh6 = 0.0")]
+    [Arguments("[markdown.heading_scale]\nh5 = '1.2'")]
     [Arguments("[window_padding]\nleft = -1")]
     [Arguments("[window_padding]\nleft = '5'")]
     [Arguments("[window_padding]\nleft = 1.5")]

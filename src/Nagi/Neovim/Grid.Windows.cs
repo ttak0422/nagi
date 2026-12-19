@@ -136,7 +136,11 @@ sealed partial class Grid
     void DamageCursor()
     {
         if (windows.TryGetValue(CursorGrid, out var layer))
-            layer.Damage(Dirty, LocalY, LocalY + 1);
+        {
+            bool heading = (uint)LocalY < layer.Height && (uint)LocalX < layer.Width &&
+                styles.TryGetValue(layer[LocalY][LocalX].Style, out var style) && style.Decoration is >= 1 and <= 6;
+            layer.Damage(Dirty, LocalY, LocalY + (heading ? 2 : 1));
+        }
     }
 
     // Compose ordinary splits in root cells. Zoomed grids and overlays are

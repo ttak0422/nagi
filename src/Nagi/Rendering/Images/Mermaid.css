@@ -1,0 +1,25 @@
+/* Low specificity lets a user stylesheet override any default. */
+:where(.pele) {
+  /* Mask connectors behind labels without filling the diagram canvas. */
+  --pele-bg: var(--editor-background);
+}
+
+:where(.pele[data-theme="dark"]) {
+  --pele-fg: #e6edf3;
+  --pele-muted: #aeb9c6;
+  --pele-line: #c1cad5;
+  --pele-surface: #303947;
+  --pele-surface-alt: #414c5e;
+  --pele-border: #8292a7;
+  --pele-accent: #8bc5ff;
+}
+
+:where(.pele[data-theme="light"]) {
+  --pele-fg: #1f2328;
+  --pele-muted: #59636e;
+  --pele-line: #37474f;
+  --pele-surface: #f6f8fa;
+  --pele-surface-alt: #eaeef2;
+  --pele-border: #9198a1;
+  --pele-accent: #0969da;
+}

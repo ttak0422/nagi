@@ -9,13 +9,17 @@ sealed class SmokeTest(string mode)
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
     readonly MouseCheck mouse = new();
+    readonly HeadingCheck headings = new(enlargedH5: mode == "none");
+    readonly MarkdownCheck markdown = new();
+    readonly InlineCheck inline = new();
+    readonly DiagramCheck diagrams = new(customTheme: mode == "none");
     readonly ZoomCheck zoom = new();
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, mouse {mouse.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -31,6 +35,27 @@ sealed class SmokeTest(string mode)
         }
         else if (frames == -20 && mouse.Advance(g, rpc))
         {
+            frames = -6;
+            headings.Advance(g, rpc);
+        }
+        else if (frames == -6 && headings.Advance(g, rpc))
+        {
+            frames = -15;
+            inline.Advance(g, rpc);
+        }
+        else if (frames == -15 && inline.Advance(g, rpc))
+        {
+            frames = -16;
+            markdown.Advance(g, rpc);
+        }
+        else if (frames == -16 && markdown.Advance(g, rpc))
+        {
+            frames = -14;
+            diagrams.Advance(g, rpc);
+        }
+        else if (frames == -14 && diagrams.Advance(g, rpc))
+        {
+            rpc.Send("nvim_command", "bwipeout!");
             frames = -5;
             zoom.Advance(g, rpc);
         }
@@ -120,6 +145,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, mouse, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, mouse, headings, markdown, diagrams, window zoom, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

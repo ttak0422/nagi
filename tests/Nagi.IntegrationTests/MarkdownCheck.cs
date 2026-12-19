@@ -1,0 +1,63 @@
+using System.Runtime.InteropServices;
+using Nagi.Neovim;
+
+namespace Nagi.IntegrationTests;
+
+sealed class MarkdownCheck
+{
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
+    [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
+
+    enum Step { Start, Table, Edit, Back, Media, Disabled }
+    Step step;
+    public string Status => step.ToString();
+
+    public bool Advance(Grid grid, Rpc rpc)
+    {
+        int Decoration(int row) => grid.Colors(grid[row][0].Style, false).flags >> 8;
+        switch (step)
+        {
+            case Step.Start:
+                step = Step.Table;
+                rpc.Send("nvim_command", """
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| 日 | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] ok','- [ ] todo','','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    """);
+                break;
+            case Step.Table when grid[2][0].Text == "│":
+                foreach (int row in new[] { 2, 4, 5 })
+                    if (grid[row][13].Text != "│" || grid[row][20].Text != "│")
+                        throw new IOException("Table columns do not align");
+                if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[3][0].Text != "─" ||
+                    Decoration(7) != 1 || Decoration(8) != 9 || Decoration(10) != 6 || Decoration(11) != 14 ||
+                    grid[13][0].Text != "▎" || grid[13][2].Text != "T" || grid[16][0].Text != "•" ||
+                    grid[16][2].Text != "☑" || grid[17][2].Text != "☐" || grid[19][0].Text != "─" ||
+                    grid[21][4].Text != "¹")
+                    throw new IOException("Incorrect Markdown block decorations");
+                step = Step.Edit;
+                rpc.Send("nvim_input", "5GI");
+                break;
+            case Step.Edit when grid[2][0].Text == "|" && grid[4][0].Text == "|":
+                step = Step.Back;
+                rpc.Send("nvim_input", "<Esc>");
+                break;
+            case Step.Back when grid[2][0].Text == "│":
+                step = Step.Media;
+                rpc.Send("nvim_command", """
+                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    """);
+                break;
+            case Step.Media when Decoration(1) == 16 && Decoration(3) == 16 && (Decoration(5) == 16 || Decoration(6) == 16):
+                var texture = currentTexture();
+                if (cellPixel(texture, 2, Decoration(5) == 16 ? 5 : 6) != 0xff0000 || headingRowHash(texture, 1) == headingRowHash(texture, 2)
+                    || headingRowHash(texture, 3) == headingRowHash(texture, 2))
+                    throw new IOException("Image or math missing from Metal texture");
+                step = Step.Disabled;
+                rpc.Send("nvim_command", "NagiMarkdown");
+                break;
+            case Step.Disabled when grid[1][0].Text == "$" && grid[5][0].Text == "!":
+                return true;
+        }
+        return false;
+    }
+}

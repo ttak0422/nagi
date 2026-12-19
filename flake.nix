@@ -10,6 +10,30 @@
       system = "aarch64-darwin";
       pkgs = nixpkgs.legacyPackages.${system};
       sdk = pkgs.dotnet-sdk_11;
+      pele = pkgs.runCommand "pele-1.13.0" {
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/pele/-/pele-1.13.0.tgz";
+          hash = "sha256-APh52Gxabs6JfvcOGP0iiplSu6M4oMsSk7NzkA10FL0=";
+        };
+      } ''
+        mkdir -p "$out"
+        tar -xzf "$src" package/dist/pele.global.js package/LICENSE
+        cp package/dist/pele.global.js package/LICENSE "$out/"
+      '';
+      mathjax = pkgs.runCommand "mathjax-3.2.2" {
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz";
+          hash = "sha256-G5wKHETfhk6RVpBVjnKtucxSAzYNrv04UITO07bGTAk=";
+        };
+      } ''
+        mkdir -p "$out"
+        tar -xzf "$src" package/es5/tex-svg.js package/LICENSE
+        cp package/es5/tex-svg.js package/LICENSE "$out/"
+      '';
+      previewEnv = {
+        NAGI_MATHJAX_JS = "${mathjax}/tex-svg.js";
+        NAGI_PELE_JS = "${pele}/pele.global.js";
+      };
       # The SDK supplies ILCompiler and ILLink from its library-packs.
       # Only the application's regular packages come from the NuGet feed.
       appLocks = [ ./src/Nagi/packages.lock.json ];
@@ -79,11 +103,11 @@
         dotnet-runtime = null;
         executables = [ "nagi" ];
       };
-      bundle = neovim: import ./nix/app.nix { inherit pkgs core neovim; };
+      bundle = neovim: import ./nix/app.nix { inherit pkgs core neovim previewEnv; };
     in
     {
       darwinModules.default = import ./nix/darwin.nix { inherit bundle; defaultNeovim = pkgs.neovim; };
-      devShells.${system}.default = pkgs.mkShell {
+      devShells.${system}.default = pkgs.mkShell (previewEnv // {
         RestoreSources = "${feedFor devLocks}";
         RestoreLockedMode = "true";
         packages = [
@@ -91,7 +115,7 @@
           pkgs.neovim
           pkgs.stdenv.cc
         ];
-      };
+      });
       packages.${system} = rec {
         default = nagi;
         nagi = bundle pkgs.neovim;

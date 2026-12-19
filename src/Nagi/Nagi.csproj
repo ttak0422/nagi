@@ -14,12 +14,15 @@
     <InternalsVisibleTo Include="Nagi.Tests" />
     <InternalsVisibleTo Include="Nagi.IntegrationTests" />
     <InternalsVisibleTo Include="Nagi.Benchmarks" />
+    <Content Include="Runtime/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Rendering/Images/Mermaid.css" LogicalName="Mermaid.css" />
+    <EmbeddedResource Include="Rendering/Images/Mermaid.js" LogicalName="Mermaid.js" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />
     <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h" />
     <Content Include="$(IntermediateOutputPath)libMacView.dylib" Link="libMacView.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="MacView" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectFullPath);@(NativeSource);@(NativeHeader)" Outputs="$(IntermediateOutputPath)libMacView.dylib">
-    <Exec Command="clang $(MacViewFlags) -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework QuartzCore -framework CoreText -framework Metal -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
+    <Exec Command="clang $(MacViewFlags) -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework WebKit -framework QuartzCore -framework CoreText -framework Metal -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
   </Target>
   <!-- Nix already selects arm64-apple-darwin. Keep the SDK's deployment minimum. -->
   <Target Name="UseNativeClangTarget" BeforeTargets="LinkNative" Condition="'$(UseNixClangTarget)' == 'true' and '$(RuntimeIdentifier)' == 'osx-arm64'">

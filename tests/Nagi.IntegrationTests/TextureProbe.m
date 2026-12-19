@@ -142,3 +142,32 @@ void pointerEvent(int action, double col, double row) {
         }
     });
 }
+
+// Measure the same label at each level, including both halves of the text.
+int headingWidth(id<MTLTexture> texture, int row) {
+    int w = probeWidth*Scale*35, h = probeHeight*Scale*2;
+    uint32_t pixels[h][w];
+    [texture getBytes:pixels bytesPerRow:w*4
+        fromRegion:MTLRegionMake2D(0,row*h/2,w,h) mipmapLevel:0];
+    int right = 0, halves = 0;
+    for (int y=0; y<h; y++)
+        for (int x=0; x<w; x++)
+            if (pixels[y][x] != pixels[y][w-1]) {
+                right = MAX(right, x);
+                halves |= y < h/2 ? 1 : 2;
+            }
+    return halves == 3 ? right : 0;
+}
+
+// Compare the two row clips independently to detect a stale cursor in either half.
+uint64_t headingRowHash(id<MTLTexture> texture, int row) {
+    int w = MIN(texture.width, probeWidth*Scale*80), h = probeHeight*Scale;
+    uint32_t pixels[h][w];
+    [texture getBytes:pixels bytesPerRow:w*4
+        fromRegion:MTLRegionMake2D(0,row*h,w,h) mipmapLevel:0];
+    uint64_t hash = 14695981039346656037ULL;
+    for (int y=0; y<h; y++)
+        for (int x=0; x<w; x++)
+            hash = (hash ^ pixels[y][x]) * 1099511628211ULL;
+    return hash;
+}

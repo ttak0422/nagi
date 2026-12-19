@@ -5,12 +5,22 @@ using Nagi.Rendering;
 
 namespace Nagi;
 
-static unsafe class Program
+static unsafe partial class Program
 {
     [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback,
         delegate* unmanaged<int, int, int, double, double, void> mouse, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
     [DllImport("MacView")] static extern void trackMouseMoves(int enabled);
+    [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6);
+    [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
+    static partial void configureMermaid(string script, string defaults, string common, string dark, string light);
+
+    static string ReadResource(string name)
+    {
+        using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream(name)!);
+        return reader.ReadToEnd();
+    }
+
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -60,6 +70,17 @@ static unsafe class Program
         catch (Exception ex) { failure = ex; stopView(); }
     }
 
+    [UnmanagedCallersOnly]
+    internal static void PreviewReady(int token, int width, int height)
+    {
+        // The renderer completes on AppKit's thread. Keep pipe writes off it.
+        _ = Task.Run(() =>
+        {
+            try { rpc.Send("nvim_command", $"lua nagi._preview_ready({token},{width},{height})"); }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
+        });
+    }
+
     static int Main(string[] args) => Run(args);
 
     // AppKit owns a single application loop. Run once on the process main thread.
@@ -74,12 +95,17 @@ static unsafe class Program
         try
         {
             var settings = Settings.Load();
+            var mermaid = settings.Markdown.Mermaid;
+            configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
+                mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "");
             var padding = settings.WindowPadding;
+            var scale = settings.HeadingScale;
+            setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
             if (openView(&Input, &Mouse, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
-            using var session = new Rpc(args, grid);
+            using var session = new Rpc(args, grid, settings.CodeColors, settings.RemoteImages);
             rpc = session;
             grid.TrackMouseMoves = enabled => trackMouseMoves(enabled ? 1 : 0);
             grid.ResizeGrid = session.ResizeGrid;

@@ -78,7 +78,7 @@ static unsafe class FrameRenderer
                 int end = first + 1;
                 while (end < grid.Height && grid.Dirty[end]) end++;
                 for (int y = first; y < end; y++)
-                    renderer.Draw(grid, y, grid[y], rootCursor && y == grid.Y ? grid.X : -1);
+                    renderer.Draw(grid, y, grid[y], rootCursor ? grid.X : -1, grid.Y);
                 foreach (var layer in grid.VisibleLayers)
                 {
                     if (!layer.Separate) continue;
@@ -91,8 +91,8 @@ static unsafe class FrameRenderer
                         int to = Math.Min(layer.Height, (int)Math.Ceiling((stop - layer.Top) / layer.Scale));
                         for (int y = from; y < to; y++)
                         {
-                            int x = layer.Id == grid.CursorGrid && y == grid.LocalY ? grid.LocalX : -1;
-                            renderer.Draw(grid, y, layer[y], x);
+                            int x = layer.Id == grid.CursorGrid ? grid.LocalX : -1;
+                            renderer.Draw(grid, y, layer[y], x, grid.LocalY);
                             grid.Graphics.Paint(grid, y, layer[y], virtualOnly: true);
                         }
                     }

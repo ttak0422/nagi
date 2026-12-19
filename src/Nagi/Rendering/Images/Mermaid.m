@@ -1,0 +1,155 @@
+#import <WebKit/WebKit.h>
+#import "Rendering/Canvas.h"
+
+// One offscreen page, created lazily. Only immutable snapshots cross from
+// AppKit to the RPC reader. The Lua side serializes and cancels requests.
+typedef void (*Completion)(int, int, int);
+static WKWebView *page;
+static NSMutableDictionary<NSNumber *, id> *images;
+static int active, previewType;
+static __weak WKWebView *mathPage;
+static Completion complete;
+
+static void finish(int token, NSImage *snapshot) {
+    if (token != active) return;
+    active = 0;
+    CGImageRef image = [snapshot CGImageForProposedRect:NULL context:nil hints:nil];
+    if (image) {
+        @synchronized (images) { images[@(token)] = (__bridge id)image; }
+    }
+    if (!images.count) page = nil;
+    complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
+}
+
+static NSString *renderScript;
+static NSArray<NSString *> *darkStyles, *lightStyles;
+
+void configureMermaid(const char *script, const char *defaults, const char *common,
+                      const char *dark, const char *light) {
+    renderScript = @(script);
+    darkStyles = @[@(defaults), @(common), @(dark)];
+    lightStyles = @[@(defaults), @(common), @(light)];
+}
+
+static void render(int token, NSString *source, BOOL dark, int background) {
+    if (active != token) return;
+    if ((previewType == 1 || previewType == 2) && mathPage != page) {
+        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_MATHJAX_JS"];
+        NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+        if (!script) { finish(token,nil); return; }
+        NSString *config = @"window.MathJax={startup:{typeset:false},svg:{fontCache:'none'},"
+            "tex:{packages:['base','ams','newcommand','noundefined'],maxMacros:500,maxBuffer:8192}};";
+        [page evaluateJavaScript:[config stringByAppendingString:script] completionHandler:^(id result,NSError *error) {
+            if (active != token) return;
+            if (error) { finish(token,nil); return; }
+            mathPage = page;
+            render(token,source,dark,background);
+        }];
+        return;
+    }
+    NSString *bg = [NSString stringWithFormat:@"#%06x", background & 0xffffff];
+    NSDictionary *arguments = @{
+        @"kind": @(previewType), @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
+        @"styles": dark ? darkStyles : lightStyles,
+    };
+    [page callAsyncJavaScript:renderScript arguments:arguments
+        inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+        if (token != active) return;
+        if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
+        NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
+        NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
+        image.size = NSMakeSize(image.size.width/Scale, image.size.height/Scale);
+        finish(token,image);
+    }];
+}
+
+@interface DiagramPage : NSObject <WKNavigationDelegate>
+@property(nonatomic,copy) NSString *source;
+@property(nonatomic) BOOL dark;
+@property(nonatomic) int background;
+@end
+@implementation DiagramPage
+- (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
+    if (view == page && active && self.source) {
+        render(active,self.source,self.dark,self.background);
+        self.source = nil;
+    }
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    if (view != page) return;
+    page = nil;
+    if (active) finish(active,nil);
+}
+@end
+
+void renderPreview(int token, int type, const char *text, int dark, int background, Completion callback) {
+    NSString *source = [NSString stringWithUTF8String:text];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static DiagramPage *delegate;
+        if (active || !source || token <= 0 || (type != 3 && source.length > 32768)) { callback(token,0,0); return; }
+        if (!images) images = [NSMutableDictionary new];
+        if (images.count >= 64) { callback(token,0,0); return; }
+        active = token;
+        previewType = type;
+        complete = callback;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+            if (active != token) return;
+            page = nil;
+            finish(token,nil);
+        });
+        if (page) { render(token,source,dark,background); return; }
+        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PELE_JS"];
+        NSString *bundle = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+        if (!bundle) bundle = @"";
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bundle
+            injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
+        page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,800,640) configuration:config];
+        page.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        delegate = [DiagramPage new];
+        delegate.source = source;
+        delegate.dark = dark;
+        delegate.background = background;
+        page.navigationDelegate = delegate;
+        [page loadHTMLString:@"<!doctype html><meta http-equiv=\"Content-Security-Policy\" "
+            "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><body></body>"
+            baseURL:nil];
+    });
+}
+
+void releasePreview(int token) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @synchronized (images) { [images removeObjectForKey:@(token)]; }
+        if (!images.count && !active) page = nil;
+    });
+}
+
+// A row of the overlay carries an ASCII token, slice number and slice count.
+void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected) {
+    int fields[3] = {0}, field = 0;
+    for (int i=0; i<length; i++) {
+        if (text[i] == ':' && field < 2) { field++; continue; }
+        if (text[i] < '0' || text[i] > '9' || fields[field] > 10000000) return;
+        fields[field] = fields[field]*10 + text[i]-'0';
+    }
+    // Single-row inline content only needs the token, preserving tight spacing.
+    if (field == 0) fields[2] = 1;
+    else if (field != 2 || fields[1] >= fields[2] || fields[2] > 256) return;
+    id snapshot;
+    @synchronized (images) { snapshot = images[@(fields[0])]; }
+    if (!snapshot) return;
+    CGImageRef image = (__bridge CGImageRef)snapshot;
+    CGFloat height = fields[2]*CellH;
+    CGFloat scale = MIN(box.size.width/CGImageGetWidth(image),height/CGImageGetHeight(image));
+    CGFloat w = CGImageGetWidth(image)*scale, h = CGImageGetHeight(image)*scale;
+    CGFloat top = CGRectGetMaxY(box) + fields[1]*CellH;
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx,box);
+    CGContextDrawImage(ctx,CGRectMake(box.origin.x,top-(height+h)/2,w,h),image);
+    if (selected) {
+        CGContextSetRGBFillColor(ctx,0.35,0.68,1,1);
+        CGContextFillRect(ctx,CGRectMake(box.origin.x,box.origin.y,2,CellH));
+    }
+    CGContextRestoreGState(ctx);
+}

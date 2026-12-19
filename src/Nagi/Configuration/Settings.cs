@@ -15,6 +15,55 @@ sealed class ConfigFile
 
     [TomlPropertyName("window_padding")]
     public WindowPadding WindowPadding { get; init; }
+
+    [TomlPropertyName("markdown")]
+    public MarkdownSettings Markdown { get; init; }
+}
+
+readonly record struct MarkdownSettings
+{
+    [TomlPropertyName("remote_images")]
+    public bool? RemoteImages { get; init; }
+
+    [TomlPropertyName("code")]
+    public CodeTheme? Code { get; init; }
+
+    [TomlPropertyName("mermaid")]
+    public MermaidSettings Mermaid { get; init; }
+
+    [TomlPropertyName("heading_scale")]
+    public HeadingScale? HeadingScale { get; init; }
+}
+
+readonly record struct MermaidSettings
+{
+    [TomlPropertyName("css")] public string? Css { get; init; }
+    [TomlPropertyName("dark")] public MermaidTheme Dark { get; init; }
+    [TomlPropertyName("light")] public MermaidTheme Light { get; init; }
+}
+
+readonly record struct MermaidTheme
+{
+    [TomlPropertyName("css")] public string? Css { get; init; }
+}
+
+sealed record HeadingScale
+{
+    public static HeadingScale Default { get; } = new();
+
+    [TomlPropertyName("h1")] public double H1 { get; init; } = 1.45;
+    [TomlPropertyName("h2")] public double H2 { get; init; } = 1.30;
+    [TomlPropertyName("h3")] public double H3 { get; init; } = 1.15;
+    [TomlPropertyName("h4")] public double H4 { get; init; } = 1.05;
+    [TomlPropertyName("h5")] public double H5 { get; init; } = 1.00;
+    [TomlPropertyName("h6")] public double H6 { get; init; } = 1.00;
+
+    internal void Validate()
+    {
+        static bool Valid(double value) => double.IsFinite(value) && value > 0;
+        if (!Valid(H1) || !Valid(H2) || !Valid(H3) || !Valid(H4) || !Valid(H5) || !Valid(H6))
+            throw new FormatException("markdown.heading_scale values must be positive finite numbers");
+    }
 }
 
 readonly record struct WindowPadding
@@ -25,8 +74,12 @@ readonly record struct WindowPadding
     [TomlPropertyName("left")] public int Left { get; init; }
 }
 
-readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding)
+readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown)
 {
+    public string? CodeColors { get; private init; }
+    public bool RemoteImages => Markdown.RemoteImages ?? true;
+    public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
+
     public static Settings Load()
     {
         var root = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
@@ -53,7 +106,9 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding)
             var padding = config?.WindowPadding ?? default;
             if (padding is { Top: < 0 } or { Bottom: < 0 } or { Right: < 0 } or { Left: < 0 })
                 throw new FormatException("window_padding values must be non-negative pixel counts");
-            return new(frame, padding);
+            var markdown = config?.Markdown ?? default;
+            markdown.HeadingScale?.Validate();
+            return new(frame, padding, markdown) { CodeColors = markdown.Code?.ToLua() };
         }
         catch (FileNotFoundException) { return default; }
         catch (DirectoryNotFoundException) { return default; }

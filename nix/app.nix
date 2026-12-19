@@ -1,4 +1,4 @@
-{ pkgs, core, neovim }:
+{ pkgs, core, neovim, previewEnv }:
 let
   nvim = "${neovim}/bin/nvim";
   icon = pkgs.runCommand "Nagi.icns" {
@@ -25,7 +25,7 @@ let
     CFBundleVersion = core.version;
     CFBundleShortVersionString = core.version;
     NSHighResolutionCapable = true;
-    LSEnvironment.NAGI_DEFAULT_NVIM = nvim;
+    LSEnvironment = previewEnv // { NAGI_DEFAULT_NVIM = nvim; };
   });
 in
 pkgs.runCommand "nagi-${core.version}" {
@@ -35,8 +35,11 @@ pkgs.runCommand "nagi-${core.version}" {
 } ''
   app="$out/Applications/Nagi.app/Contents"
   mkdir -p "$app/MacOS" "$app/Resources" "$out/bin"
-  cp ${core}/lib/nagi/* "$app/MacOS/"
+  cp -R ${core}/lib/nagi/* "$app/MacOS/"
   cp ${info} "$app/Info.plist"
   cp ${icon} "$app/Resources/Nagi.icns"
-  makeWrapper "$app/MacOS/nagi" "$out/bin/nagi" --set-default NAGI_DEFAULT_NVIM "${nvim}"
+  makeWrapper "$app/MacOS/nagi" "$out/bin/nagi" \
+    --set NAGI_PELE_JS "${previewEnv.NAGI_PELE_JS}" \
+    --set NAGI_MATHJAX_JS "${previewEnv.NAGI_MATHJAX_JS}" \
+    --set-default NAGI_DEFAULT_NVIM "${nvim}"
 ''
