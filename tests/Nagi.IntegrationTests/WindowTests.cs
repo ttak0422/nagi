@@ -16,7 +16,7 @@ public class WindowTests
             var fallback = temp.CreateSubdirectory(".config/nagi");
             var custom = temp.CreateSubdirectory("custom");
             var config = custom.CreateSubdirectory("nagi");
-            File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """
+            File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """"
                 frame = 'none'
                 [window_padding]
                 top = 3
@@ -25,7 +25,19 @@ public class WindowTests
                 left = 5
                 [markdown.heading_scale]
                 h5 = 1.7
-                """);
+
+                [markdown.mermaid]
+                css = """
+                .pele {
+                  --node: #ff00ff;
+                  --pele-surface: var(--node);
+                }
+                """
+                [markdown.mermaid.dark]
+                css = ".pele { --node: #37546a; }"
+                [markdown.mermaid.light]
+                css = ".pele { --node: #afe1cb; }"
+                """");
             File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
             var start = new ProcessStartInfo("dotnet")
             {

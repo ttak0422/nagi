@@ -22,8 +22,23 @@ sealed class ConfigFile
 
 readonly record struct MarkdownSettings
 {
+    [TomlPropertyName("mermaid")]
+    public MermaidSettings Mermaid { get; init; }
+
     [TomlPropertyName("heading_scale")]
     public HeadingScale? HeadingScale { get; init; }
+}
+
+readonly record struct MermaidSettings
+{
+    [TomlPropertyName("css")] public string? Css { get; init; }
+    [TomlPropertyName("dark")] public MermaidTheme Dark { get; init; }
+    [TomlPropertyName("light")] public MermaidTheme Light { get; init; }
+}
+
+readonly record struct MermaidTheme
+{
+    [TomlPropertyName("css")] public string? Css { get; init; }
 }
 
 sealed record HeadingScale

@@ -76,7 +76,9 @@ static unsafe partial class Program
         try
         {
             var settings = Settings.Load();
-            configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"), "", "", "");
+            var mermaid = settings.Markdown.Mermaid;
+            configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
+                mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "");
             var padding = settings.WindowPadding;
             var scale = settings.HeadingScale;
             setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5);

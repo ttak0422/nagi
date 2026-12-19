@@ -10,7 +10,7 @@ sealed class SmokeTest(string mode)
 
     readonly HeadingCheck headings = new(enlargedH5: mode == "none");
     readonly InlineCheck inline = new();
-    readonly DiagramCheck diagrams = new();
+    readonly DiagramCheck diagrams = new(customCss: mode == "none");
     readonly ZoomCheck zoom = new();
     int frames;
     readonly GraphicsCheck graphicsCheck = new();

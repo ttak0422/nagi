@@ -62,6 +62,19 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task MermaidStylesAreOptionalAndIndependent()
+    {
+        var (settings, errors, _) = Load("[markdown.mermaid.dark]\ncss = '.pele { --pele-line: #abcdff; }'");
+        var diagram = settings.Markdown.Mermaid;
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(diagram.Css).IsNull();
+        await Assert.That(diagram.Light.Css).IsNull();
+        await Assert.That(diagram.Dark.Css).IsEqualTo(".pele { --pele-line: #abcdff; }");
+    }
+
+    [Test]
+    [Arguments("[markdown.mermaid]\ncss = false")]
+    [Arguments("[markdown.mermaid.light]\ncss = 10")]
     [Arguments("[markdown.heading_scale]\nh1 = 0.0")]
     [Arguments("[markdown.heading_scale]\nh2 = -1.0")]
     [Arguments("[markdown.heading_scale]\nh3 = nan")]

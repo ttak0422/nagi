@@ -3,7 +3,7 @@ using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
-sealed class DiagramCheck
+sealed class DiagramCheck(bool customCss)
 {
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
@@ -20,7 +20,9 @@ sealed class DiagramCheck
 
     void CheckSurface(bool dark)
     {
-        int expected = dark ? 0x303947 : 0xf6f8fa;
+        int expected = customCss
+            ? (dark ? 0x37546a : 0xafe1cb)
+            : (dark ? 0x303947 : 0xf6f8fa);
         if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
     }
 
