@@ -144,14 +144,32 @@ function Media:add(kind, source, first, last, col, stop, pixels)
   return item
 end
 
+-- A width attribute follows the image node. Consume only the supported
+-- form so malformed attributes and unrelated text stay visible.
+local function image_width(text, tail)
+  local value, after = tail:match('^{%s*width%s*=%s*(%d+)%s*}()')
+  local pixels = tonumber(value)
+  if pixels and pixels > 0 and pixels <= 2147483647 then
+    return pixels, after - 1
+  end
+  -- Older documents store the width in the image description.
+  pixels = tonumber(text:match('^!%[[^%]]*|(%d+)%]') or text:match('^!%[(%d+)%]'))
+  if pixels and (pixels < 1 or pixels > 2147483647) then pixels = nil end
+  return pixels, 0
+end
+
 function Media:inline(node, text, row, col, last, stop, path)
   local buf = self.view.buf
   local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
-  local standalone = not line:sub(1, col):find('%S')
-    and not api.nvim_buf_get_lines(buf, last, last + 1, false)[1]:sub(stop + 1):find('%S')
+  local ending = row == last and line or api.nvim_buf_get_lines(buf, last, last + 1, false)[1]
+  local pixels
   if node:type() == 'image' then
-    local pixels = tonumber(text:match('^!%[[^%]]*|(%d+)%]') or text:match('^!%[(%d+)%]'))
-    if pixels and (pixels < 1 or pixels > 2147483647) then pixels = nil end
+    local extra
+    pixels, extra = image_width(text, ending:sub(stop + 1))
+    stop = stop + extra
+  end
+  local standalone = not line:sub(1, col):find('%S') and not ending:sub(stop + 1):find('%S')
+  if node:type() == 'image' then
     if not path then
       return
     end

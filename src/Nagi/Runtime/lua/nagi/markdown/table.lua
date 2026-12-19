@@ -55,9 +55,9 @@ return function(view, node, hidden, images)
       local first, stop = pipes[i] + 1, pipes[i + 1]
       local content = line:sub(first + 1, stop)
       local w = width(content)
-      for pos, n in pairs(hidden[row] or {}) do
+      for pos, span in pairs(hidden[row] or {}) do
         if first <= pos and pos < stop then
-          w = w - n
+          w = w - width(line:sub(pos + 1, span.stop)) + span.columns
         end
       end
       if child:type() == 'pipe_table_delimiter_row' then
@@ -119,6 +119,13 @@ return function(view, node, hidden, images)
       if #data.cells == 0 then
         view:replace(row, 0, #data.line, ('─'):rep(total), 'WinSeparator')
       else
+        -- A host can restart highlighting without the preview's inline query.
+        -- Keep the delimiters hidden for exactly the spans measured above.
+        for pos, span in pairs(hidden[row] or {}) do
+          if span.conceal then
+            view:decorate(row, pos, { end_col = span.stop, conceal = span.conceal })
+          end
+        end
         -- Attach both margins to their shared separator so extmark ordering at
         -- an empty cell or at the same byte cannot move a margin across the pipe.
         local height, slice = image_lines(view, data, sizes)

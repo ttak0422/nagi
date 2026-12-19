@@ -25,7 +25,7 @@ local function hidden_widths(buf, tree, hidden, headings)
         headings[r].hidden[c] = { stop, conceal }
       elseif r == e then
         hidden[r] = hidden[r] or {}
-        hidden[r][c] = width(ts.get_node_text(node, buf, { metadata = attrs })) - width(conceal)
+        hidden[r][c] = { stop = stop, columns = width(conceal), conceal = conceal }
       end
     end
   end
@@ -88,7 +88,7 @@ function M.apply(view, state, root, headings, table_rows, media)
     end,
   })
   local images, hidden = {}, {}
-  local function rendered_width(row, col, stop, text, columns)
+  local function rendered_width(row, col, stop, columns)
     -- A preview replaces the whole span, including any concealed punctuation.
     local offsets = hidden[row] or {}
     for pos in pairs(offsets) do
@@ -96,7 +96,7 @@ function M.apply(view, state, root, headings, table_rows, media)
         offsets[pos] = nil
       end
     end
-    offsets[col] = width(text) - columns
+    offsets[col] = { stop = stop, columns = columns }
     hidden[row] = offsets
   end
   state.parser:for_each_tree(function(tree, lang)
@@ -131,7 +131,7 @@ function M.apply(view, state, root, headings, table_rows, media)
             view:replace(row, col, col + n, ' ', 'NagiInlineCode')
             view:replace(row, stop - n, stop, ' ', 'NagiInlineCode')
             if table_rows[row] then
-              rendered_width(row, col, stop, text, width(text) - 2 * n + 2)
+              rendered_width(row, col, stop, width(text) - 2 * n + 2)
             end
           end
         elseif node:type() == 'shortcut_link' then
@@ -145,7 +145,7 @@ function M.apply(view, state, root, headings, table_rows, media)
             end) or '⁽' .. id .. '⁾'
             view:replace(row, col, stop, label, '@markup.link.label')
             if table_rows[row] then
-              rendered_width(row, col, stop, text, width(label))
+              rendered_width(row, col, stop, width(label))
             end
           end
         else
@@ -158,7 +158,7 @@ function M.apply(view, state, root, headings, table_rows, media)
                 images[row] = images[row] or {}
                 images[row][col] = item
               end
-              rendered_width(row, col, stop, text, math.min(item.columns, view.width))
+              rendered_width(row, col, item.stop or stop, math.min(item.columns, view.width))
             end
           end
         end

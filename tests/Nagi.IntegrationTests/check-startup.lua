@@ -168,13 +168,17 @@ local function check_preview()
   api.nvim_buf_set_name(gallery, root .. '/note/test.md')
   api.nvim_set_current_buf(gallery)
   api.nvim_buf_set_lines(gallery, 0, -1, false, {
-    '| ![a](assets/a.png) | ![b](/assets/b.png) |',
+    '| ![a](assets/a.png){width=600} | ![b](/assets/b.png) |',
     '| --- | --- |',
     '| A | B |',
     '',
-    '![missing](assets/b.png)',
+    '![missing|240](assets/b.png)',
     '',
-    '![parent](../assets/a.png)',
+    '![parent](../assets/a.png){width=120}',
+    '',
+    'See ![wave](assets/a.png){width=16} here.',
+    '',
+    '![invalid](assets/a.png){width=0}',
   })
   local items = {}
   preview.enqueue = function(item, ready)
@@ -184,7 +188,7 @@ local function check_preview()
   local started, reason = pcall(vim.cmd.NagiMarkdown)
   preview.enqueue = enqueue
   assert(started, reason)
-  assert(#items == 4)
+  assert(#items == 6)
   table.sort(items, function(a, b)
     return a.first < b.first or (a.first == b.first and a.col < b.col)
   end)
@@ -192,6 +196,11 @@ local function check_preview()
   assert(items[4].source == root .. '/assets/a.png', items[4].source)
   assert(items[1].source == root .. '/note/assets/a.png', items[1].source)
   assert(items[2].source == root .. '/assets/b.png', items[2].source)
+  assert(items[1].pixels == 600 and items[1].stop == #'| ![a](assets/a.png){width=600}')
+  assert(items[3].pixels == 240 and not items[3].inline)
+  assert(items[4].pixels == 120 and not items[4].inline)
+  assert(items[5].pixels == 16 and items[5].stop == #'See ![wave](assets/a.png){width=16}')
+  assert(not items[6].pixels and items[6].stop == #'![invalid](assets/a.png)')
   for i = 1, 2 do
     local item = items[i]
     item.width, item.height = 600, 300 * i

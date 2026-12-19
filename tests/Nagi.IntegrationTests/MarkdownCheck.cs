@@ -11,7 +11,7 @@ sealed class MarkdownCheck
 
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
-    enum Step { Start, Table, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
+    enum Step { Start, Table, Rehighlight, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
     public string Status => step.ToString();
@@ -24,7 +24,7 @@ sealed class MarkdownCheck
             case Step.Start:
                 step = Step.Table;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| 日 | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] ok','- [ ] todo','','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| *日* | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] ok','- [ ] todo','','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Table when grid[2][0].Text == "│":
@@ -37,6 +37,15 @@ sealed class MarkdownCheck
                     grid[16][2].Text != "☑" || grid[17][2].Text != "☐" || grid[19][0].Text != "─" ||
                     grid[21][4].Text != "¹")
                     throw new IOException("Incorrect Markdown block decorations");
+                // A host can restart highlighting without inline conceal rules.
+                step = Step.Rehighlight;
+                rpc.Send("nvim_command", """
+                    lua vim.treesitter.stop(0); vim.treesitter.highlighter.new(vim.treesitter.get_parser(0), {queries={markdown_inline='(emphasis) @markup.italic'}}); vim.api.nvim_win_set_cursor(0,{5,0})
+                    """);
+                break;
+            case Step.Rehighlight when grid.Y == 4:
+                if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[5][20].Text != "│")
+                    throw new IOException("Table exposed formatting after the host replaced the highlighter");
                 step = Step.Edit;
                 rpc.Send("nvim_input", "5GI");
                 break;
