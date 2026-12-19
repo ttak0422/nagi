@@ -11,14 +11,20 @@ sealed class DiagramCheck
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
 
     // The first node has a pale explicit fill and inherits the label color.
-    static bool HasPaleFill()
+    static bool HasFill(int rgb)
     {
-        for (int x = 0; x < 20; x++)
-            if (cellPixel(currentTexture(), x, 3) == 0xe3f2fd) return true;
+        for (int x = 0; x < 40; x++)
+            if (cellPixel(currentTexture(), x, 3) == rgb) return true;
         return false;
     }
 
-    enum Step { Start, Preview, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, File, Restore }
+    void CheckSurface(bool dark)
+    {
+        int expected = dark ? 0x303947 : 0xf6f8fa;
+        if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
+    }
+
+    enum Step { Start, Preview, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, File, Restore }
     Step step;
     ulong original;
     string? token;
@@ -44,21 +50,35 @@ sealed class DiagramCheck
                     """);
                 break;
             case Step.Preview when preview:
+                CheckSurface(dark: true);
                 original = headingRowHash(currentTexture(), 2);
                 if (original == headingRowHash(currentTexture(), 1))
                     throw new IOException("Empty diagram");
-                if (HasPaleFill()) throw new IOException("Explicit fill remained pale on dark background");
+                if (!HasFill(0xe3f2fd)) throw new IOException("Explicit fill missing on dark background");
+                token = grid[1][0].Text;
+                if (cellPixel(currentTexture(), 0, 3) != grid.Background)
+                    throw new IOException("Diagram margin covered the editor background");
+                step = Step.Recolor;
+                rpc.Send("nvim_command", "highlight Normal guibg=#192a3b | doautocmd ColorScheme");
+                break;
+            case Step.Recolor when preview && token != grid[1][0].Text && grid.Background == 0x192a3b:
+                if (cellPixel(currentTexture(), 0, 3) != 0x192a3b || !HasFill(0xe3f2fd))
+                    throw new IOException("Diagram did not follow a same-mode color scheme change");
                 token = grid[1][0].Text;
                 step = Step.PaleLight;
                 rpc.Send("nvim_command", "set background=light");
                 break;
             case Step.PaleLight when preview && token != grid[1][0].Text:
-                if (!HasPaleFill()) throw new IOException("Explicit fill missing on light background");
+                CheckSurface(dark: false);
+                if (!HasFill(0xe3f2fd) || cellPixel(currentTexture(), 0, 3) != grid.Background)
+                    throw new IOException("Incorrect fill or margin on light background");
                 token = grid[1][0].Text;
                 step = Step.PaleDark;
                 rpc.Send("nvim_command", "set background=dark");
                 break;
             case Step.PaleDark when preview && token != grid[1][0].Text:
+                CheckSurface(dark: true);
+                original = headingRowHash(currentTexture(), 2);
                 step = Step.Annotation;
                 rpc.Send("nvim_command", """
                     lua local ns=vim.api.nvim_create_namespace('test.annotation'); vim.api.nvim_buf_set_extmark(0,ns,2,0,{virt_text={{string.rep('x',100),'Comment'}},virt_text_pos='eol',priority=300}); vim.api.nvim_win_set_cursor(0,{1,1})

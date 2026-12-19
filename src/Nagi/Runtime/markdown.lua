@@ -13,7 +13,7 @@ local function pump()
     local item = table.remove(pending, 1)
     if not item.removed then
       active = item
-      vim.rpcnotify(1, 'nagi_mermaid', item.id, item.source, item.dark)
+      vim.rpcnotify(1, 'nagi_mermaid', item.id, item.source, item.dark, item.bg)
       return
     end
   end
@@ -84,9 +84,13 @@ function nagi._diagram_ready(id, width, height)
   pump()
 end
 
+local function normal_bg()
+  return api.nvim_get_hl(0, { name = 'Normal', link = false }).bg or -1
+end
+
 local function update_blocks(buf, state, root, layout)
   local old, blocks = state.blocks, {}
-  state.dark = vim.o.background == 'dark'
+  state.dark, state.bg = vim.o.background == 'dark', normal_bg()
   local editing = buf == api.nvim_get_current_buf() and api.nvim_get_mode().mode:match('^[iR]')
   local cursor = api.nvim_win_get_cursor(0)[1] - 1
   for _, node in state.fences:iter_captures(root, buf) do
@@ -109,11 +113,14 @@ local function update_blocks(buf, state, root, layout)
         local dark = state.dark
         local item
         for i, prev in pairs(old) do
-          if prev.source == source and prev.dark == dark then item, old[i] = prev, nil; break end
+          if prev.source == source and prev.dark == dark and prev.bg == state.bg then
+            item, old[i] = prev, nil
+            break
+          end
         end
         if not item and not (editing and first <= cursor and cursor <= stop) and #source <= 32768 then
           serial = serial + 1
-          item = { buf = buf, id = serial, source = source, dark = dark }
+          item = { buf = buf, id = serial, source = source, dark = dark, bg = state.bg }
           item.columns = 80
           for _, line in ipairs(lines) do
             item.columns = math.max(item.columns, math.min(512, vim.fn.strdisplaywidth(line)))
@@ -310,7 +317,7 @@ end, { desc = 'Toggle Markdown preview for this buffer' })
 
 local function refresh_diagrams()
   for buf, state in pairs(buffers) do
-    if state.dark ~= (vim.o.background == 'dark') and api.nvim_buf_is_loaded(buf) then
+    if (state.dark ~= (vim.o.background == 'dark') or state.bg ~= normal_bg()) and api.nvim_buf_is_loaded(buf) then
       update_blocks(buf, state, state.parser:parse()[1]:root(), false)
     end
   end

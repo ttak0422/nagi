@@ -20,54 +20,43 @@ static void finish(int token, NSImage *snapshot) {
     complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
 }
 
-static void render(int token, NSString *source, BOOL dark) {
+static NSString *renderScript;
+static NSArray<NSString *> *darkStyles, *lightStyles;
+
+void configureMermaid(const char *script, const char *defaults, const char *common,
+                      const char *dark, const char *light) {
+    renderScript = @(script);
+    darkStyles = @[@(defaults), @(common), @(dark)];
+    lightStyles = @[@(defaults), @(common), @(light)];
+}
+
+static void render(int token, NSString *source, BOOL dark, int background) {
     if (active != token) return;
-    // Source is an argument, never interpolated into executable JavaScript.
-    NSString *script =
-        @"document.documentElement.style.colorScheme='only light';"
-         "document.body.style.background=dark?'#202530':'#ffffff';"
-         "document.body.style.color='#1f2328';"
-         "mermaid.initialize({startOnLoad:false,securityLevel:'strict',"
-         "theme:'default',htmlLabels:false,suppressErrorRendering:true});"
-         "document.body.replaceChildren();"
-         "const {svg}=await mermaid.render('diagram',source);"
-         "document.body.innerHTML=svg;"
-         "const el=document.querySelector('svg');"
-         "el.style.display='block';el.style.maxWidth='none';el.style.maxHeight='none';"
-         "await document.fonts.ready;"
-         "const b=el.getBBox();"
-         "if (!(b.width>0 && b.height>0)) throw new Error('Empty diagram');"
-         "const scale=Math.min(1,776/b.width,616/b.height);"
-         "el.setAttribute('viewBox',[b.x,b.y,b.width,b.height].join(' '));"
-         "el.style.overflow='visible';document.body.style.margin='12px';"
-         "const w=Math.ceil(b.width*scale), h=Math.ceil(b.height*scale);"
-         "el.style.width=w+'px';el.style.height=h+'px';"
-         // Transform explicit fills and inherited label colors together.
-         "if(dark) el.style.filter='invert(100%) hue-rotate(180deg) saturate(1.25)';"
-         "return [w+24,h+24];";
-    [page callAsyncJavaScript:script arguments:@{@"source":source,@"dark":@(dark)}
+    NSString *bg = [NSString stringWithFormat:@"#%06x", background & 0xffffff];
+    NSDictionary *arguments = @{
+        @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
+        @"styles": dark ? darkStyles : lightStyles,
+    };
+    [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (token != active) return;
-        if (error || ![result isKindOfClass:NSArray.class] || [result count] != 2) {
-            finish(token,nil);
-            return;
-        }
-        WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
-        config.rect = CGRectMake(0,0,[result[0] doubleValue],[result[1] doubleValue]);
-        [page takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *failure) {
-            finish(token, failure ? nil : image);
-        }];
+        if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
+        NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
+        NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
+        image.size = NSMakeSize(image.size.width/Scale, image.size.height/Scale);
+        finish(token,image);
     }];
 }
 
 @interface DiagramPage : NSObject <WKNavigationDelegate>
 @property(nonatomic,copy) NSString *source;
 @property(nonatomic) BOOL dark;
+@property(nonatomic) int background;
 @end
 @implementation DiagramPage
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     if (view == page && active && self.source) {
-        render(active,self.source,self.dark);
+        render(active,self.source,self.dark,self.background);
         self.source = nil;
     }
 }
@@ -78,7 +67,7 @@ static void render(int token, NSString *source, BOOL dark) {
 }
 @end
 
-void renderMermaid(int token, const char *text, int dark, Completion callback) {
+void renderMermaid(int token, const char *text, int dark, int background, Completion callback) {
     NSString *source = [NSString stringWithUTF8String:text];
     dispatch_async(dispatch_get_main_queue(), ^{
         static DiagramPage *delegate;
@@ -92,8 +81,8 @@ void renderMermaid(int token, const char *text, int dark, Completion callback) {
             page = nil;
             finish(token,nil);
         });
-        if (page) { render(token,source,dark); return; }
-        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_MERMAID_JS"];
+        if (page) { render(token,source,dark,background); return; }
+        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PELE_JS"];
         NSString *bundle = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
         if (!bundle) { finish(token,nil); return; }
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
@@ -105,6 +94,7 @@ void renderMermaid(int token, const char *text, int dark, Completion callback) {
         delegate = [DiagramPage new];
         delegate.source = source;
         delegate.dark = dark;
+        delegate.background = background;
         page.navigationDelegate = delegate;
         [page loadHTMLString:@"<!doctype html><meta http-equiv=\"Content-Security-Policy\" "
             "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><body></body>"

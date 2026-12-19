@@ -151,7 +151,7 @@ sealed class Rpc : IDisposable
     }
 
     [DllImport("MacView")] static extern unsafe void renderMermaid(int token,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, delegate* unmanaged<int, int, int, void> completed);
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, int background, delegate* unmanaged<int, int, int, void> completed);
     [DllImport("MacView")] static extern void releaseMermaid(int token);
 
     unsafe void Decode(ReadOnlySpan<byte> frame)
@@ -165,10 +165,12 @@ sealed class Rpc : IDisposable
                 switch (r.ReadString())
                 {
                     case "redraw": grid.Redraw(ref r); break;
-                    case "nagi_mermaid" when r.ReadArrayHeader() == 3:
+                    case "nagi_mermaid" when r.ReadArrayHeader() == 4:
                         int token = r.ReadInt32();
                         string source = r.ReadString() ?? "";
-                        renderMermaid(token, source, r.ReadBoolean() ? 1 : 0, &Program.DiagramReady);
+                        int dark = r.ReadBoolean() ? 1 : 0;
+                        int background = r.ReadInt32();
+                        renderMermaid(token, source, dark, background < 0 ? grid.Background : background, &Program.DiagramReady);
                         break;
                     case "nagi_mermaid_release" when r.ReadArrayHeader() == 1:
                         releaseMermaid(r.ReadInt32());

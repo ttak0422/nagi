@@ -5,11 +5,20 @@ using Nagi.Rendering;
 
 namespace Nagi;
 
-static unsafe class Program
+static unsafe partial class Program
 {
     [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
     [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5);
+    [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
+    static partial void configureMermaid(string script, string defaults, string common, string dark, string light);
+
+    static string ReadResource(string name)
+    {
+        using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream(name)!);
+        return reader.ReadToEnd();
+    }
+
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -67,6 +76,7 @@ static unsafe class Program
         try
         {
             var settings = Settings.Load();
+            configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"), "", "", "");
             var padding = settings.WindowPadding;
             var scale = settings.HeadingScale;
             setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5);

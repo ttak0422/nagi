@@ -13,6 +13,8 @@
     <InternalsVisibleTo Include="Nagi.Benchmarks" />
     <EmbeddedResource Include="Runtime/code.lua" LogicalName="code.lua" />
     <EmbeddedResource Include="Runtime/markdown.lua" LogicalName="markdown.lua" />
+    <EmbeddedResource Include="Rendering/Images/Mermaid.css" LogicalName="Mermaid.css" />
+    <EmbeddedResource Include="Rendering/Images/Mermaid.js" LogicalName="Mermaid.js" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />
     <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h" />
     <Content Include="$(IntermediateOutputPath)libMacView.dylib" Link="libMacView.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
