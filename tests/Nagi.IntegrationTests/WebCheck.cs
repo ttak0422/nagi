@@ -20,6 +20,9 @@ sealed class WebCheck(bool persistent)
         rpc.Send("nvim_command", """
             lua local api = vim.api
             local buffers, windows = api.nvim_list_bufs(), api.nvim_list_wins()
+            -- RPC errors must return to the caller and leave the next frame readable.
+            assert(not pcall(vim.rpcrequest, 1, 'nagi_unknown', { nested = { 1, 2 } }))
+            assert(not pcall(vim.rpcrequest, 1, 'nagi_web_open', 'missing buffer ID'))
             for _, url in ipairs({'javascript:alert(1)', 'https://example.org:bad', 'https://[invalid'}) do
               assert(not pcall(nagi.web.open, url))
               assert(vim.deep_equal(buffers, api.nvim_list_bufs()) and vim.deep_equal(windows, api.nvim_list_wins()))

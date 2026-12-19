@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using MessagePack;
 
 namespace Nagi.Neovim;
@@ -8,15 +7,14 @@ sealed class Rpc : IDisposable
 {
     readonly Process process;
     readonly Grid grid;
+    readonly UiEvents events;
     int sequence;
     readonly Lock writeLock = new();
-
-    readonly bool remoteImages;
 
     public Rpc(string[] args, Grid grid, string? codeColors, bool remoteImages, bool autoMarkdown)
     {
         this.grid = grid;
-        this.remoteImages = remoteImages;
+        events = new(grid, remoteImages);
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
@@ -25,47 +23,12 @@ sealed class Rpc : IDisposable
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
         };
-        start.ArgumentList.Add("--embed");
-        start.ArgumentList.Add("--cmd");
-        // The embedded editor uses channel 1 for its parent over stdio.
-        start.ArgumentList.Add("""
-            lua vim.g.nagi = true
-            local sizes = {}
-            local function window(win)
-              if win == 0 then return vim.api.nvim_get_current_win() end
-              assert(type(win) == "number" and win % 1 == 0 and vim.api.nvim_win_is_valid(win),
-                "expected a valid window ID or 0")
-              return win
-            end
-            _G.nagi = {}
-            function nagi._window_scale(win, base)
-              return (sizes[win] or base) / base
-            end
-            function nagi.get_font_size(win)
-              return sizes[window(win)] or tonumber(vim.o.guifont:match("^[^,]-:h([%d.]+)")) or 16
-            end
-            function nagi.set_font_size(win, size)
-              win = window(win)
-              assert(size == nil or (type(size) == "number" and size >= 1 and size <= 128),
-                "font size must be between 1 and 128 points or nil")
-              if sizes[win] == size then return end
-              vim.rpcnotify(1, "nagi_set_font_size", win, size or vim.NIL)
-              sizes[win] = size
-              nagi._refresh_metrics(win)
-            end
-            vim.api.nvim_create_autocmd("WinClosed", { callback = function(ev)
-              local win = tonumber(ev.match)
-              if sizes[win] then
-                sizes[win] = nil
-                vim.rpcnotify(1, "nagi_window_closed", win)
-              end
-            end })
-            """);
         start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
+        start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
-        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); require('nagi.tag'); nagi.web = require('nagi.web'); "
-            + $"require('nagi.markdown').setup({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
+        start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
+            + $"require('nagi.bootstrap')({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }
@@ -193,91 +156,32 @@ sealed class Rpc : IDisposable
         if (!process.WaitForExit(2000) || process.ExitCode != 0) throw new IOException("Neovim exited abnormally");
     }
 
-    [DllImport("MacView")] static extern unsafe void renderPreview(int token, int type,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int dark, int background, int limit, delegate* unmanaged<int, int, int, void> completed);
-    [DllImport("MacView")] static extern void releasePreview(int token);
-
-    async Task LoadImage(int token, string path, int limit)
-    {
-        var data = await MarkdownImage.Load(path, remoteImages);
-        if (data is null)
-        {
-            try { Send("nvim_command", $"lua nagi._preview_ready({token},0,0)"); }
-            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
-            return;
-        }
-        unsafe { renderPreview(token, 3, data, 0, 0, limit, &Program.PreviewReady); }
-    }
-
     // Reply before the caller creates a split. Never wait for the AppKit event loop or a page load.
     void Request(ref MessagePackReader r)
     {
         int id = r.ReadInt32();
-        string? method = r.ReadString();
-        bool supported = method == "nagi_web_open" && r.NextMessagePackType == MessagePackType.Array &&
-            r.ReadArrayHeader() == 2 && r.NextMessagePackType == MessagePackType.Integer;
-        int buffer = supported ? r.ReadInt32() : 0;
-        bool accepted = supported && r.NextMessagePackType == MessagePackType.String &&
-            grid.Web.TryOpen(buffer, r.ReadString()!);
+        bool? accepted = events.Request(ref r);
         lock (writeLock)
         {
             using var w = new MessagePackWriter();
             w.WriteArrayHeader(4);
             w.WriteInt32(1);
             w.WriteInt32(id);
-            if (supported) w.WriteNil();
+            if (accepted.HasValue) w.WriteNil();
             else w.WriteString("Unsupported UI request");
-            w.WriteBoolean(accepted);
+            w.WriteBoolean(accepted.GetValueOrDefault());
             w.WriteTo(process.StandardInput.BaseStream);
         }
     }
 
-    unsafe void Decode(ReadOnlySpan<byte> frame)
+    void Decode(ReadOnlySpan<byte> frame)
     {
         var r = new MessagePackReader(frame);
         try
         {
             int size = r.ReadArrayHeader(), kind = r.ReadInt32();
             if (kind == 0 && size == 4) Request(ref r);
-            else if (kind == 2 && size == 3)
-            {
-                switch (r.ReadString())
-                {
-                    case "redraw": grid.Redraw(ref r); break;
-                    case "nagi_web_window" when r.ReadArrayHeader() == 3:
-                        grid.Web.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
-                        break;
-                    case "nagi_web_reload" when r.ReadArrayHeader() == 1:
-                        grid.Web.Reload(r.ReadInt32());
-                        break;
-                    case "nagi_web_close" when r.ReadArrayHeader() == 1:
-                        grid.Web.Close(r.ReadInt32());
-                        break;
-                    case "nagi_preview" when r.ReadArrayHeader() == 6:
-                        int token = r.ReadInt32();
-                        string source = r.ReadString() ?? "";
-                        int dark = r.ReadBoolean() ? 1 : 0;
-                        int background = r.ReadInt32();
-                        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
-                        int limit = r.ReadInt32();
-                        if (type == 3) _ = Task.Run(() => LoadImage(token, source, limit));
-                        else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, 0, &Program.PreviewReady);
-                        break;
-                    case "nagi_preview_release" when r.ReadArrayHeader() == 1:
-                        releasePreview(r.ReadInt32());
-                        break;
-                    case "nagi_window_closed" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 1:
-                        if (r.NextMessagePackType == MessagePackType.Integer) grid.ForgetWindow(r.ReadInt32());
-                        break;
-                    case "nagi_set_font_size" when r.NextMessagePackType == MessagePackType.Array && r.ReadArrayHeader() == 2:
-                        if (r.NextMessagePackType != MessagePackType.Integer) break;
-                        int window = r.ReadInt32();
-                        if (r.TryReadNil()) grid.SetFontSize(window, null);
-                        else if (r.NextMessagePackType is MessagePackType.Float or MessagePackType.Integer)
-                            grid.SetFontSize(window, r.ReadDouble());
-                        break;
-                }
-            }
+            else if (kind == 2 && size == 3) events.Notify(ref r);
             else if (kind == 1 && size == 4)
             {
                 int id = r.ReadInt32();

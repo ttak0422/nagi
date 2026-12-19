@@ -74,11 +74,13 @@ static unsafe partial class Program
     internal static void PreviewReady(int token, int width, int height)
     {
         // The renderer completes on AppKit's thread. Keep pipe writes off it.
-        _ = Task.Run(() =>
-        {
-            try { rpc.Send("nvim_command", $"lua nagi._preview_ready({token},{width},{height})"); }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
-        });
+        _ = Task.Run(() => SendPreviewReady(token, width, height));
+    }
+
+    internal static void SendPreviewReady(int token, int width, int height)
+    {
+        try { rpc.Send("nvim_command", $"lua nagi._preview_ready({token},{width},{height})"); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
     }
 
     [UnmanagedCallersOnly]
