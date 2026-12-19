@@ -6,7 +6,8 @@
 typedef void (*Completion)(int, int, int);
 static WKWebView *page;
 static NSMutableDictionary<NSNumber *, id> *images;
-static int active;
+static int active, previewType;
+static __weak WKWebView *mathPage;
 static Completion complete;
 
 static void finish(int token, NSImage *snapshot) {
@@ -32,9 +33,23 @@ void configureMermaid(const char *script, const char *defaults, const char *comm
 
 static void render(int token, NSString *source, BOOL dark, int background) {
     if (active != token) return;
+    if ((previewType == 1 || previewType == 2) && mathPage != page) {
+        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_MATHJAX_JS"];
+        NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+        if (!script) { finish(token,nil); return; }
+        NSString *config = @"window.MathJax={startup:{typeset:false},svg:{fontCache:'none'},"
+            "tex:{packages:['base','ams','newcommand','noundefined'],maxMacros:500,maxBuffer:8192}};";
+        [page evaluateJavaScript:[config stringByAppendingString:script] completionHandler:^(id result,NSError *error) {
+            if (active != token) return;
+            if (error) { finish(token,nil); return; }
+            mathPage = page;
+            render(token,source,dark,background);
+        }];
+        return;
+    }
     NSString *bg = [NSString stringWithFormat:@"#%06x", background & 0xffffff];
     NSDictionary *arguments = @{
-        @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
+        @"kind": @(previewType), @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
         @"styles": dark ? darkStyles : lightStyles,
     };
     [page callAsyncJavaScript:renderScript arguments:arguments
@@ -67,14 +82,15 @@ static void render(int token, NSString *source, BOOL dark, int background) {
 }
 @end
 
-void renderMermaid(int token, const char *text, int dark, int background, Completion callback) {
+void renderPreview(int token, int type, const char *text, int dark, int background, Completion callback) {
     NSString *source = [NSString stringWithUTF8String:text];
     dispatch_async(dispatch_get_main_queue(), ^{
         static DiagramPage *delegate;
-        if (active || !source || token <= 0 || source.length > 32768) { callback(token,0,0); return; }
+        if (active || !source || token <= 0 || (type != 3 && source.length > 32768)) { callback(token,0,0); return; }
         if (!images) images = [NSMutableDictionary new];
-        if (images.count >= 16) { callback(token,0,0); return; }
+        if (images.count >= 64) { callback(token,0,0); return; }
         active = token;
+        previewType = type;
         complete = callback;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
             if (active != token) return;
@@ -84,7 +100,7 @@ void renderMermaid(int token, const char *text, int dark, int background, Comple
         if (page) { render(token,source,dark,background); return; }
         NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PELE_JS"];
         NSString *bundle = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
-        if (!bundle) { finish(token,nil); return; }
+        if (!bundle) bundle = @"";
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bundle
@@ -102,7 +118,7 @@ void renderMermaid(int token, const char *text, int dark, int background, Comple
     });
 }
 
-void releaseMermaid(int token) {
+void releasePreview(int token) {
     dispatch_async(dispatch_get_main_queue(), ^{
         @synchronized (images) { [images removeObjectForKey:@(token)]; }
         if (!images.count && !active) page = nil;
@@ -110,14 +126,16 @@ void releaseMermaid(int token) {
 }
 
 // A row of the overlay carries an ASCII token, slice number and slice count.
-void drawMermaid(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected) {
+void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, BOOL selected) {
     int fields[3] = {0}, field = 0;
     for (int i=0; i<length; i++) {
         if (text[i] == ':' && field < 2) { field++; continue; }
         if (text[i] < '0' || text[i] > '9' || fields[field] > 10000000) return;
         fields[field] = fields[field]*10 + text[i]-'0';
     }
-    if (field != 2 || fields[1] >= fields[2] || fields[2] > 256) return;
+    // Single-row inline content only needs the token, preserving tight spacing.
+    if (field == 0) fields[2] = 1;
+    else if (field != 2 || fields[1] >= fields[2] || fields[2] > 256) return;
     id snapshot;
     @synchronized (images) { snapshot = images[@(fields[0])]; }
     if (!snapshot) return;

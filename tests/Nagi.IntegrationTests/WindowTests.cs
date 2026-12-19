@@ -13,6 +13,11 @@ public class WindowTests
         var temp = Directory.CreateTempSubdirectory("nagi-frame-");
         try
         {
+            File.WriteAllText(Path.Combine(temp.FullName, "sample.svg"), """
+                <svg xmlns="http://www.w3.org/2000/svg" width="120" height="32">
+                  <rect width="120" height="32" fill="red"/>
+                </svg>
+                """);
             var fallback = temp.CreateSubdirectory(".config/nagi");
             var custom = temp.CreateSubdirectory("custom");
             var config = custom.CreateSubdirectory("nagi");

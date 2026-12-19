@@ -49,8 +49,16 @@ public class SettingsTests
     {
         var (settings, errors, _) = Load(text);
         var s = settings.HeadingScale;
-        await Assert.That((s.H1, s.H2, s.H3, s.H4, s.H5)).IsEqualTo((1.45, 1.30, 1.15, 1.05, 1.00));
+        await Assert.That((s.H1, s.H2, s.H3, s.H4, s.H5, s.H6)).IsEqualTo((1.45, 1.30, 1.15, 1.05, 1.00, 1.00));
         await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
+    public async Task RemoteImagesDefaultToAutomatic()
+    {
+        await Assert.That(Load(null).Value.RemoteImages).IsTrue();
+        await Assert.That(Load("[markdown]\nremote_images = false").Value.RemoteImages).IsFalse();
+        await Assert.That(Load("[markdown]\nremote_images = true").Value.RemoteImages).IsTrue();
     }
 
     [Test]
@@ -104,6 +112,7 @@ public class SettingsTests
     [Arguments("[markdown.heading_scale]\nh2 = -1.0")]
     [Arguments("[markdown.heading_scale]\nh3 = nan")]
     [Arguments("[markdown.heading_scale]\nh4 = inf")]
+    [Arguments("[markdown.heading_scale]\nh6 = 0.0")]
     [Arguments("[markdown.heading_scale]\nh5 = '1.2'")]
     [Arguments("[window_padding]\nleft = -1")]
     [Arguments("[window_padding]\nleft = '5'")]

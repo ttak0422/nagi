@@ -55,7 +55,7 @@ sealed class RowRenderer
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
             int decoration = dst.Flags >> 8;
-            int target = decoration is >= 9 and <= 13 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
+            int target = decoration is >= 9 and <= 14 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
             if (decoration != 0)
             {
                 int start = x, offset = used;

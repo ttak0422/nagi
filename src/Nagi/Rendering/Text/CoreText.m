@@ -75,14 +75,15 @@ typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
 enum { Block = 0, Vertical = 1, Horizontal = 2 };
 
 // Initialized once before the first frame. Index by the Markdown heading level.
-static CGFloat headingScales[6];
+static CGFloat headingScales[7];
 
-void setHeadingScales(double h1, double h2, double h3, double h4, double h5) {
+void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6) {
     headingScales[1] = h1;
     headingScales[2] = h2;
     headingScales[3] = h3;
     headingScales[4] = h4;
     headingScales[5] = h5;
+    headingScales[6] = h6;
 }
 
 // Render the same shaped line through two adjacent row clips. Each half can
@@ -164,7 +165,7 @@ static CGRect cursorRect(CGRect box, const DrawCursor *cursor) {
     return box;
 }
 
-void drawMermaid(CGContextRef, CGRect, const unichar *, int, BOOL);
+void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL);
 
 void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const DrawCursor *cursor) {
     Canvas target = currentCanvas();
@@ -186,7 +187,7 @@ void drawRow(int y, const DrawCell *cells, int count, const unichar *text, const
         if (!selected && !c.length && !(c.flags & (4 | 8))) continue;
         if (c.fg != previous) { color(canvas, c.fg); previous = c.fg; }
         if ((c.flags >> 8) && c.length) {
-            if ((c.flags >> 8) == 16) drawMermaid(canvas,box,text,c.length,selected);
+            if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected);
             else drawHeading(canvas,box,c,text,selected ? cursor : NULL);
             text += c.length;
             continue;

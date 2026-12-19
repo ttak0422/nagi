@@ -9,7 +9,7 @@ static unsafe partial class Program
 {
     [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
-    [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5);
+    [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6);
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
     static partial void configureMermaid(string script, string defaults, string common, string dark, string light);
 
@@ -53,12 +53,12 @@ static unsafe partial class Program
     }
 
     [UnmanagedCallersOnly]
-    internal static void DiagramReady(int token, int width, int height)
+    internal static void PreviewReady(int token, int width, int height)
     {
         // The renderer completes on AppKit's thread. Keep pipe writes off it.
         _ = Task.Run(() =>
         {
-            try { rpc.Send("nvim_command", $"lua nagi._diagram_ready({token},{width},{height})"); }
+            try { rpc.Send("nvim_command", $"lua nagi._preview_ready({token},{width},{height})"); }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
         });
     }
@@ -81,12 +81,12 @@ static unsafe partial class Program
                 mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "");
             var padding = settings.WindowPadding;
             var scale = settings.HeadingScale;
-            setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5);
+            setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
             if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
-            using var session = new Rpc(args, grid, settings.CodeColors);
+            using var session = new Rpc(args, grid, settings.CodeColors, settings.RemoteImages);
             rpc = session;
             grid.ResizeGrid = session.ResizeGrid;
             grid.Graphics.Reply = value => rpc.Send("nvim_ui_term_event", value);

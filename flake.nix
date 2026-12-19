@@ -20,6 +20,16 @@
         tar -xzf "$src" package/dist/pele.global.js package/LICENSE
         cp package/dist/pele.global.js package/LICENSE "$out/"
       '';
+      mathjax = pkgs.runCommand "mathjax-3.2.2" {
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz";
+          hash = "sha256-G5wKHETfhk6RVpBVjnKtucxSAzYNrv04UITO07bGTAk=";
+        };
+      } ''
+        mkdir -p "$out"
+        tar -xzf "$src" package/es5/tex-svg.js package/LICENSE
+        cp package/es5/tex-svg.js package/LICENSE "$out/"
+      '';
       appLocks = [ ./src/Nagi/packages.lock.json ];
       devLocks = appLocks ++ [
         ./tests/Nagi.Tests/packages.lock.json
@@ -42,6 +52,7 @@
     {
       devShells.${system}.default = pkgs.mkShell {
         RestoreSources = "${feedFor devLocks}";
+        NAGI_MATHJAX_JS = "${mathjax}/tex-svg.js";
         NAGI_PELE_JS = "${pele}/pele.global.js";
         RestoreLockedMode = "true";
         packages = [
@@ -57,6 +68,9 @@
           meta.mainProgram = "nagi";
           nativeBuildInputs = [ pkgs.stdenv.cc ];
           makeWrapperArgs = [
+            "--set"
+            "NAGI_MATHJAX_JS"
+            "${mathjax}/tex-svg.js"
             "--set"
             "NAGI_PELE_JS"
             "${pele}/pele.global.js"

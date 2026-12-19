@@ -29,7 +29,7 @@ sealed class DiagramCheck(bool customTheme)
     enum Step { Start, Preview, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, File, Restore }
     Step step;
     ulong original;
-    string? token;
+    int token;
     public string Status => step.ToString();
 
     static void CheckCode(Grid grid, int row, int keyword, int literal, int bg, int offset = 0)
@@ -47,6 +47,13 @@ sealed class DiagramCheck(bool customTheme)
         const int lightKeyword = 0xab87de;
         const int lightString = 0x137455;
         bool preview = grid.Colors(grid[1][0].Style, false).flags >> 8 == 16;
+        int currentToken = 0;
+        if (preview)
+            foreach (var cell in grid[1])
+            {
+                if (cell.Text is not [>= '0' and <= '9']) break;
+                currentToken = currentToken * 10 + cell.Text[0] - '0';
+            }
         switch (step)
         {
             case Step.Start:
@@ -61,28 +68,28 @@ sealed class DiagramCheck(bool customTheme)
                 if (original == headingRowHash(currentTexture(), 1))
                     throw new IOException("Empty diagram");
                 if (!HasFill(0xe3f2fd)) throw new IOException("Explicit fill missing on dark background");
-                token = grid[1][0].Text;
+                token = currentToken;
                 if (cellPixel(currentTexture(), 0, 3) != grid.Background)
                     throw new IOException("Diagram margin covered the editor background");
                 step = Step.Recolor;
                 rpc.Send("nvim_command", "highlight Normal guibg=#192a3b | doautocmd ColorScheme");
                 break;
-            case Step.Recolor when preview && token != grid[1][0].Text && grid.Background == 0x192a3b:
+            case Step.Recolor when preview && token != currentToken && grid.Background == 0x192a3b:
                 if (cellPixel(currentTexture(), 0, 3) != 0x192a3b || !HasFill(0xe3f2fd))
                     throw new IOException("Diagram did not follow a same-mode color scheme change");
-                token = grid[1][0].Text;
+                token = currentToken;
                 step = Step.PaleLight;
                 rpc.Send("nvim_command", "set background=light");
                 break;
-            case Step.PaleLight when preview && token != grid[1][0].Text:
+            case Step.PaleLight when preview && token != currentToken:
                 CheckSurface(dark: false);
                 if (!HasFill(0xe3f2fd) || cellPixel(currentTexture(), 0, 3) != grid.Background)
                     throw new IOException("Incorrect fill or margin on light background");
-                token = grid[1][0].Text;
+                token = currentToken;
                 step = Step.PaleDark;
                 rpc.Send("nvim_command", "set background=dark");
                 break;
-            case Step.PaleDark when preview && token != grid[1][0].Text:
+            case Step.PaleDark when preview && token != currentToken:
                 CheckSurface(dark: true);
                 original = headingRowHash(currentTexture(), 2);
                 step = Step.Annotation;
@@ -121,18 +128,18 @@ sealed class DiagramCheck(bool customTheme)
                 while (tail <= 18 && grid[tail][0].Text != "t") tail++;
                 if (tail > 18) throw new IOException("Excess whitespace around sequence diagram");
                 original = headingRowHash(currentTexture(), 2);
-                token = grid[1][0].Text;
+                token = currentToken;
                 step = Step.LightDiagram;
                 rpc.Send("nvim_command", "set background=light");
                 break;
-            case Step.LightDiagram when preview && token != grid[1][0].Text:
+            case Step.LightDiagram when preview && token != currentToken:
                 if (headingRowHash(currentTexture(), 2) == original)
                     throw new IOException("Diagram did not switch to the light theme");
-                token = grid[1][0].Text;
+                token = currentToken;
                 step = Step.DarkDiagram;
                 rpc.Send("nvim_command", "set background=dark");
                 break;
-            case Step.DarkDiagram when preview && token != grid[1][0].Text:
+            case Step.DarkDiagram when preview && token != currentToken:
                 if (headingRowHash(currentTexture(), 2) != original)
                     throw new IOException("Diagram did not restore the dark theme");
                 rpc.Send("nvim_command", "NagiMarkdown");

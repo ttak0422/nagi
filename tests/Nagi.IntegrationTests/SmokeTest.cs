@@ -9,6 +9,7 @@ sealed class SmokeTest(string mode)
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
     readonly HeadingCheck headings = new(enlargedH5: mode == "none");
+    readonly MarkdownCheck markdown = new();
     readonly InlineCheck inline = new();
     readonly DiagramCheck diagrams = new(customTheme: mode == "none");
     readonly ZoomCheck zoom = new();
@@ -17,7 +18,7 @@ sealed class SmokeTest(string mode)
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, headings {headings.Status}, inline {inline.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -37,6 +38,11 @@ sealed class SmokeTest(string mode)
             inline.Advance(g, rpc);
         }
         else if (frames == -15 && inline.Advance(g, rpc))
+        {
+            frames = -16;
+            markdown.Advance(g, rpc);
+        }
+        else if (frames == -16 && markdown.Advance(g, rpc))
         {
             frames = -14;
             diagrams.Advance(g, rpc);

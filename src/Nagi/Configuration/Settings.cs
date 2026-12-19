@@ -22,6 +22,9 @@ sealed class ConfigFile
 
 readonly record struct MarkdownSettings
 {
+    [TomlPropertyName("remote_images")]
+    public bool? RemoteImages { get; init; }
+
     [TomlPropertyName("code")]
     public CodeTheme? Code { get; init; }
 
@@ -53,11 +56,12 @@ sealed record HeadingScale
     [TomlPropertyName("h3")] public double H3 { get; init; } = 1.15;
     [TomlPropertyName("h4")] public double H4 { get; init; } = 1.05;
     [TomlPropertyName("h5")] public double H5 { get; init; } = 1.00;
+    [TomlPropertyName("h6")] public double H6 { get; init; } = 1.00;
 
     internal void Validate()
     {
         static bool Valid(double value) => double.IsFinite(value) && value > 0;
-        if (!Valid(H1) || !Valid(H2) || !Valid(H3) || !Valid(H4) || !Valid(H5))
+        if (!Valid(H1) || !Valid(H2) || !Valid(H3) || !Valid(H4) || !Valid(H5) || !Valid(H6))
             throw new FormatException("markdown.heading_scale values must be positive finite numbers");
     }
 }
@@ -73,6 +77,7 @@ readonly record struct WindowPadding
 readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown)
 {
     public string? CodeColors { get; private init; }
+    public bool RemoteImages => Markdown.RemoteImages ?? true;
     public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
 
     public static Settings Load()

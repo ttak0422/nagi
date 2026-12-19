@@ -134,7 +134,7 @@ sealed partial class Grid
         if (windows.TryGetValue(CursorGrid, out var layer))
         {
             bool heading = (uint)LocalY < layer.Height && (uint)LocalX < layer.Width &&
-                styles.TryGetValue(layer[LocalY][LocalX].Style, out var style) && style.Decoration is >= 1 and <= 5;
+                styles.TryGetValue(layer[LocalY][LocalX].Style, out var style) && style.Decoration is >= 1 and <= 6;
             layer.Damage(Dirty, LocalY, LocalY + (heading ? 2 : 1));
         }
     }

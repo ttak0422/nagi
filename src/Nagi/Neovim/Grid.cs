@@ -202,8 +202,8 @@ sealed partial class Grid(Action<Grid> present)
             {
                 if (r.ReadString() != "hi_name") { r.Skip(); continue; }
                 var name = r.ReadString().AsSpan();
-                if (name.SequenceEqual("NagiMermaid")) heading = 16;
-                if (name is not [.. var prefix, >= '1' and <= '5']) continue;
+                if (name.SequenceEqual("NagiPreview")) heading = 16;
+                if (name is not [.. var prefix, >= '1' and <= '6']) continue;
                 int level = name[^1] - '0';
                 if (prefix.SequenceEqual("NagiHeadingTop")) heading = level;
                 if (prefix.SequenceEqual("NagiHeadingBottom")) heading = 8 + level;

@@ -18,3 +18,7 @@ sequenceDiagram
     E->>R: Markdown
     R-->>E: Preview
 ```
+
+```lua:hello
+print("test")
+```
