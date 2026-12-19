@@ -14,8 +14,8 @@ public class WindowTests
         try
         {
             File.WriteAllText(Path.Combine(temp.FullName, "sample.svg"), """
-                <svg xmlns="http://www.w3.org/2000/svg" width="120" height="32">
-                  <rect width="120" height="32" fill="red"/>
+                <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+                  <rect width="120" height="120" fill="red"/>
                 </svg>
                 """);
             // Two 140 ms frames, red then green.

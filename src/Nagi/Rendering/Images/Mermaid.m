@@ -209,7 +209,7 @@ void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, 
     CGFloat w = CGImageGetWidth(image)*scale, h = CGImageGetHeight(image)*scale;
     CGFloat top = CGRectGetMaxY(box) + fields[1]*CellH;
     CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx,box);
+    CGContextClipToRect(ctx,pixelAlignedRow(ctx,box));
     CGContextDrawImage(ctx,CGRectMake(box.origin.x,top-(height+h)/2,w,h),image);
     if (selected) {
         CGContextSetRGBFillColor(ctx,0.35,0.68,1,1);

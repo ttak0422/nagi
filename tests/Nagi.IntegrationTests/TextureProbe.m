@@ -21,6 +21,16 @@ int cellPixel(id<MTLTexture> texture, int x, int y) {
     return pixel & 0xffffff;
 }
 
+// Scan through several row boundaries, clear of the image edges and cursor.
+int previewSeam(id<MTLTexture> texture) {
+    uint32_t pixels[72*Scale];
+    [texture getBytes:pixels bytesPerRow:4
+        fromRegion:MTLRegionMake2D(30*Scale,24*Scale,1,72*Scale) mipmapLevel:0];
+    for (int i = 0; i < 72*Scale; i++)
+        if ((pixels[i] & 0xffffff) != 0xff0000) return i+24*Scale;
+    return -1;
+}
+
 // Sample inside each half, away from the pixel-rounded center boundary.
 int fencePixel(id<MTLTexture> texture, int x, int y, int lower) {
     int w = probeWidth * Scale, h = probeHeight * Scale;

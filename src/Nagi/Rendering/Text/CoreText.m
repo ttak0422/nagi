@@ -277,12 +277,13 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
     Canvas target = currentCanvas();
     CGContextRef canvas = target.context;
     int bottom = (target.rows-y-1)*CellH;
+    CGRect band = pixelAlignedRow(canvas, CGRectMake(0,bottom,0,CellH));
     // Fill each contiguous background in one operation before drawing the glyphs.
     for (int i=0, x=0; i<count;) {
         int bg = cells[i].bg, start = x;
         do { x += cells[i++].width; } while (i<count && cells[i].bg == bg);
         color(canvas, bg);
-        CGContextFillRect(canvas,CGRectMake(start*CellW,bottom,(x-start)*CellW,CellH));
+        CGContextFillRect(canvas,CGRectMake(start*CellW,band.origin.y,(x-start)*CellW,band.size.height));
     }
     // Paint rounded spans behind the existing shaped glyphs.
     for (int i=0, x=0; i<count;) {

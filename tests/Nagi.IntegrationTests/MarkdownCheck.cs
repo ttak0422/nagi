@@ -9,7 +9,9 @@ sealed class MarkdownCheck
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Table, Edit, Back, Media, Animation, Disabled }
+    [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
+
+    enum Step { Start, Table, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
     public string Status => step.ToString();
@@ -53,6 +55,25 @@ sealed class MarkdownCheck
                 if (cellPixel(texture, 2, Decoration(5) == 16 ? 5 : 6) != 0xff0000 || headingRowHash(texture, 1) == headingRowHash(texture, 2)
                     || headingRowHash(texture, 3) == headingRowHash(texture, 2))
                     throw new IOException("Image or math missing from Metal texture");
+                step = Step.Enlarged;
+                rpc.Send("nvim_command", """
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'![test]('..vim.env.HOME..'/sample.svg)','','body'}); vim.cmd('normal! G'); nagi.set_font_size(0,nagi.get_font_size(0)*1.125)
+                    """);
+                break;
+            case Step.Enlarged:
+            case Step.Reduced:
+                double scale = step == Step.Enlarged ? 1.125 : 0.875;
+                var layer = grid.Layers.FirstOrDefault(w => !w.Floating && w.Scale == scale && w.Width == (int)(w.Columns / scale));
+                if (layer == null || (grid.Colors(layer[0][0].Style, false).flags >> 8) != 16) break;
+                int seam = previewSeam(currentTexture());
+                if (seam >= 0) throw new IOException($"Preview seam at pixel {seam}, scale {scale}");
+                if (step == Step.Enlarged)
+                {
+                    step = Step.Reduced;
+                    rpc.Send("nvim_command", "lua nagi.set_font_size(0,nagi.get_font_size(0)/1.125*0.875)");
+                    break;
+                }
+                rpc.Send("nvim_command", "lua nagi.set_font_size(0,nil)");
                 step = Step.Animation;
                 rpc.Send("nvim_command", """
                     lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','![gif]('..vim.env.HOME..'/two.gif)','','![webp]('..vim.env.HOME..'/two.webp)'})
