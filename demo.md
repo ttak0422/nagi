@@ -3,7 +3,7 @@ title: Markdown in Nagi
 preview: true
 ---
 
-NAGI  /  MARKDOWN     [Inline SVG](#inline-svg)  [Diff](#diff)  [Flowchart](#flowchart)  [Sequence diagram](#sequence-diagram)
+NAGI  /  MARKDOWN     [Inline SVG](#inline-svg)  [Flowchart](#flowchart)  [Sequence diagram](#sequence-diagram)
 
 # Image
 
@@ -30,16 +30,6 @@ nagi.svg(0, 0, 0, {
 for i, time in ipairs({ '05:30', '06:00', '06:30' }) do
   nagi.tag(0, i + 1, 0, { text = time, foreground = '#65dfcd', radius = 9 })
 end
-```
-
-### Diff
-
-```diff lua
-@@ -14,3 +14,3 @@
- for i, time in ipairs({ '05:30', '06:00', '06:30' }) do
--  nagi.tag(0, i + 1, 0, { text = time, foreground = '#65dfcd', radius = 9 })
-+  nagi.tag(0, i + 1, 0, { text = time, foreground = '#ffb478', radius = 9 })
- end
 ```
 
 # Mermaid

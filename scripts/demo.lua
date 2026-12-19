@@ -10,7 +10,6 @@ vim.cmd('normal! zt')
 local header = api.nvim_get_current_line()
 local dark = vim.o.background == 'dark'
 local teal = dark and '#65dfcd' or '#12667b'
-local orange = dark and '#ffb478' or '#ab491f'
 
 nagi.svg(buf, row, 0, {
   width = 4,
@@ -24,7 +23,6 @@ nagi.svg(buf, row, 0, {
 local ns = api.nvim_create_namespace('nagi.demo')
 local colors = {
   ['Inline SVG'] = { '#103148', '#65dfcd' },
-  Diff = { orange },
   Flowchart = { teal },
   ['Sequence diagram'] = { '#f8f7f1', '#12667b' },
 }
@@ -36,7 +34,7 @@ for start, label, stop in header:gmatch('()%[([%w ]+)%]%(#[%w-]+%)()') do
   nagi.tag(buf, row, start - 1, {
     text = label, foreground = color[1], background = color[2], radius = 9,
     on_click = function()
-      vim.fn.search([[^##\+ ]] .. label .. '$', 'ws')
+      vim.fn.search('^## ' .. label .. '$', 'ws')
       vim.cmd('normal! zt')
     end,
   })
