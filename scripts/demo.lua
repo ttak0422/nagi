@@ -23,10 +23,10 @@ nagi.svg(buf, row, 0, {
 -- Keep the Markdown links useful when the document is opened on its own.
 local ns = api.nvim_create_namespace('nagi.demo')
 local colors = {
-  Flowchart = { '#103148', '#65dfcd' },
-  Sequence = { orange },
-  ['Inline SVG'] = { teal },
-  Diff = { '#f8f7f1', '#12667b' },
+  ['Inline SVG'] = { '#103148', '#65dfcd' },
+  Diff = { orange },
+  Flowchart = { teal },
+  ['Sequence diagram'] = { '#f8f7f1', '#12667b' },
 }
 for start, label, stop in header:gmatch('()%[([%w ]+)%]%(#[%w-]+%)()') do
   local color = colors[label]
@@ -36,7 +36,7 @@ for start, label, stop in header:gmatch('()%[([%w ]+)%]%(#[%w-]+%)()') do
   nagi.tag(buf, row, start - 1, {
     text = label, foreground = color[1], background = color[2], radius = 9,
     on_click = function()
-      vim.fn.search('^## ' .. label .. '$', 'ws')
+      vim.fn.search([[^##\+ ]] .. label .. '$', 'ws')
       vim.cmd('normal! zt')
     end,
   })

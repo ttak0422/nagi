@@ -6,7 +6,7 @@
   A native Neovim GUI for macOS · Work in progress
 </p>
 
-[![Markdown in Nagi with clickable tags, an SVG image and a Mermaid flowchart](assets/demo.png)](demo.md)
+[![Nagi showing images and inline tags on the left and Mermaid diagrams on the right](assets/demo.png)](demo.md)
 
 ## Try the demo
 
