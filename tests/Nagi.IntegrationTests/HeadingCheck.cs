@@ -3,7 +3,7 @@ using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
-sealed class HeadingCheck
+sealed class HeadingCheck(bool enlargedH5)
 {
     [DllImport("TextureProbe")] static extern int headingWidth(nint texture, int row);
     [DllImport("MacView")] static extern nint currentTexture();
@@ -59,15 +59,15 @@ sealed class HeadingCheck
                     """);
                 break;
             case Step.Preview when grid[1][2].Text == "H" && grid[12][2].Text == "#":
+                titleWidth = headingWidth(currentTexture(), 1);
                 int previous = int.MaxValue;
                 for (int level = 1; level <= 5; level++)
                 {
                     int width = headingWidth(currentTexture(), 2*level-1);
-                    if (width <= 0 || width >= previous)
+                    if (width <= 0 || (level == 5 && enlargedH5 ? width <= titleWidth : width >= previous))
                         throw new IOException($"H{level} width {width} after {previous}");
                     previous = width;
                 }
-                titleWidth = headingWidth(currentTexture(), 1);
                 original = Pixels();
                 step = Step.Marker;
                 rpc.Send("nvim_input", "j");

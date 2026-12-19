@@ -42,6 +42,31 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("[markdown.heading_scale]")]
+    public async Task DefaultHeadingScales(string? text)
+    {
+        var (settings, errors, _) = Load(text);
+        var s = settings.HeadingScale;
+        await Assert.That((s.H1, s.H2, s.H3, s.H4, s.H5)).IsEqualTo((1.45, 1.30, 1.15, 1.05, 1.00));
+        await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
+    public async Task OverrideSelectedHeadingScales()
+    {
+        var (settings, errors, _) = Load("[markdown.heading_scale]\nh1 = 1.75\nh3 = 1");
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.HeadingScale).IsEqualTo(new HeadingScale { H1 = 1.75, H3 = 1 });
+    }
+
+    [Test]
+    [Arguments("[markdown.heading_scale]\nh1 = 0.0")]
+    [Arguments("[markdown.heading_scale]\nh2 = -1.0")]
+    [Arguments("[markdown.heading_scale]\nh3 = nan")]
+    [Arguments("[markdown.heading_scale]\nh4 = inf")]
+    [Arguments("[markdown.heading_scale]\nh5 = '1.2'")]
     [Arguments("[window_padding]\nleft = -1")]
     [Arguments("[window_padding]\nleft = '5'")]
     [Arguments("[window_padding]\nleft = 1.5")]

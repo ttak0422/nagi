@@ -9,6 +9,7 @@ static unsafe class Program
 {
     [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
+    [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5);
     [DllImport("MacView")] static extern void runView();
     [DllImport("MacView")] static extern void stopView();
 
@@ -67,6 +68,8 @@ static unsafe class Program
         {
             var settings = Settings.Load();
             var padding = settings.WindowPadding;
+            var scale = settings.HeadingScale;
+            setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5);
             if (openView(&Input, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)

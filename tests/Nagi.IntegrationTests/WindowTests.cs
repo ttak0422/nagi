@@ -23,6 +23,8 @@ public class WindowTests
                 bottom = 7
                 right = 9
                 left = 5
+                [markdown.heading_scale]
+                h5 = 1.7
                 """);
             File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
             var start = new ProcessStartInfo("dotnet")

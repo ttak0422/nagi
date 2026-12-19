@@ -8,7 +8,7 @@ sealed class SmokeTest(string mode)
     [DllImport("MacView")] static extern nint currentFont();
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
-    readonly HeadingCheck headings = new();
+    readonly HeadingCheck headings = new(enlargedH5: mode == "none");
     readonly InlineCheck inline = new();
     readonly DiagramCheck diagrams = new();
     readonly ZoomCheck zoom = new();

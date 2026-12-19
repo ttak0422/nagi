@@ -74,16 +74,26 @@ static id glyphLine(const unichar *chars, int length, int style) {
 typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
 enum { Block = 0, Vertical = 1, Horizontal = 2 };
 
+// Initialized once before the first frame. Index by the Markdown heading level.
+static CGFloat headingScales[6];
+
+void setHeadingScales(double h1, double h2, double h3, double h4, double h5) {
+    headingScales[1] = h1;
+    headingScales[2] = h2;
+    headingScales[3] = h3;
+    headingScales[4] = h4;
+    headingScales[5] = h5;
+}
+
 // Render the same shaped line through two adjacent row clips. Each half can
 // scroll offscreen or be repainted independently without an extra texture.
 static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const DrawCursor *cursor) {
-    static const CGFloat sizes[] = { 1, 1.90, 1.65, 1.43, 1.24, 1.08 };
     int heading = c.flags >> 8;
     id line = glyphLine(text,c.length,1);
     CTLineRef title = (__bridge CTLineRef)line;
     CGRect ink = CTLineGetBoundsWithOptions(title,kCTLineBoundsUseGlyphPathBounds);
     if (CGRectIsEmpty(ink)) return;
-    CGFloat scale = MIN(sizes[heading & 7], MIN(box.size.width/ink.size.width, 2*CellH/ink.size.height));
+    CGFloat scale = MIN(headingScales[heading & 7], MIN(box.size.width/ink.size.width, 2*CellH/ink.size.height));
     CGFloat center = (heading & 8) ? CGRectGetMaxY(box) : CGRectGetMinY(box);
     CGContextSaveGState(canvas);
     CGContextClipToRect(canvas,box);
