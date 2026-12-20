@@ -58,7 +58,7 @@ local function display(item)
   highlight(item)
   local width = item.columns or math.min(80, math.ceil(2 * item.width / item.height))
   api.nvim_buf_set_extmark(item.buf, ns, pos[1], pos[2], {
-    id = item.mark, virt_text_pos = 'inline',
+    id = item.mark, virt_text_pos = item.position,
     virt_text = { { (' '):rep(width), item.group } },
   })
 end
@@ -69,7 +69,9 @@ function nagi.svg(buf, row, col, opts)
   assert(type(source) == 'string' and #source <= 32768 and source:find('<svg'), 'expected SVG up to 32 KiB')
   assert(not width or (type(width) == 'number' and width % 1 == 0 and width >= 1 and width <= 256), 'invalid width')
   assert(opts.height == nil or opts.height == 1, 'inline SVG occupies one row')
-  local item = { buf = buf, source = source, kind = 'svg', dark = false, bg = 0, columns = width }
+  local pos = opts.virt_text_pos or 'inline'
+  assert(pos == 'inline' or pos == 'eol', 'expected inline or eol')
+  local item = { buf = buf, source = source, kind = 'svg', dark = false, bg = 0, columns = width, position = pos }
   -- Bound the number of highlight names. Reserve high tokens for inline SVGs.
   local slot = 1
   while images[slot] do slot = slot + 1 end

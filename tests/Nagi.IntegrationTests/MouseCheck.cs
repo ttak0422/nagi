@@ -53,11 +53,16 @@ sealed class MouseCheck
                       api.nvim_buf_clear_namespace(buf,ns,0,-1); release(); release();
                       api.nvim_buf_set_lines(buf,0,1,false,{'clicked'})
                     end});
-                    api.nvim_buf_set_extmark(0,ns,0,0,{virt_lines={{{'Note '},chunk}}})
+                    api.nvim_buf_set_extmark(0,ns,0,0,{virt_lines={{{'Note '},chunk}},
+                      virt_text={{'     '}},virt_text_pos='eol',priority=0});
+                    nagi.tag(0,0,0,{text='END',virt_text_pos='eol'});
+                    nagi.svg(0,0,0,{width=2,virt_text_pos='eol',source=[[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#31bfac"/></svg>]]})
                     """.Replace('\n', ' '));
                 step = Step.Chunk;
                 break;
-            case Step.Chunk when g[1][6].Text == "V" && g[3][1].Text == "b":
+            case Step.Chunk when g[1][6].Text == "V" && g[3][1].Text == "b" &&
+                                 g[0][0].Text == "o" && Enumerable.Range(8, 12).Any(i => g[0][i].Text == "E") &&
+                                 Enumerable.Range(8, 12).Any(i => (g.Colors(g[0][i].Style, false).flags >> 8) == 18):
                 step = Step.Released;
                 pointerEvent(0, 7.5, 1.5);
                 pointerEvent(2, 7.5, 1.5);

@@ -48,11 +48,13 @@ function nagi.tag_chunk(opts)
   return chunk, remove
 end
 
--- Zero-based buffer row and byte column. Padding is in cells on each side.
+-- Inline by default. EOL labels follow space reserved by Markdown headings.
 function nagi.tag(buf, row, col, opts)
+  local pos = opts.virt_text_pos or 'inline'
+  assert(pos == 'inline' or pos == 'eol', 'expected inline or eol')
   local chunk, remove, tag = allocate(buf, opts)
   local ok, mark = pcall(api.nvim_buf_set_extmark, buf, ns, row, col, {
-    virt_text = { chunk }, virt_text_pos = 'inline',
+    virt_text = { chunk }, virt_text_pos = pos,
   })
   if not ok then remove(); error(mark, 2) end
   tag.mark = mark
