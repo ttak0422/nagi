@@ -11,7 +11,7 @@ sealed class MarkdownCheck
 
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
-    enum Step { Start, Table, Rehighlight, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
+    enum Step { Start, Table, Rehighlight, Multiline, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
     public string Status => step.ToString();
@@ -19,6 +19,7 @@ sealed class MarkdownCheck
     public bool Advance(Grid grid, Rpc rpc)
     {
         int Decoration(int row) => grid.Colors(grid[row][0].Style, false).flags >> 8;
+        string Row(int row) => string.Concat(grid[row].ToArray().Select(c => c.Text)).TrimEnd();
         switch (step)
         {
             case Step.Start:
@@ -46,14 +47,34 @@ sealed class MarkdownCheck
             case Step.Rehighlight when grid.Y == 4:
                 if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[5][20].Text != "│")
                     throw new IOException("Table exposed formatting after the host replaced the highlighter");
+                step = Step.Multiline;
+                rpc.Send("nvim_command", """
+                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| Name<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    """);
+                break;
+            case Step.Multiline when grid[0][0].Text == "m" && grid[2][0].Text == "│":
+                var borders = Enumerable.Range(0, grid.Width).Where(x => grid[2][x].Text == "│").ToArray();
+                foreach (var (row, text) in new[] { (2, "│Name│Value│"), (3, "│名前││"), (5, "│日│<br>│"), (6, "│本││"), (7, "│語││") })
+                {
+                    if (Row(row).Replace(" ", "") != text || borders.Any(x => grid[row][x].Text != "│"))
+                        throw new IOException($"Incorrect multiline table row {row}: {Row(row)}");
+                }
+                if (grid[4][0].Text != "─" || Row(9) != "after" ||
+                    (grid.Colors(grid[3][2].Style, false).flags & 1) == 0 ||
+                    (grid.Colors(grid[6][2].Style, false).flags & 1) == 0)
+                    throw new IOException("Table continuations lost bold text or shifted adjacent lines");
                 step = Step.Edit;
                 rpc.Send("nvim_input", "5GI");
                 break;
             case Step.Edit when grid[2][0].Text == "|" && grid[4][0].Text == "|":
+                if (Row(2) != "| Name<br>名前 | Value |" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |" || Row(6) != "after")
+                    throw new IOException("Editing a multiline table did not restore its source");
                 step = Step.Back;
                 rpc.Send("nvim_input", "<Esc>");
                 break;
             case Step.Back when grid[2][0].Text == "│":
+                if (grid[6][2].Text != "本" || Row(9) != "after")
+                    throw new IOException("Missing table continuations after leaving insert mode");
                 step = Step.Media;
                 rpc.Send("nvim_command", """
                     lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')

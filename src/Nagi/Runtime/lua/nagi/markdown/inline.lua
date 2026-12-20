@@ -11,7 +11,7 @@ local typography = {
 
 -- Account for concealed delimiters using the active inline query, including
 -- offsets for escaped pipes. Byte ranges are distinct from display columns.
-local function hidden_widths(buf, tree, hidden, headings)
+local function hidden_widths(buf, tree, hidden, headings, styles)
   local query = ts.query.get('markdown_inline', 'highlights')
   if not query then
     return
@@ -26,6 +26,12 @@ local function hidden_widths(buf, tree, hidden, headings)
       elseif r == e then
         hidden[r] = hidden[r] or {}
         hidden[r][c] = { stop = stop, columns = width(conceal), conceal = conceal }
+      end
+    elseif query.captures[id]:match('^markup%.link') then
+      local row, col, last, stop = node:range()
+      if row == last and not headings[row] then
+        styles[row] = styles[row] or {}
+        table.insert(styles[row], { col, stop, '@' .. query.captures[id] })
       end
     end
   end
@@ -69,7 +75,7 @@ function M.apply(view, state, root, headings, table_rows, media)
     or ts.query.parse(
       'markdown_inline',
       [[
-    [(shortcut_link) (code_span) (image) (latex_block) (strong_emphasis) (emphasis) (strikethrough)] @inline
+    [(shortcut_link) (code_span) (image) (latex_block) (strong_emphasis) (emphasis) (strikethrough) (html_tag)] @inline
   ]]
     )
   local references = setmetatable({}, {
@@ -87,8 +93,8 @@ function M.apply(view, state, root, headings, table_rows, media)
       return refs[key]
     end,
   })
-  local images, hidden = {}, {}
-  local function rendered_width(row, col, stop, columns)
+  local images, hidden, styles = {}, {}, {}
+  local function rendered_width(row, col, stop, span)
     -- A preview replaces the whole span, including any concealed punctuation.
     local offsets = hidden[row] or {}
     for pos in pairs(offsets) do
@@ -96,8 +102,17 @@ function M.apply(view, state, root, headings, table_rows, media)
         offsets[pos] = nil
       end
     end
-    offsets[col] = { stop = stop, columns = columns }
+    span.stop = stop
+    offsets[col] = span
     hidden[row] = offsets
+  end
+  -- A replacement after a table line break belongs on the continuation.
+  local function replace(row, col, stop, text, group)
+    if table_rows[row] == 'preview' then
+      rendered_width(row, col, stop, { columns = width(text), text = text, group = group })
+    else
+      view:replace(row, col, stop, text, group)
+    end
   end
   state.parser:for_each_tree(function(tree, lang)
     if lang:lang() ~= 'markdown_inline' then
@@ -108,7 +123,7 @@ function M.apply(view, state, root, headings, table_rows, media)
       return
     end
     if table_rows[first] == 'preview' or headings[first] then
-      hidden_widths(buf, tree, hidden, headings)
+      hidden_widths(buf, tree, hidden, headings, styles)
     end
     for _, node in inline:iter_captures(tree:root(), buf, view.first, view.stop) do
       local row, col, last, stop = node:range()
@@ -122,16 +137,25 @@ function M.apply(view, state, root, headings, table_rows, media)
         end
       elseif style then
         view:decorate(row, col, { end_row = last, end_col = stop, hl_group = style })
+        if table_rows[row] == 'preview' then
+          styles[row] = styles[row] or {}
+          table.insert(styles[row], { col, stop, style })
+        end
+      elseif node:type() == 'html_tag' then
+        if table_rows[row] == 'preview' and ts.get_node_text(node, buf):lower():match('^<br%s*/?>$') then
+          rendered_width(row, col, stop, { columns = 0, newline = true })
+        end
       elseif not headings[row] then
         local text = ts.get_node_text(node, buf)
         if node:type() == 'code_span' then
           if row == last and row ~= editing and table_rows[row] ~= 'editing' then
             local n = #text:match('^`+')
             view:decorate(row, col + n, { end_col = stop - n, hl_group = 'NagiInlineCode' })
-            view:replace(row, col, col + n, ' ', 'NagiInlineCode')
-            view:replace(row, stop - n, stop, ' ', 'NagiInlineCode')
+            replace(row, col, col + n, ' ', 'NagiInlineCode')
+            replace(row, stop - n, stop, ' ', 'NagiInlineCode')
             if table_rows[row] then
-              rendered_width(row, col, stop, width(text) - 2 * n + 2)
+              styles[row] = styles[row] or {}
+              table.insert(styles[row], { col, stop, 'NagiInlineCode' })
             end
           end
         elseif node:type() == 'shortcut_link' then
@@ -143,10 +167,7 @@ function M.apply(view, state, root, headings, table_rows, media)
             local label = id:match('^%d+$') and id:gsub('%d', function(d)
               return digits[tonumber(d) + 1]
             end) or '⁽' .. id .. '⁾'
-            view:replace(row, col, stop, label, '@markup.link.label')
-            if table_rows[row] then
-              rendered_width(row, col, stop, width(label))
-            end
+            replace(row, col, stop, label, '@markup.link.label')
           end
         else
           local path = node:type() == 'image' and destination(node, buf, references)
@@ -158,14 +179,14 @@ function M.apply(view, state, root, headings, table_rows, media)
                 images[row] = images[row] or {}
                 images[row][col] = item
               end
-              rendered_width(row, col, item.stop or stop, math.min(item.columns, view.width))
+              rendered_width(row, col, item.stop or stop, { columns = math.min(item.columns, view.width), media = item })
             end
           end
         end
       end
     end
   end)
-  return hidden, images
+  return hidden, images, styles
 end
 
 return M

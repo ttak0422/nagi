@@ -1,98 +1,179 @@
--- Decorations live on the original source ranges. In particular, do not replace
--- table cells with strings: the editor owns their inline highlighting and cursor.
 local api = vim.api
-local width = vim.fn.strdisplaywidth
+local Cell = require('nagi.markdown.table_cell')
 
--- The first slice replaces the source image. All cells share a single set
--- of continuation lines so adjacent images start at the same vertical position.
-local function image_lines(view, data, sizes)
-  local height = 1
-  local function slice(cell, index)
-    local key = ('%d:%d:%d'):format(cell.image.id, index, cell.rows)
-    return { key .. (' '):rep(cell[3] - #key), 'NagiPreview' }
+-- Clip only the widest columns, keeping short labels at their natural size.
+-- Every column needs two margins and room for its widest indivisible item.
+local function fit(sizes, minimum, available)
+  local function required(cap)
+    local total = #sizes + 1
+    for i, size in ipairs(sizes) do
+      total = total + math.max(minimum[i], math.min(size, cap))
+    end
+    return total
   end
-  for i, cell in ipairs(data.cells) do
-    local image = cell.image
-    if image then
-      local columns = math.min(sizes[i] - 2 * math.max(1, cell[4], cell[5]), cell.preferred)
-      local _, rows = view:fit_image(image, columns, view.height)
-      if rows > 1 and columns >= #("%d:%d:%d"):format(image.id, rows - 1, rows) then
-        cell[3], cell.rows = columns, rows
-        image.table_slice = slice(cell, 0)
-        height = math.max(height, rows)
-      end
+  if required(0) > available then return end
+  local lo, hi = 0, available
+  while lo < hi do
+    local cap = math.ceil((lo + hi) / 2)
+    if required(cap) <= available then
+      lo = cap
+    else
+      hi = cap - 1
     end
   end
-  return height, slice
+  local total = required(lo)
+  for i, size in ipairs(sizes) do
+    local capped = math.max(minimum[i], math.min(size, lo))
+    if capped < size and total < available then
+      capped, total = capped + 1, total + 1
+    end
+    sizes[i] = capped
+  end
+  return total
 end
 
-return function(view, node, hidden, images)
-  local buf = view.buf
-  local targets = {}
-  local rows, sizes, alignment = {}, {}, {}
+local function align(space, alignment)
+  if alignment == 'center' then return math.floor(space / 2) end
+  return alignment == 'right' and space - 1 or 1
+end
+
+local function slice(cell, index)
+  local key = ('%d:%d:%d'):format(cell.image.id, index, cell.rows)
+  return { key .. (' '):rep(cell.ink - #key), 'NagiPreview' }
+end
+
+-- All cells share one stack of virtual lines so text and images start together.
+local function continuation(view, data, sizes, alignment, height)
+  local lines = {}
+  for index = 1, height - 1 do
+    local chunks = { { '│', 'WinSeparator' } }
+    for i, cell in ipairs(data.cells) do
+      local gap = sizes[i]
+      local line = cell.lines and cell.lines[index]
+      if line then
+        local left = align(gap - line.ink, alignment[i])
+        chunks[#chunks + 1] = { (' '):rep(left), 'Normal' }
+        vim.list_extend(chunks, line.chunks)
+        gap = gap - left - line.ink
+      elseif cell.rows and index < cell.rows then
+        chunks[#chunks + 1] = { (' '):rep(cell.left), 'Normal' }
+        chunks[#chunks + 1] = slice(cell, index)
+        gap = gap - cell.left - cell.ink
+      end
+      chunks[#chunks + 1] = { (' '):rep(gap) .. '│', 'WinSeparator' }
+    end
+    lines[index] = chunks
+  end
+  view:decorate(data.row, 0, { virt_lines = lines })
+end
+
+local function draw(view, data, sizes, alignment, compact)
+  local row, margins, height = data.row, {}, 1
+  for i, cell in ipairs(data.cells) do
+    if cell.image then
+      local columns = math.min(sizes[i] - 2 * (compact and 1 or math.max(1, cell.l, cell.r)), cell.preferred)
+      local _, rows = view:fit_image(cell.image, columns, view.height)
+      if rows > 1 and columns >= #('%d:%d:%d'):format(cell.image.id, rows - 1, rows) then
+        cell.ink, cell.rows = columns, rows
+        cell.image.table_slice = slice(cell, 0)
+        height = math.max(height, rows)
+      end
+    else
+      if data.header and cell.first < cell.stop then
+        view:decorate(row, cell.first, { end_col = cell.stop, hl_group = 'NagiTableHeader', priority = 80 })
+      end
+      height = math.max(height, Cell.wrap(view, data, cell, sizes[i] - 2))
+    end
+    local space = sizes[i] - cell.ink
+    local left = align(space, alignment[i])
+    if not compact then left = math.max(cell.l, math.min(space - cell.r, left)) end
+    cell.left = left
+    local right = space - left
+    if cell.l > left then
+      view:decorate(row, cell.first - cell.l, { end_col = cell.first - left, conceal = '', priority = 211 })
+    end
+    if cell.r > right then
+      view:decorate(row, cell.stop, { end_col = cell.stop + cell.r - right, conceal = '', priority = 211 })
+    end
+    -- Attach both margins to the shared separator, including at an empty cell.
+    margins[i] = (margins[i] or '') .. (' '):rep(left - cell.l)
+    margins[i + 1] = (' '):rep(right - cell.r) .. '│'
+  end
+  if height > 1 then continuation(view, data, sizes, alignment, height) end
+  -- Keep delimiters hidden when a host restarts the highlighter.
+  for pos, span in pairs(data.spans) do
+    if span.conceal and not span.moved then view:decorate(row, pos, { end_col = span.stop, conceal = span.conceal }) end
+  end
+  for i, pos in ipairs(data.pipes) do
+    local text = margins[i] or ''
+    if i == 1 then text = '│' .. text end
+    if pos >= 0 and pos < #data.line then
+      view:replace(row, pos, pos + 1, text, 'WinSeparator')
+    else
+      view:decorate(row, math.max(pos, 0), { virt_text = { { text, 'WinSeparator' } }, virt_text_pos = 'inline' })
+    end
+  end
+end
+
+return function(view, node, hidden, images, styles)
+  local rows, sizes, alignment, targets, minimum = {}, {}, {}, {}, {}
   for child in node:iter_children() do
     local row, col = child:start()
-    if col ~= 0 then
-      return
-    end
-    local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+    if col ~= 0 then return end
+    local line = api.nvim_buf_get_lines(view.buf, row, row + 1, false)[1]
     local cells, pipes = {}, {}
     for token in child:iter_children() do
-      if token:type() == '|' then
-        pipes[#pipes + 1] = select(2, token:start())
-      end
+      if token:type() == '|' then pipes[#pipes + 1] = select(2, token:start()) end
     end
-    if not pipes[1] then
-      return
+    if not pipes[1] then return end
+    if line:sub(1, pipes[1]):find('%S') then table.insert(pipes, 1, -1) end
+    if line:sub(pipes[#pipes] + 2):find('%S') then pipes[#pipes + 1] = #line end
+    local spans = hidden[row] or {}
+    -- A tab's width depends on its original column, which changes when cells
+    -- wrap. Treat tabs as single spaces in the preview, including in margins.
+    for offset in line:gmatch('()\t') do
+      spans[offset - 1] = { stop = offset, columns = 1, conceal = ' ' }
     end
-    if line:sub(1, pipes[1]):find('%S') then
-      table.insert(pipes, 1, -1)
-    end
-    if line:sub(pipes[#pipes] + 2):find('%S') then
-      pipes[#pipes + 1] = #line
-    end
+    local positions = vim.tbl_keys(spans)
+    table.sort(positions)
     for i = 1, #pipes - 1 do
       local first, stop = pipes[i] + 1, pipes[i + 1]
-      local content = line:sub(first + 1, stop)
-      local w = width(content)
-      for pos, span in pairs(hidden[row] or {}) do
-        if first <= pos and pos < stop then
-          w = w - width(line:sub(pos + 1, span.stop)) + span.columns
-        end
-      end
       if child:type() == 'pipe_table_delimiter_row' then
-        local spec = vim.trim(content)
+        local spec = vim.trim(line:sub(first + 1, stop))
         alignment[i] = spec:sub(-1) == ':' and (spec:sub(1, 1) == ':' and 'center' or 'right') or 'left'
       else
-        local leading = #content:match('^%s*')
-        local trailing = #content:match('%s*$')
-        if leading == #content then
-          trailing = 0
-        end
-        local ink = math.max(0, w - leading - trailing)
-        sizes[i] = math.max(sizes[i] or 3, ink + 2, ink + 2 * math.max(leading, trailing))
-        local cell = { first, stop, ink, leading, trailing }
+        local cell = Cell.measure(line, first, stop, spans, positions)
         cells[i] = cell
-        local image = images[row] and images[row][first + leading]
-        if image and image.stop == stop - trailing then
+        sizes[i] = math.max(sizes[i] or 3, cell.ink + 2 * math.max(1, cell.l, cell.r))
+        minimum[i] = math.max(minimum[i] or 3, math.min(cell.ink, cell.minimum) + 2)
+        local image = images[row] and images[row][cell.first]
+        if image and image.stop == cell.stop then
           cell.image = image
           cell.preferred = view:fit_image(image, view.width, view.height)
-          targets[i] = math.max(targets[i] or 0, cell.preferred + 2 * math.max(1, leading, trailing))
+          targets[i] = math.max(targets[i] or 0, cell.preferred + 2 * math.max(1, cell.l, cell.r))
         end
       end
     end
-    rows[#rows + 1] = { row = row, cells = cells, pipes = pipes, line = line }
+    rows[#rows + 1] = {
+      row = row,
+      cells = cells,
+      pipes = pipes,
+      line = line,
+      spans = spans,
+      positions = positions,
+      styles = styles[row] or {},
+      header = #rows == 0,
+    }
   end
-  if #sizes == 0 then
-    return
-  end
+  if #sizes == 0 then return end
   local total = #sizes + 1
   for _, size in ipairs(sizes) do
     total = total + size
   end
-  -- If the aligned table would wrap, retain the compact source columns.
-  if total > view.width then
-    return
+  local compact = total > view.width
+  if compact then
+    total = fit(sizes, minimum, view.width)
+    if not total then return end
   end
   -- Keep text columns intact and share spare columns among image cells.
   while total < view.width do
@@ -102,71 +183,14 @@ return function(view, node, hidden, images)
         sizes[i], total = size + 1, total + 1
       end
     end
-    if total == before then
-      break
-    end
-  end
-  local header = rows[1]
-  -- A row-wide background would tint only the first line of an image cell.
-  for _, cell in ipairs(header.cells) do
-    if not cell.image and cell[1] < cell[2] then
-      view:decorate(header.row, cell[1], { end_col = cell[2], hl_group = 'NagiTableHeader', priority = 80 })
-    end
+    if total == before then break end
   end
   for _, data in ipairs(rows) do
     if data.row >= view.first and data.row < view.stop then
-      local row, pipes = data.row, data.pipes
       if #data.cells == 0 then
-        view:replace(row, 0, #data.line, ('─'):rep(total), 'WinSeparator')
+        view:replace(data.row, 0, #data.line, ('─'):rep(total), 'WinSeparator')
       else
-        -- A host can restart highlighting without the preview's inline query.
-        -- Keep the delimiters hidden for exactly the spans measured above.
-        for pos, span in pairs(hidden[row] or {}) do
-          if span.conceal then
-            view:decorate(row, pos, { end_col = span.stop, conceal = span.conceal })
-          end
-        end
-        -- Attach both margins to their shared separator so extmark ordering at
-        -- an empty cell or at the same byte cannot move a margin across the pipe.
-        local height, slice = image_lines(view, data, sizes)
-        local margins = {}
-        for i, cell in ipairs(data.cells) do
-          local _, _, ink, l, r = unpack(cell)
-          local space = sizes[i] - ink
-          local left = alignment[i] == 'center' and math.floor(space / 2) or alignment[i] == 'right' and space - 1 or 1
-          left = math.max(l, math.min(space - r, left))
-          cell.left = left
-          margins[i] = (margins[i] or '') .. (' '):rep(left - l)
-          margins[i + 1] = (' '):rep(space - left - r) .. '│'
-        end
-        if height > 1 then
-          local lines = {}
-          for index = 1, height - 1 do
-            local chunks = { { '│', 'WinSeparator' } }
-            for i, cell in ipairs(data.cells) do
-              local gap = sizes[i]
-              if cell.rows and index < cell.rows then
-                chunks[#chunks + 1] = { (' '):rep(cell.left), 'Normal' }
-                chunks[#chunks + 1] = slice(cell, index)
-                gap = gap - cell.left - cell[3]
-              end
-              chunks[#chunks + 1] = { (' '):rep(gap) .. '│', 'WinSeparator' }
-            end
-            lines[index] = chunks
-          end
-          view:decorate(row, 0, { virt_lines = lines })
-        end
-        for i, pos in ipairs(pipes) do
-          local text = margins[i] or ''
-          if i == 1 then
-            text = '│' .. text
-          end
-          if pos >= 0 and pos < #data.line then
-            view:replace(row, pos, pos + 1, text, 'WinSeparator')
-          else
-            view:decorate(row, math.max(pos, 0), { virt_text = { { text, 'WinSeparator' } }, virt_text_pos = 'inline' })
-          end
-        end
+        draw(view, data, sizes, alignment, compact)
       end
     end
   end

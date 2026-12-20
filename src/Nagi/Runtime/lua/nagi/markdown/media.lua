@@ -26,6 +26,7 @@ function Media.display(view, editing)
     if
       item.width
       and item.table_row ~= 'editing'
+      and not item.table_continuation
       and not (editing and editing >= item.first and editing <= item.last)
     then
       local columns = math.max(1, math.min(width, item.columns))
@@ -138,6 +139,7 @@ function Media:add(kind, source, first, last, col, stop, pixels)
   end
   item.first, item.last, item.col, item.stop = first, last, col, stop
   item.table_slice = nil
+  item.table_continuation = nil
   item.inline = col ~= nil
   if item.width then Media.measure(item) end
   blocks[#blocks + 1] = item

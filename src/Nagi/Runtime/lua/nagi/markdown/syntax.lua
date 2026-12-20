@@ -38,7 +38,7 @@ function M.highlights()
   local raw = api.nvim_get_hl(0, { name = '@markup.raw.markdown_inline', link = false })
   local shade = vim.o.background == 'dark' and 0x303846 or 0xe9edf2
   api.nvim_set_hl(0, 'NagiInlineCode', { bg = raw.bg or shade })
-  api.nvim_set_hl(0, 'NagiTableHeader', { bg = shade, bold = true })
+  api.nvim_set_hl(0, 'NagiTableHeader', { bold = true })
   api.nvim_set_hl(0, 'NagiMetadata', { bg = shade })
   for level = 1, 6 do
     -- A link loses the distinct top/bottom names in the UI highlight metadata.

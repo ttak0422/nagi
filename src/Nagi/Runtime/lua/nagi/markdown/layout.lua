@@ -134,7 +134,7 @@ function M.apply(view, state, root, ready)
       end
     end
   end
-  local hidden, images = inline.apply(view, state, root, headings, table_rows, media)
+  local hidden, images, styles = inline.apply(view, state, root, headings, table_rows, media)
   for row, h in pairs(headings) do
     if editing == row then
       h.hidden = {}
@@ -142,7 +142,14 @@ function M.apply(view, state, root, ready)
     heading.draw(view, row, h)
   end
   for _, node in ipairs(tables) do
-    render_table(view, node, hidden, images)
+    render_table(view, node, hidden, images, styles)
+  end
+  for row, spans in pairs(hidden) do
+    for pos, span in pairs(spans) do
+      if span.text and not span.moved then
+        view:replace(row, pos, span.stop, span.text, span.group)
+      end
+    end
   end
   fences(view, state, root, media)
   view:finish()

@@ -131,6 +131,7 @@ local function check_preview()
     '| --- | --- |',
     '| one | two |',
   }
+  local table_header = #lines - 3
   for _ = 1, 500 do
     lines[#lines + 1] = ''
   end
@@ -161,14 +162,16 @@ local function check_preview()
         result[d.virt_text[1][1]] = true
       end
       if d.virt_lines then
-        result[m[2]] = true
+        result[m[2]] = d.virt_lines
       end
     end
     return result
   end
   local initial = labels('nagi.markdown')
+  local header = api.nvim_get_hl(0, { name = 'NagiTableHeader', link = false })
+  assert(header.bold and header.bg == nil, 'Table headers should be bold without a background')
   assert(initial.NagiMetadata and initial.YAML and not initial.NagiStrong and initial['〔note〕'])
-  assert(initial['│'] and initial['@markup.list'] and initial.NagiTableHeader)
+  assert(initial['│'] and initial['@markup.list'] and initial.NagiTableHeader and not initial[table_header])
   assert(initial[4] and not initial[#lines - 1], 'Unexpected viewport coverage')
   vim.cmd('vsplit')
   vim.cmd('vertical resize 20')
@@ -177,7 +180,15 @@ local function check_preview()
     return labels('nagi.markdown.' .. wide)[4]
   end, 10))
   local compact = labels('nagi.markdown.' .. narrow)
-  assert(compact.NagiMetadata and not compact[4] and not compact.NagiTableHeader)
+  assert(compact.NagiMetadata and not compact[4] and compact.NagiTableHeader)
+  local wrapped = assert(compact[table_header], 'Missing wrapped header in the narrow split')
+  for _, chunks in ipairs(wrapped) do
+    local line = table.concat(vim.tbl_map(function(chunk) return chunk[1] end, chunks))
+    local cells = vim.split(line, '│', { plain = true })
+    assert(#cells == 4 and cells[1] == '' and cells[4] == '', 'Missing table separators in ' .. line)
+    assert(vim.fn.strdisplaywidth(line) <= 20 and line:find('%a'), 'Invalid wrapped header in ' .. line)
+  end
+  assert(not labels('nagi.markdown.' .. wide)[table_header], 'A narrow split wrapped the wide table')
   vim.cmd('close')
   vim.cmd('normal! Gzt')
   vim.cmd('redraw')
@@ -202,9 +213,9 @@ local function check_preview()
   api.nvim_buf_set_name(gallery, root .. '/note/test.md')
   api.nvim_set_current_buf(gallery)
   api.nvim_buf_set_lines(gallery, 0, -1, false, {
-    '| ![a](assets/a.png){width=600} | ![b](/assets/b.png) |',
-    '| --- | --- |',
-    '| A | B |',
+    '| ![a](assets/a.png){width=600} | ![b](/assets/b.png) | 図<br>補足 |',
+    '| --- | --- | --- |',
+    '| A | B | C |',
     '',
     '![missing|240](assets/b.png)',
     '',
@@ -252,10 +263,14 @@ local function check_preview()
   local extra
   local ns = api.nvim_get_namespaces()['nagi.markdown']
   for _, mark in ipairs(api.nvim_buf_get_extmarks(gallery, ns, 0, -1, { details = true })) do
-    assert(mark[4].hl_group ~= 'NagiTableHeader', 'Image cells inherited the header background')
+    if mark[4].hl_group == 'NagiTableHeader' then
+      assert(mark[3] > items[2].stop, 'Image cells inherited the header style')
+    end
     extra = mark[4].virt_lines or extra
   end
   assert(extra and #extra > 1 and #slices(extra[1]) == 2 and #slices(extra[#extra]) == 1)
+  assert(vim.tbl_contains(extra[1], function(chunk) return chunk[1] == '補足' end, { predicate = true }),
+    'Text and adjacent images did not share a continuation')
   local view = items[2].view
   local columns = #slices(extra[1])[2]
   assert(#extra + 1 == math.min(view.height, math.ceil(math.min(600, columns * view.cell_width) / view.cell_height)))
