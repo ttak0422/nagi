@@ -2,6 +2,10 @@ local api = vim.api
 local width = vim.fn.strdisplaywidth
 local M = {}
 
+-- Both halves must shape the same text. Keep default-priority (4096)
+-- overlays such as Visual whitespace markers from splitting either half.
+local heading_priority = 4097
+
 function M.collect(view, headings, node, row, last, editing)
   local buf = view.buf
   if node:type() == 'atx_heading' then
@@ -89,9 +93,10 @@ function M.draw(view, row, h)
     virt_text_pos = 'eol',
     priority = 0,
   })
-  local opts = { virt_text_pos = 'overlay', virt_text = top }
+  -- Let Neovim identify selected cells on the source row.
+  local opts = { virt_text_pos = 'overlay', virt_text = top, priority = heading_priority, hl_mode = 'combine' }
   if h.underline then
-    view:decorate(row + 1, 0, { virt_text_pos = 'overlay', virt_text = bottom })
+    view:decorate(row + 1, 0, { virt_text_pos = 'overlay', virt_text = bottom, priority = heading_priority })
   else
     opts.virt_lines = { bottom }
   end

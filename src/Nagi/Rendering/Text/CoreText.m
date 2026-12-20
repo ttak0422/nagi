@@ -8,7 +8,7 @@ static void color(CGContextRef canvas, int rgb) {
     CGContextSetRGBFillColor(canvas, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
 }
 // Layout matches RowRenderer.DrawCell. The UTF-16 data is borrowed for this call only.
-typedef struct { int width, fg, bg, flags, length, iconColumns, tagFill; } DrawCell;
+typedef struct { int width, fg, bg, flags, length, iconColumns, fill, selectionStart, selectionEnd; } DrawCell;
 
 // Layout and shape values match RowRenderer.DrawCursor and CursorShape.
 typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
@@ -41,6 +41,14 @@ static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unich
     CGContextTranslateCTM(canvas,box.origin.x,center);
     CGContextScaleCTM(canvas,scale,scale);
     CGFloat left = -CGRectGetMinX(ink), baselineY = -CGRectGetMidY(ink);
+    CGFloat height = MIN(2*CellH/scale,MAX(ink.size.height,CellH));
+    if (c.selectionStart < c.length && c.selectionEnd > c.selectionStart) {
+        CGFloat a = CTLineGetOffsetForStringIndex(title,c.selectionStart,NULL);
+        CGFloat b = CTLineGetOffsetForStringIndex(title,MIN(c.length,c.selectionEnd),NULL);
+        color(canvas,c.fill);
+        CGContextFillRect(canvas,CGRectMake(left+MIN(a,b),-height/2,fabs(b-a),height));
+        color(canvas,c.fg);
+    }
     CGContextSetTextPosition(canvas,left,baselineY);
     CTLineDraw(title,canvas);
     for (int i=0; i<c.length;) {
@@ -57,7 +65,6 @@ static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unich
         CGFloat end = CTLineGetOffsetForStringIndex(title,MIN(c.length,cursor->end),NULL);
         CGFloat width = fabs(end-x);
         if (width == 0) width = CellW;
-        CGFloat height = MIN(2*CellH/scale,MAX(ink.size.height,CellH));
         CGRect caret = CGRectMake(MAX(0,left+MIN(x,end)), -height/2, width, height);
         CGFloat fraction = cursor->percentage/100.;
         if (cursor->end == 0 || cursor->shape == Vertical)
@@ -127,7 +134,7 @@ static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *
         CGContextSetLineWidth(canvas,1);
         CGContextStrokePath(canvas);
     } else {
-        color(canvas,c.tagFill);
+        color(canvas,c.fill);
         CGContextFillPath(canvas);
         color(canvas,c.fg);
     }
@@ -167,12 +174,12 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
         int start = x;
         x += c.width;
         if ((c.flags >> 8) != 81) continue;
-        while (i<count && (cells[i].flags >> 8)==81 && cells[i].tagFill==c.tagFill)
+        while (i<count && (cells[i].flags >> 8)==81 && cells[i].fill==c.fill)
             x += cells[i++].width;
         CGRect rect = CGRectInset(CGRectMake(start*CellW,bottom,(x-start)*CellW,CellH),0.5,1);
         CGFloat radius = MIN(3,MIN(rect.size.width,rect.size.height)/2);
         CGPathRef path = CGPathCreateWithRoundedRect(rect,radius,radius,NULL);
-        color(canvas,c.tagFill);
+        color(canvas,c.fill);
         CGContextAddPath(canvas,path);
         CGContextFillPath(canvas);
         CGPathRelease(path);

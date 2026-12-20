@@ -4,7 +4,8 @@ using Nagi.Kitty;
 namespace Nagi.Neovim;
 
 readonly record struct Cell(string? Text, int Style);
-readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline, bool Strikethrough = false, int Decoration = 0);
+readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline,
+    bool Strikethrough = false, int Decoration = 0, int Selection = -1);
 
 sealed partial class Grid(Action<Grid> present)
 {
@@ -27,6 +28,9 @@ sealed partial class Grid(Action<Grid> present)
     public int Background = 0x181818;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
+
+    public int HeadingSelection(int id, int level) =>
+        styles.TryGetValue(id, out var s) && s.Decoration == level ? s.Selection : -1;
 
     public (int fg, int bg, int flags) Colors(int id, bool cursor)
     {
@@ -186,7 +190,7 @@ sealed partial class Grid(Action<Grid> present)
                         if (n >= 2)
                         {
                             r.Skip(); // cterm attributes
-                            style = style with { Decoration = ReadDecoration(ref r) };
+                            style = ReadDecoration(ref r, style);
                             n -= 2;
                         }
                         styles[id] = style;
@@ -243,13 +247,23 @@ sealed partial class Grid(Action<Grid> present)
     }
 
     // ext_hlstate preserves group names even when all headings use the same color.
-    static int ReadDecoration(ref MessagePackReader r)
+    Style ReadDecoration(ref MessagePackReader r, Style style)
     {
-        int heading = 0;
-        for (int i = r.ReadArrayHeader(); i > 0; i--)
+        int heading = 0, selection = -1;
+        int count = r.ReadArrayHeader();
+        for (int i = count; i > 0; i--)
+        {
+            int id = -1;
+            bool visual = false, top = false;
             for (int j = r.ReadMapHeader(); j > 0; j--)
             {
-                if (r.ReadString() != "hi_name") { r.Skip(); continue; }
+                switch (r.ReadString())
+                {
+                    case "id": id = r.ReadInt32(); continue;
+                    case "ui_name": visual = r.ReadString() == "Visual"; continue;
+                    case "hi_name": break;
+                    default: r.Skip(); continue;
+                }
                 var name = r.ReadString().AsSpan();
                 if (name.StartsWith("NagiSvg") && int.TryParse(name[7..], out int slot) && slot is >= 1 and <= 64)
                     heading = 16 + slot;
@@ -261,10 +275,17 @@ sealed partial class Grid(Action<Grid> present)
                 if (name.SequenceEqual("NagiCodeBottom")) heading = 83;
                 if (name is not [.. var prefix, >= '1' and <= '6']) continue;
                 int level = name[^1] - '0';
-                if (prefix.SequenceEqual("NagiHeadingTop")) heading = level;
+                if (prefix.SequenceEqual("NagiHeadingTop")) { heading = level; top = true; }
                 if (prefix.SequenceEqual("NagiHeadingBottom")) heading = 8 + level;
             }
-        return heading;
+            // A combined overlay includes the source line's background. Keep
+            // the title's own colors and paint Visual at the scaled offsets.
+            if (count == 1) continue;
+            if (visual) selection = Colors(id, false).bg;
+            if (top && styles.TryGetValue(id, out var title))
+                style = style with { Foreground = title.Foreground, Background = title.Background };
+        }
+        return style with { Decoration = heading, Selection = selection };
     }
 
     static Style ReadStyle(ref MessagePackReader r)

@@ -126,13 +126,16 @@ function nagi._cell_metrics(width, height, points)
   nagi._refresh_metrics()
 end
 
+-- Keep the source hidden behind inline replacements during Visual selections.
+local preview_concealcursor = 'nvc'
+
 local function conceal(state, win)
   if state.windows[win] then
     return
   end
   local opts = vim.wo[win][0]
   state.windows[win] = { opts.conceallevel, opts.concealcursor }
-  opts.conceallevel, opts.concealcursor = 2, 'nc'
+  opts.conceallevel, opts.concealcursor = 2, preview_concealcursor
 end
 
 local function restore(state, win)
@@ -148,7 +151,7 @@ local function restore(state, win)
   if opts.conceallevel == 2 then
     opts.conceallevel = saved[1]
   end
-  if opts.concealcursor == 'nc' then
+  if opts.concealcursor == preview_concealcursor then
     opts.concealcursor = saved[2]
   end
 end

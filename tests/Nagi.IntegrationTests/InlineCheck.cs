@@ -8,8 +8,11 @@ sealed class InlineCheck
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Preview, Edit, Back, Faces, Disabled }
+    enum Step { Start, Preview, Visual, Edit, Back, Faces, Disabled }
     Step step;
+    (ulong Top, ulong Bottom) heading;
+    static (ulong Top, ulong Bottom) HeadingPixels() =>
+        (headingRowHash(currentTexture(), 8), headingRowHash(currentTexture(), 9));
     public string Status => step.ToString();
 
     public bool Advance(Grid grid, Rpc rpc)
@@ -55,10 +58,33 @@ sealed class InlineCheck
                         (Face(italic) & 2) == 0 || (Face(start) >> 8) != (row is 8 or 11 ? 2 : 10))
                         throw new IOException($"Heading markup failed at row {row}, {grid[row][start].Text}, {Face(start)}, {Face(italic)}");
                 }
+                // Simulate a plugin marking whitespace and EOL on selected lines.
+                heading = HeadingPixels();
+                step = Step.Visual;
+                rpc.Send("nvim_command", """
+                    lua
+                        local ns=vim.api.nvim_create_namespace('selection-marks');
+                        local function mark(row,col,s)
+                            vim.api.nvim_buf_set_extmark(0,ns,row,col,{virt_text={{s,'Visual'}},virt_text_pos='overlay'})
+                        end;
+                        mark(8,2,'·'); mark(8,13,'·'); mark(11,3,'↲');
+                        vim.cmd('normal! 2GV12G')
+                    """.Replace('\n', ' '));
+                break;
+            case Step.Visual when grid.Y == 12:
+                int Decoration(int row, int col) => grid.Colors(grid[row][col].Style, false).flags >> 8;
+                if (grid[1][0].Text != "a" || grid[1][15].Text != "!" ||
+                    Decoration(8, 2) != 2 || Decoration(8, 13) != 2 || Decoration(12, 3) != 10)
+                    throw new IOException("Visual selection exposed Markdown or split a heading overlay");
+                var selected = HeadingPixels();
+                if (selected.Top == heading.Top || selected.Bottom == heading.Bottom)
+                    throw new IOException("Visual selection did not cover both halves of the heading");
                 step = Step.Edit;
-                rpc.Send("nvim_input", "jI");
+                rpc.Send("nvim_command", "lua vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_create_namespace('selection-marks'),0,-1)");
+                rpc.Send("nvim_input", "<Esc>2GI");
                 break;
             case Step.Edit when grid.Y == 1 && grid[1][0].Text == "*":
+                if (HeadingPixels() != heading) throw new IOException("Visual selection left stale heading pixels");
                 step = Step.Back;
                 rpc.Send("nvim_input", "<Esc>k");
                 break;

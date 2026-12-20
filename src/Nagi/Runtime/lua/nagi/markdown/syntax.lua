@@ -44,6 +44,9 @@ function M.highlights()
     -- A link loses the distinct top/bottom names in the UI highlight metadata.
     local group = '@markup.heading.' .. level .. '.markdown'
     local attrs = api.nvim_get_hl(0, { name = group, link = false })
+    -- Inherit the selection background, but not font traits from the
+    -- source columns underneath the overlay. Hidden markup shifts them.
+    attrs.nocombine = true
     for _, part in ipairs({ 'Top', 'Bottom' }) do
       api.nvim_set_hl(0, 'NagiHeading' .. part .. level, attrs)
     end

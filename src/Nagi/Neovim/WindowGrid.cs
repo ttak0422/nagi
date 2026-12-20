@@ -88,8 +88,13 @@ sealed class WindowGrid(int id)
             if (n >= 2)
             {
                 style = r.ReadInt32();
-                if (!tagsChanged && styles.TryGetValue(style, out var s) && s.Decoration >= 128 && (s.Decoration & 64) != 0)
-                    tagsChanged = true;
+                if (styles.TryGetValue(style, out var s))
+                {
+                    if (s.Decoration >= 128 && (s.Decoration & 64) != 0) tagsChanged = true;
+                    // Only the top row receives Visual updates from Neovim.
+                    if (s.Decoration is >= 1 and <= 6 && row + 1 < Height)
+                        Damage(dirty, row + 1, row + 2);
+                }
             }
             int repeat = n >= 3 ? r.ReadInt32() : 1;
             line.Slice(col, repeat).Fill(new(text, style));

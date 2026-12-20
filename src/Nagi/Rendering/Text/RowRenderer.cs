@@ -11,7 +11,8 @@ sealed class RowRenderer
     [StructLayout(LayoutKind.Sequential)]
     struct DrawCell
     {
-        public int Width, Foreground, Background, Flags, Length, IconColumns, TagFill;
+        public int Width, Foreground, Background, Flags, Length, IconColumns, Fill;
+        public int SelectionStart, SelectionEnd;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -43,8 +44,9 @@ sealed class RowRenderer
         };
     }
 
-    public unsafe int Draw(double now, Grid grid, int y, ReadOnlySpan<Cell> line, int cursorX, int cursorY)
+    public unsafe int Draw(double now, Grid grid, int y, int cursorX, int cursorY, WindowGrid? layer = null)
     {
+        ReadOnlySpan<Cell> line = layer == null ? grid[y] : layer[y];
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
         int count = 0, used = 0;
@@ -60,7 +62,7 @@ sealed class RowRenderer
             // Inline code keeps one draw cell per glyph for cursor and wide text.
             if (decoration == 81)
             {
-                dst.TagFill = dst.Background;
+                dst.Fill = dst.Background;
                 dst.Background = grid.Background;
                 decoration = 0;
             }
@@ -68,13 +70,19 @@ sealed class RowRenderer
             if (decoration != 0)
             {
                 int start = x, offset = used;
+                // Each clip uses the selection on the source row, in shaped text offsets.
+                ReadOnlySpan<Cell> source = line;
+                if (decoration is >= 9 and <= 14 && y > 0)
+                    source = layer == null ? grid[y - 1] : layer[y - 1];
+                dst.SelectionStart = dst.SelectionEnd = 0;
                 if (decoration >= 128)
                 {
-                    dst.TagFill = dst.Background;
+                    dst.Fill = dst.Background;
                     dst.Background = grid.Background;
                 }
                 // Hidden markup occupies source columns but has no ink.
-                while (x < line.Length && line[x].Style == cell.Style && line[x].Text == " ") x++;
+                while (x < line.Length && line[x].Text == " " &&
+                    (line[x].Style == cell.Style || (decoration < 16 && grid.Colors(line[x].Style, false).flags >> 8 == decoration))) x++;
                 if (target >= start && target < x) cursor.Start = cursor.End = 0;
                 // Shape the whole title at one scale even when inline faces change.
                 while (x < line.Length)
@@ -88,6 +96,16 @@ sealed class RowRenderer
                     {
                         if (end > typography.Length) Array.Resize(ref typography, text.Length);
                         typography.AsSpan(used, part.Length).Fill((byte)(flags & 15));
+                        int selection = grid.HeadingSelection(source[x].Style, decoration & 7);
+                        if (selection >= 0)
+                        {
+                            if (dst.SelectionEnd == 0)
+                            {
+                                dst.SelectionStart = used - offset;
+                                dst.Fill = selection;
+                            }
+                            dst.SelectionEnd = end - offset;
+                        }
                     }
                     if (x == target)
                     {

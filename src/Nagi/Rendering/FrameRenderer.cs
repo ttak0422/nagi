@@ -89,7 +89,7 @@ static unsafe class FrameRenderer
                 int end = first + 1;
                 while (end < grid.Height && grid.Dirty[end]) end++;
                 for (int y = first; y < end; y++)
-                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, grid[y], rootCursor ? grid.X : -1, grid.Y));
+                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, rootCursor ? grid.X : -1, grid.Y));
                 foreach (var layer in grid.VisibleLayers)
                 {
                     if (!layer.Separate) continue;
@@ -103,7 +103,7 @@ static unsafe class FrameRenderer
                         for (int y = from; y < to; y++)
                         {
                             int x = layer.Id == grid.CursorGrid ? grid.LocalX : -1;
-                            int delay = renderer.Draw(now, grid, y, layer[y], x, grid.LocalY);
+                            int delay = renderer.Draw(now, grid, y, x, grid.LocalY, layer);
                             if (delay > 0)
                                 for (int row = Math.Max(start, layer.ScreenRow(y));
                                      row < Math.Min(stop, layer.Top + (int)Math.Ceiling((y+1)*layer.Scale)); row++)
