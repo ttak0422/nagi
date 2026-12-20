@@ -224,6 +224,12 @@ local function check_preview()
     'See ![wave](assets/a.png){width=16} here.',
     '',
     '![invalid](assets/a.png){width=0}',
+    '',
+    '[![' .. ('a'):rep(vim.o.columns + 1) .. '](assets/a.png)](demo.md)',
+    '',
+    'See [![demo](assets/a.png)](demo.md) here.',
+    '',
+    '[![demo](assets/a.png) caption](demo.md)',
   })
   local items = {}
   preview.enqueue = function(item, ready)
@@ -233,7 +239,7 @@ local function check_preview()
   local started, reason = pcall(vim.cmd.NagiMarkdown)
   preview.enqueue = enqueue
   assert(started, reason)
-  assert(#items == 6)
+  assert(#items == 9)
   table.sort(items, function(a, b)
     return a.first < b.first or (a.first == b.first and a.col < b.col)
   end)
@@ -246,6 +252,17 @@ local function check_preview()
   assert(items[4].pixels == 120 and not items[4].inline)
   assert(items[5].pixels == 16 and items[5].stop == #'See ![wave](assets/a.png){width=16}')
   assert(not items[6].pixels and items[6].stop == #'![invalid](assets/a.png)')
+  for i = 7, 9 do
+    local item = items[i]
+    assert(item.source == root .. '/note/assets/a.png')
+    item.width, item.height = 3200, 1386
+    item.ready(item)
+  end
+  assert(items[7].rows > 1, 'A standalone linked image was squeezed into one row')
+  assert(items[8].rows == 1 and items[9].rows == 1, 'A linked image covered surrounding text')
+  local row = items[7].first
+  assert(api.nvim_win_text_height(0, { start_row = row, end_row = row }).all == 1,
+    'Wrapped alt text interrupted the image')
   for i = 1, 2 do
     local item = items[i]
     item.width, item.height = 600, 300 * i

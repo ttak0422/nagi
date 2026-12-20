@@ -61,12 +61,17 @@ function Media.display(view, editing)
           if padding then
             overlay[2] = padding
           end
-          api.nvim_buf_set_extmark(buf, previews, line, 0, {
+          local opts = {
             virt_text = overlay,
             virt_text_pos = 'overlay',
             virt_lines = extra,
             priority = 65535,
-          })
+          }
+          -- An overlay alone lets long alt text wrap between image slices.
+          if item.kind == 'image' then
+            opts.end_row, opts.conceal = line + 1, ''
+          end
+          api.nvim_buf_set_extmark(buf, previews, line, 0, opts)
         end
       end
     end
@@ -160,6 +165,21 @@ local function image_width(text, tail)
   return pixels, 0
 end
 
+-- A link whose only visible content is an image can occupy the whole line.
+-- Keep the image's own range for inline replacements and table cells.
+local function standalone(node, row, col, last, stop, line, ending)
+  local label = node:parent()
+  if node:type() == 'image' and label:type() == 'link_text' then
+    local link = label:parent()
+    local first, left, final, right = link:range()
+    if link:type() ~= 'inline_link' or first ~= row or final ~= last then return false end
+    local _, start, _, finish = label:range()
+    if line:sub(start + 1, col):find('%S') or ending:sub(stop + 1, finish):find('%S') then return false end
+    col, stop = left, right
+  end
+  return not line:sub(1, col):find('%S') and not ending:sub(stop + 1):find('%S')
+end
+
 function Media:inline(node, text, row, col, last, stop, path)
   local buf = self.view.buf
   local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
@@ -170,7 +190,7 @@ function Media:inline(node, text, row, col, last, stop, path)
     pixels, extra = image_width(text, ending:sub(stop + 1))
     stop = stop + extra
   end
-  local standalone = not line:sub(1, col):find('%S') and not ending:sub(stop + 1):find('%S')
+  local block = standalone(node, row, col, last, stop, line, ending)
   if node:type() == 'image' then
     if not path then
       return
@@ -190,12 +210,12 @@ function Media:inline(node, text, row, col, last, stop, path)
       self.resolve = self.resolve or image_resolver(buf)
       path = self.resolve(path)
     end
-    if standalone then
+    if block then
       return self:add('image', path, row, last, nil, nil, pixels)
     elseif row == last then
       return self:add('image', path, row, last, col, stop, pixels)
     end
-  elseif text:sub(1, 2) == '$$' and standalone then
+  elseif text:sub(1, 2) == '$$' and block then
     self:add('math', vim.trim(text:sub(3, -3)), row, last)
   elseif row == last then
     return self:add('inline', text:gsub('^%$%$?', ''):gsub('%$%$?$', ''), row, last, col, stop)
