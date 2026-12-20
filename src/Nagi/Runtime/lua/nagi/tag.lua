@@ -11,9 +11,9 @@ local function release(id)
   free[#free + 1] = id
 end
 
--- Zero-based buffer row and byte column. Padding is in cells on each side.
-function nagi.tag(buf, row, col, opts)
+local function allocate(buf, opts)
   if buf == 0 then buf = api.nvim_get_current_buf() end
+  assert(api.nvim_buf_is_loaded(buf), 'expected a loaded buffer')
   local text, padding, radius = opts.text, opts.padding or 1, opts.radius or 3
   assert(type(text) == 'string' and text:find('%S') and not text:find('%c'), 'expected a single line label')
   assert(type(padding) == 'number' and padding % 1 == 0 and padding >= 0 and padding <= 64, 'invalid padding')
@@ -30,32 +30,50 @@ function nagi.tag(buf, row, col, opts)
   local tag = { buf = buf, group = 'NagiTag' .. key, fg = opts.foreground or 'fg',
     bg = opts.background, click = opts.on_click }
   local space = (' '):rep(padding)
-  local ok, mark = pcall(function()
-    highlight(tag)
-    return api.nvim_buf_set_extmark(buf, ns, row, col, {
-      virt_text = { { space .. text .. space, tag.group } }, virt_text_pos = 'inline',
-    })
-  end)
-  if not ok then release(id); error(mark, 2) end
-  tag.mark = mark
+  local ok, err = pcall(highlight, tag)
+  if not ok then release(id); error(err, 2) end
   tags[id] = tag
-  return function()
+  local function remove()
     if tags[id] ~= tag then return end
-    if api.nvim_buf_is_valid(buf) then api.nvim_buf_del_extmark(buf, ns, mark) end
+    if tag.mark and api.nvim_buf_is_loaded(buf) then api.nvim_buf_del_extmark(buf, ns, tag.mark) end
     release(id)
   end
+  return { space .. text .. space, tag.group }, remove, tag
+end
+
+-- Use in virt_lines or virt_text. Remove the owning extmark before releasing
+-- the chunk. A click supplies only the buffer, since the caller owns placement.
+function nagi.tag_chunk(opts)
+  local chunk, remove = allocate(opts.buf or 0, opts)
+  return chunk, remove
+end
+
+-- Zero-based buffer row and byte column. Padding is in cells on each side.
+function nagi.tag(buf, row, col, opts)
+  local chunk, remove, tag = allocate(buf, opts)
+  local ok, mark = pcall(api.nvim_buf_set_extmark, buf, ns, row, col, {
+    virt_text = { chunk }, virt_text_pos = 'inline',
+  })
+  if not ok then remove(); error(mark, 2) end
+  tag.mark = mark
+  return remove
 end
 
 function nagi._click_tag(id)
   local tag = tags[id]
   if not tag or not tag.click then return end
+  if not tag.mark then return tag.click(tag.buf) end
   local pos = api.nvim_buf_get_extmark_by_id(tag.buf, ns, tag.mark, {})
   if pos[1] then tag.click(tag.buf, pos[1], pos[2]) end
 end
 
 api.nvim_create_autocmd('BufUnload', { callback = function(ev)
+  -- :edit can retain extmarks after their tag IDs have been released.
   for id, tag in pairs(tags) do
-    if tag.buf == ev.buf then release(id) end
+    if tag.buf == ev.buf then
+      if tag.mark then api.nvim_buf_del_extmark(ev.buf, ns, tag.mark) end
+      release(id)
+    end
   end
 end })
 api.nvim_create_autocmd('ColorScheme', { callback = function()

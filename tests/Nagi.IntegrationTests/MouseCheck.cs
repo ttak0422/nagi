@@ -10,7 +10,7 @@ sealed class MouseCheck
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern int fencePixel(nint texture, int x, int y, int lower);
 
-    enum Step { Start, Tag, Removed, Ready, Click, Drag, Wheel, Done }
+    enum Step { Start, Tag, Removed, Chunk, Released, Ready, Click, Drag, Wheel, Done }
     Step step;
     public string Status => step.ToString();
 
@@ -44,6 +44,25 @@ sealed class MouseCheck
                 pointerEvent(2, 3.5, 2.5);
                 break;
             case Step.Removed when g[0][0].Text == "o" && g[2][1].Text == "b":
+                rpc.Send("nvim_command", """
+                    lua
+                    local api=vim.api; local ns=api.nvim_create_namespace('test.header');
+                    local chunk,release;
+                    chunk,release=nagi.tag_chunk({text='VIEW',on_click=function(buf)
+                      assert(buf==api.nvim_get_current_buf());
+                      api.nvim_buf_clear_namespace(buf,ns,0,-1); release(); release();
+                      api.nvim_buf_set_lines(buf,0,1,false,{'clicked'})
+                    end});
+                    api.nvim_buf_set_extmark(0,ns,0,0,{virt_lines={{{'Note '},chunk}}})
+                    """.Replace('\n', ' '));
+                step = Step.Chunk;
+                break;
+            case Step.Chunk when g[1][6].Text == "V" && g[3][1].Text == "b":
+                step = Step.Released;
+                pointerEvent(0, 7.5, 1.5);
+                pointerEvent(2, 7.5, 1.5);
+                break;
+            case Step.Released when g[0][0].Text == "c" && g[2][1].Text == "b":
                 rpc.Send("nvim_command", "bwipeout!");
                 step = Step.Ready;
                 rpc.Send("nvim_command", """
