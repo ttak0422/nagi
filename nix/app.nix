@@ -25,7 +25,11 @@ let
     CFBundleVersion = core.version;
     CFBundleShortVersionString = core.version;
     NSHighResolutionCapable = true;
-    LSEnvironment = previewEnv // { NAGI_DEFAULT_NVIM = nvim; };
+    # Launch Services does not inherit the terminal's login environment.
+    LSEnvironment = previewEnv // {
+      NAGI_DEFAULT_NVIM = nvim;
+      NAGI_LOGIN_SHELL = "1";
+    };
   });
 in
 pkgs.runCommand "nagi-${core.version}" {

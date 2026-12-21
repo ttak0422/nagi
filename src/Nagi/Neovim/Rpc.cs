@@ -19,18 +19,49 @@ sealed class Rpc : IDisposable
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
             ?? "nvim";
-        var start = new ProcessStartInfo(executable)
+        var shell = LoginShell();
+        var start = new ProcessStartInfo(shell is null ? executable : "/bin/sh")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
         };
         start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
+        start.Environment.Remove("NAGI_LOGIN_SHELL");
+        if (shell is not null)
+        {
+            // Keep login startup output and input away from the MessagePack pipes.
+            // Restore both only when replacing the login shell with Neovim.
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("exec 3>&1 4<&0; exec \"$@\" </dev/null >&2");
+            start.ArgumentList.Add("nagi");
+            start.ArgumentList.Add(shell);
+            start.ArgumentList.Add("-l");
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("exec \"$@\" <&4 >&3 3>&- 4<&-");
+            start.ArgumentList.Add("nagi");
+            start.ArgumentList.Add(executable);
+        }
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
         start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
             + $"require('nagi.bootstrap')({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
+    }
+
+    static string? LoginShell()
+    {
+        if (Environment.GetEnvironmentVariable("NAGI_LOGIN_SHELL") != "1")
+            return null;
+        var shell = Environment.GetEnvironmentVariable("SHELL");
+        if (string.IsNullOrEmpty(shell)) return "/bin/zsh";
+        // Other shells need their own positional argument syntax. Preserve the
+        // inherited environment instead of trying to run a POSIX script in them.
+        if (Path.IsPathFullyQualified(shell) && File.Exists(shell) &&
+            Path.GetFileName(shell) is ("zsh" or "bash" or "sh" or "dash" or "ksh"))
+            return shell;
+        Console.Error.WriteLine("Nagi: unsupported login shell; using the inherited environment.");
+        return null;
     }
 
     public void ResizeGrid(int id, int width, int height)

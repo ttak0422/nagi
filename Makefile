@@ -46,5 +46,9 @@ check: test
 	export NAGI_NVIM="$$tmp/nvim"
 	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:-nvim}" "$$@"' > "$$NAGI_NVIM"
 	chmod +x "$$NAGI_NVIM"
-	nix run . -- -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$$NAGI_CASE"
+	mkdir "$$tmp/zsh"
+	printf '%s\n' 'printf "login startup output\n"' \
+	  'export NAGI_TEST_PROFILE=loaded' > "$$tmp/zsh/.zprofile"
+	ZDOTDIR="$$tmp/zsh" SHELL=/bin/zsh NAGI_LOGIN_SHELL=1 NAGI_EXPECT_PROFILE=1 \
+	  nix run . -- -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$$NAGI_CASE"
 endif

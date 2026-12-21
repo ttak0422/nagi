@@ -1,5 +1,10 @@
 -- Run as the init file so the check observes what user configuration sees.
 local identified = vim.g.nagi == true
+if vim.env.NAGI_EXPECT_PROFILE == '1' and
+    (vim.env.NAGI_TEST_PROFILE ~= 'loaded' or vim.env.NAGI_LOGIN_SHELL ~= nil) then
+  io.stderr:write('Nagi did not initialize the login environment correctly\n')
+  vim.cmd('cquit 1')
+end
 local replies = {}
 vim.api.nvim_create_autocmd('TermResponse', {
   callback = function(ev)
