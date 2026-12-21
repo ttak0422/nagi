@@ -15,6 +15,25 @@ function Media.measure(item)
   end
 end
 
+local function visible(item, editing)
+  return item.width
+    and item.table_row ~= 'editing'
+    and not (editing and editing >= item.first and editing <= item.last)
+end
+
+-- Blocks include both fence rows. Inline spans use half-open byte ranges,
+-- even when the table layout draws them on a continuation line.
+function Media.at(view, row, col, editing)
+  for _, item in ipairs(view.blocks) do
+    if row >= item.first and row <= item.last
+      and (not item.inline or (col >= item.col and col < item.stop))
+      and visible(item, editing)
+    then
+      return item
+    end
+  end
+end
+
 function Media.display(view, editing)
   local buf = view.buf
   local width, previews = view.width, view.media
@@ -23,12 +42,7 @@ function Media.display(view, editing)
   end
   view.displayed = #view.blocks > 0
   for _, item in ipairs(view.blocks) do
-    if
-      item.width
-      and item.table_row ~= 'editing'
-      and not item.table_continuation
-      and not (editing and editing >= item.first and editing <= item.last)
-    then
+    if visible(item, editing) and not item.table_continuation then
       local columns = math.max(1, math.min(width, item.columns))
       local rows = item.rows or item.inline and 1
         or math.max(

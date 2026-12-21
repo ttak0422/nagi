@@ -13,16 +13,34 @@ sealed class WindowGrid(int id)
     public bool Separate => Floating || Scale != 1;
     public (int Width, int Height) Requested;
     Cell[] cells = [];
-    public readonly record struct Hit(int Row, int Start, int End, int Id);
-    public Hit[] Tags { get; private set; } = [];
-    bool tagsChanged;
+    public readonly record struct Hit(int Row, int Start, int End, int Tag = 0, int Preview = 0);
+    public Hit[] Hits { get; private set; } = [];
+    bool hitsChanged;
     List<Hit>? scratch;
 
-    // Only windows containing interactive labels need a hit map.
-    public void UpdateTags(Dictionary<int, Style> styles)
+    static bool ClickableTag(int decoration) => decoration >= 128 && (decoration & 64) != 0;
+
+    // Match drawPreview's token[:slice:count] and ignore clipped slice headers.
+    static int PreviewToken(ReadOnlySpan<Cell> cells)
     {
-        if (!tagsChanged) return;
-        tagsChanged = false;
+        Span<int> fields = stackalloc int[] { 0, 0, 0 };
+        int field = 0;
+        while (!cells.IsEmpty && cells[^1].Text == " ") cells = cells[..^1];
+        foreach (var cell in cells)
+        {
+            if (cell.Text == ":" && field < 2) { field++; continue; }
+            if (cell.Text is not [>= '0' and <= '9'] || fields[field] > 10000000) return 0;
+            fields[field] = fields[field] * 10 + cell.Text[0] - '0';
+        }
+        if (field != 0 && (field != 2 || fields[1] >= fields[2] || fields[2] > 65535)) return 0;
+        return fields[0];
+    }
+
+    // Only windows containing interactive labels or previews need a hit map.
+    public void UpdateHits(Dictionary<int, Style> styles)
+    {
+        if (!hitsChanged) return;
+        hitsChanged = false;
         var hits = scratch ??= [];
         hits.Clear();
         for (int y = 0; y < Height; y++)
@@ -32,12 +50,20 @@ sealed class WindowGrid(int id)
             {
                 int start = x, style = row[x++].Style;
                 while (x < Width && row[x].Style == style) x++;
-                if (styles.TryGetValue(style, out var s) && s.Decoration >= 128 && (s.Decoration & 64) != 0)
-                    hits.Add(new(y, start, x, s.Decoration >> 7));
+                if (!styles.TryGetValue(style, out var s)) continue;
+                if (ClickableTag(s.Decoration))
+                    hits.Add(new(y, start, x, Tag: s.Decoration >> 7));
+                else if (s.Decoration == 16)
+                {
+                    // Selection highlights can split a single preview into several styles.
+                    while (x < Width && styles.TryGetValue(row[x].Style, out var next) && next.Decoration == 16) x++;
+                    int token = PreviewToken(row[start..x]);
+                    if (token > 0) hits.Add(new(y, start, x, Preview: token));
+                }
             }
         }
-        if (!System.Runtime.InteropServices.CollectionsMarshal.AsSpan(hits).SequenceEqual(Tags))
-            Tags = hits.ToArray();
+        if (!System.Runtime.InteropServices.CollectionsMarshal.AsSpan(hits).SequenceEqual(Hits))
+            Hits = hits.ToArray();
     }
     public Span<Cell> this[int row] => cells.AsSpan(row * Width, Width);
 
@@ -52,14 +78,14 @@ sealed class WindowGrid(int id)
         Width = width;
         Height = height;
         cells = next;
-        tagsChanged |= Tags.Length != 0;
+        hitsChanged |= Hits.Length != 0;
     }
 
     public void Clear()
     {
         Array.Clear(cells);
-        Tags = [];
-        tagsChanged = false;
+        Hits = [];
+        hitsChanged = false;
     }
 
     public int ScreenRow(int row) => Top + (int)Math.Floor(row * Scale);
@@ -77,9 +103,9 @@ sealed class WindowGrid(int id)
     {
         int row = r.ReadInt32(), col = r.ReadInt32(), style = 0;
         Damage(dirty, row, row + 1);
-        if (!tagsChanged)
-            foreach (var tag in Tags)
-                if (tag.Row == row) { tagsChanged = true; break; }
+        if (!hitsChanged)
+            foreach (var hit in Hits)
+                if (hit.Row == row) { hitsChanged = true; break; }
         var line = this[row];
         for (int count = r.ReadArrayHeader(); count > 0; count--)
         {
@@ -90,7 +116,7 @@ sealed class WindowGrid(int id)
                 style = r.ReadInt32();
                 if (styles.TryGetValue(style, out var s))
                 {
-                    if (s.Decoration >= 128 && (s.Decoration & 64) != 0) tagsChanged = true;
+                    if (s.Decoration == 16 || ClickableTag(s.Decoration)) hitsChanged = true;
                     // Only the top row receives Visual updates from Neovim.
                     if (s.Decoration is >= 1 and <= 6 && row + 1 < Height)
                         Damage(dirty, row + 1, row + 2);
@@ -105,7 +131,7 @@ sealed class WindowGrid(int id)
 
     public void Scroll(int top, int bottom, int left, int right, int rows)
     {
-        tagsChanged |= Tags.Length != 0;
+        hitsChanged |= Hits.Length != 0;
         for (int i = 0; i < bottom - top; i++)
         {
             int y = rows > 0 ? top + i : bottom - 1 - i;

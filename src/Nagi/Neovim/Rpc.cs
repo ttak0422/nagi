@@ -50,18 +50,26 @@ sealed class Rpc : IDisposable
 
     MouseCell? lastMove;
     int pressedTag;
+    bool pressedPreview;
     public void Mouse(string button, string action, string modifiers, double x, double y)
     {
-        var cell = grid.Mouse.Locate(x, y, out int tag);
+        var cell = grid.Mouse.Locate(x, y, out var hit);
         if (button == "left")
         {
-            if (action == "press") pressedTag = modifiers.Length == 0 ? tag : 0;
-            if (pressedTag != 0)
+            if (action is "press" or "double")
+            {
+                pressedTag = modifiers.Length == 0 ? hit.Tag : 0;
+                pressedPreview = action == "double" && hit.Preview != 0;
+                if (pressedPreview) UiEvents.ZoomPreview(hit.Preview);
+                action = "press";
+            }
+            if (pressedTag != 0 || pressedPreview)
             {
                 if (action == "release")
                 {
-                    if (tag == pressedTag) Send("nvim_command", $"lua nagi._click_tag({tag})");
+                    if (pressedTag != 0 && hit.Tag == pressedTag) Send("nvim_command", $"lua nagi._click_tag({pressedTag})");
                     pressedTag = 0;
+                    pressedPreview = false;
                 }
                 return;
             }

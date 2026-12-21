@@ -18,7 +18,7 @@ sealed class MarkdownCheck
 
     public bool Advance(Grid grid, Rpc rpc)
     {
-        int Decoration(int row) => grid.Colors(grid[row][0].Style, false).flags >> 8;
+        int Decoration(int row, int col = 0) => grid.Colors(grid[row][col].Style, false).flags >> 8;
         string Row(int row) => string.Concat(grid[row].ToArray().Select(c => c.Text)).TrimEnd();
         switch (step)
         {
@@ -77,18 +77,29 @@ sealed class MarkdownCheck
                     throw new IOException("Missing table continuations after leaving insert mode");
                 step = Step.Media;
                 rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'日 $x^2$.','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
                     """);
                 break;
-            case Step.Media when Decoration(1) == 16 && Decoration(3) == 16 && (Decoration(5) == 16 || Decoration(6) == 16):
+            case Step.Media when Decoration(0, 3) == 16 && Decoration(1) == 16 && Decoration(3) == 16 &&
+                                 (Decoration(5) == 16 || Decoration(6) == 16):
                 var texture = currentTexture();
                 if (cellPixel(texture, 2, Decoration(5) == 16 ? 5 : 6) != 0xff0000 || headingRowHash(texture, 1) == headingRowHash(texture, 2)
                     || headingRowHash(texture, 3) == headingRowHash(texture, 2))
                     throw new IOException("Image or math missing from Metal texture");
                 step = Step.Enlarged;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'![test]('..vim.env.HOME..'/sample.svg)','','body'}); vim.cmd('normal! G'); nagi.set_font_size(0,nagi.get_font_size(0)*1.125)
-                    """);
+                    lua
+                        local function at(row,col)
+                            vim.api.nvim_win_set_cursor(0,{row,col})
+                            return nagi.markdown.media_at_cursor()
+                        end
+                        assert(at(1,3)==nil and at(1,4)=='math' and at(1,8)=='math' and at(1,9)==nil)
+                        assert(nagi.markdown.zoom()==false)
+                        assert(at(4,0)=='math' and at(6,0)=='image')
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'![test]('..vim.env.HOME..'/sample.svg)','','body'})
+                        vim.cmd('normal! G')
+                        nagi.set_font_size(0,nagi.get_font_size(0)*1.125)
+                    """.Replace('\n', ' '));
                 break;
             case Step.Enlarged:
             case Step.Reduced:

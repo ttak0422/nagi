@@ -9,6 +9,8 @@ sealed class DiagramCheck(bool customTheme)
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
+    [DllImport("TextureProbe")] static extern int checkPreviewZoom(int token, int exercise);
+    [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
 
     // The first node has a pale explicit fill and inherits the label color.
     static bool HasFill(int rgb)
@@ -26,7 +28,7 @@ sealed class DiagramCheck(bool customTheme)
         if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
     }
 
-    enum Step { Start, Preview, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore }
+    enum Step { Start, Preview, Zoom, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore }
     Step step;
     ulong original;
     int token;
@@ -85,10 +87,45 @@ sealed class DiagramCheck(bool customTheme)
                 token = currentToken;
                 if (cellPixel(currentTexture(), 0, 3) != grid.Background)
                     throw new IOException("Diagram margin covered the editor background");
+                step = Step.Zoom;
+                rpc.Send("nvim_command", """
+                    lua
+                    local md = nagi.markdown
+                    assert(md.media_at_cursor() == nil and md.zoom() == false)
+                    for _,row in ipairs({2,6,4}) do
+                      vim.api.nvim_win_set_cursor(0,{row,0})
+                      assert(md.media_at_cursor() == 'mermaid')
+                    end
+                    local size = nagi.get_font_size(0)
+                    vim.keymap.set('n','<C-=>',function()
+                      if not md.zoom() then nagi.set_font_size(0, size+1) end
+                    end, {buffer=true})
+                    vim.cmd.normal(vim.keycode('<C-=>'))
+                    assert(nagi.get_font_size(0) == size)
+                    vim.keymap.del('n','<C-=>',{buffer=true})
+                    vim.cmd.NagiMarkdownZoom()
+                    -- WebKit's sharper image arrives independently of grid updates.
+                    vim.g.zoom_timer = vim.fn.timer_start(40,function()
+                      vim.api.nvim_win_set_cursor(0,{4,vim.fn.col('.')==1 and 1 or 0})
+                    end,{['repeat']=-1})
+                    """);
+                break;
+            case Step.Zoom:
+                int state = checkPreviewZoom(token, 1);
+                if (state < 0) throw new IOException($"Invalid diagram zoom: {state}");
+                if (state != 2) break;
+                if (currentToken != token || headingRowHash(currentTexture(), 2) != original)
+                    throw new IOException("Zoom changed the inline diagram");
+                pointerEvent(4, 3, 2.5);
+                pointerEvent(2, 3, 2.5);
+                if (checkPreviewZoom(token, 0) != 1)
+                    throw new IOException("Double click did not reopen the diagram");
                 step = Step.Recolor;
+                rpc.Send("nvim_command", "call timer_stop(g:zoom_timer) | normal! gg");
                 rpc.Send("nvim_command", "highlight Normal guibg=#192a3b | doautocmd ColorScheme");
                 break;
             case Step.Recolor when preview && token != currentToken && grid.Background == 0x192a3b:
+                if (checkPreviewZoom(token, 0) != 0) throw new IOException("Released preview remained open");
                 if (cellPixel(currentTexture(), 0, 3) != 0x192a3b || !HasFill(0xe3f2fd))
                     throw new IOException("Diagram did not follow a same-mode color scheme change");
                 token = currentToken;
@@ -120,7 +157,11 @@ sealed class DiagramCheck(bool customTheme)
             case Step.Source when grid.Y == 3 && grid[1][0].Text == "~" && grid[3][6].Text == "B":
                 if (grid[2][83].Text != "x")
                     throw new IOException("Source view did not restore the annotation");
-                rpc.Send("nvim_command", "lua vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_get_namespaces()['test.annotation'],0,-1)");
+                rpc.Send("nvim_command", """
+                    lua
+                    assert(not nagi.markdown.media_at_cursor() and not nagi.markdown.zoom())
+                    vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_get_namespaces()['test.annotation'],0,-1)
+                    """);
                 step = Step.Edited;
                 rpc.Send("nvim_input", " --> C<Esc>");
                 break;

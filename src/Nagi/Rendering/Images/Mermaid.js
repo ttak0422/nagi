@@ -53,8 +53,14 @@ if (kind === 1 || kind === 2) {
   }
 }
 const scale = Math.min(1, 800 / width, 640 / height);
-const w = Math.max(1, Math.ceil(width * scale)) * density;
-const h = Math.max(1, Math.ceil(height * scale)) * density;
+let w = Math.max(1, Math.ceil(width * scale)) * density;
+let h = Math.max(1, Math.ceil(height * scale)) * density;
+if (zoom) {
+  // Preserve the inline aspect ratio and limit the overlay to 32 MiB of RGBA.
+  const factor = Math.min(4096 / w, 4096 / h, Math.sqrt(8 * 1024 * 1024 / (w * h)));
+  w = Math.floor(w * factor);
+  h = Math.floor(h * factor);
+}
 root.style.maxWidth = 'none';
 root.style.width = w + 'px';
 root.style.height = h + 'px';

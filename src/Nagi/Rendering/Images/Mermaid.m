@@ -2,6 +2,7 @@
 #import "PreviewSequence.h"
 #import <QuartzCore/QuartzCore.h>
 #import "Rendering/Canvas.h"
+#import "Platform/macOS/PreviewZoom.h"
 
 // One offscreen page, created lazily. Only immutable snapshots cross from
 // AppKit to the RPC reader. The Lua side serializes and cancels requests.
@@ -25,11 +26,19 @@ static NSUInteger sequenceBytes;
 static NSArray *cacheKey;
 static NSCache *snapshots;
 
+// Only live diagrams and math retain their bounded source and theme. A zoom
+// shares the sandboxed page, but never replaces an inline snapshot or its size.
+static NSMutableDictionary<NSNumber *, NSArray *> *vectors;
+static int pendingZoom;
+static dispatch_block_t pendingPreview;
+static void pumpZoom(void);
+
 static void finish(int token, NSImage *snapshot) {
     if (token != active) return;
     active = 0;
     CGImageRef image = [snapshot CGImageForProposedRect:NULL context:nil hints:nil];
-    if (image) {
+    if (image && complete) {
+        if (previewType <= 2) vectors[@(token)] = cacheKey;
         CGFloat width = snapshot.size.width;
         storeImage(token, (__bridge id)image, previewType == 3 ? MIN(width, requestedWidth) : 0);
         if (cacheKey) [snapshots setObject:snapshot forKey:cacheKey
@@ -37,7 +46,13 @@ static void finish(int token, NSImage *snapshot) {
     }
     cacheKey = nil;
     if (!images.count) page = nil;
-    complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
+    if (complete) complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
+    else if (image && vectors[@(token)]) sharpenPreviewZoom(token,image);
+    if (pendingPreview) {
+        dispatch_block_t next = pendingPreview;
+        pendingPreview = nil;
+        next();
+    } else pumpZoom();
 }
 
 static NSString *renderScript;
@@ -70,11 +85,12 @@ static void render(int token, NSString *source, BOOL dark, int background) {
     NSString *bg = [NSString stringWithFormat:@"#%06x", background & 0xffffff];
     NSDictionary *arguments = @{
         @"kind": @(previewType), @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
-        @"styles": dark ? darkStyles : lightStyles,
+        @"styles": dark ? darkStyles : lightStyles, @"zoom": @(!complete),
     };
     [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (token != active || request != generation) return;
+        if (!complete && token != zoomedPreview()) { finish(token,nil); return; }
         NSArray *natural = previewType == 3 && [result isKindOfClass:NSArray.class] ? result : nil;
         if (natural.count == 3) result = natural[0];
         if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
@@ -105,6 +121,64 @@ static void render(int token, NSString *source, BOOL dark, int background) {
 }
 @end
 
+// A NULL completion requests a sharper copy for the overlay.
+static void startPreview(int token, int type, NSString *source, int dark, int background, Completion callback) {
+    static DiagramPage *delegate;
+    uint64_t request = ++generation;
+    active = token;
+    previewType = type;
+    complete = callback;
+    if (!snapshots) {
+        snapshots = [NSCache new];
+        snapshots.countLimit = 32;
+        snapshots.totalCostLimit = 32*1024*1024;
+    }
+    cacheKey = callback && source.length <= 131072 ? @[@(type),source,@(dark),@(background)] : nil;
+    NSImage *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
+    if (cached) { finish(token,cached); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        if (active != token || request != generation) return;
+        page = nil;
+        finish(token,nil);
+    });
+    if (page) { render(token,source,dark,background); return; }
+    NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PELE_JS"];
+    NSString *bundle = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+    if (!bundle) bundle = @"";
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bundle
+        injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
+    page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,800,640) configuration:config];
+    page.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    delegate = [DiagramPage new];
+    delegate.source = source;
+    delegate.dark = dark;
+    delegate.background = background;
+    page.navigationDelegate = delegate;
+    [page loadHTMLString:@"<!doctype html><meta http-equiv=\"Content-Security-Policy\" "
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><body></body>"
+        baseURL:nil];
+}
+
+static void pumpZoom(void) {
+    if (active || !pendingZoom) return;
+    int token = pendingZoom;
+    pendingZoom = 0;
+    NSArray *key = vectors[@(token)];
+    if (key && token == zoomedPreview())
+        startPreview(token,[key[0] intValue],key[1],[key[2] intValue],[key[3] intValue],NULL);
+}
+
+void zoomPreview(int token) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id snapshot = images[@(token)];
+        if (!snapshot || !showPreviewZoom(token,snapshot)) return;
+        pendingZoom = token == active ? 0 : token;
+        pumpZoom();
+    });
+}
+
 void renderPreview(int token, int type, const char *text, int dark, int background, int limit, Completion callback) {
     NSString *source = [NSString stringWithUTF8String:text];
     PreviewSequence *sequence = nil;
@@ -112,15 +186,17 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
         @autoreleasepool { sequence = [PreviewSequence decode:source]; }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        static DiagramPage *delegate;
-        if (active || !source || token <= 0 || (type != 3 && source.length > 32768)) { callback(token,0,0); return; }
+        if ((active && complete) || pendingPreview || !source || token <= 0 || (type != 3 && source.length > 32768)) {
+            callback(token,0,0);
+            return;
+        }
         if (!images) {
             images = [NSMutableDictionary new];
+            vectors = [NSMutableDictionary new];
             imageWidths = [NSMutableDictionary new];
         }
         requestedWidth = limit > 0 ? limit : INT_MAX;
         if (images.count >= 64) { callback(token,0,0); return; }
-        uint64_t request = ++generation;
         if (sequence && sequenceBytes + sequence.bytes <= 96*1024*1024) {
             sequence.start = CACurrentMediaTime();
             sequenceBytes += sequence.bytes;
@@ -130,45 +206,16 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
             callback(token,(int)CGImageGetWidth(first),(int)CGImageGetHeight(first));
             return;
         }
-        active = token;
-        previewType = type;
-        complete = callback;
-        if (!snapshots) {
-            snapshots = [NSCache new];
-            snapshots.countLimit = 32;
-            snapshots.totalCostLimit = 32*1024*1024;
-        }
-        cacheKey = source.length <= 131072 ? @[@(type),source,@(dark),@(background)] : nil;
-        NSImage *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
-        if (cached) { finish(token,cached); return; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
-            if (active != token || request != generation) return;
-            page = nil;
-            finish(token,nil);
-        });
-        if (page) { render(token,source,dark,background); return; }
-        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PELE_JS"];
-        NSString *bundle = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
-        if (!bundle) bundle = @"";
-        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-        [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:bundle
-            injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
-        page = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,800,640) configuration:config];
-        page.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-        delegate = [DiagramPage new];
-        delegate.source = source;
-        delegate.dark = dark;
-        delegate.background = background;
-        page.navigationDelegate = delegate;
-        [page loadHTMLString:@"<!doctype html><meta http-equiv=\"Content-Security-Policy\" "
-            "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\"><body></body>"
-            baseURL:nil];
+        // Lua serializes inline requests. At most one can arrive during a zoom.
+        if (active) pendingPreview = ^{ startPreview(token,type,source,dark,background,callback); };
+        else startPreview(token,type,source,dark,background,callback);
     });
 }
 
 void releasePreview(int token) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        closePreviewZoom(token);
+        [vectors removeObjectForKey:@(token)];
         @synchronized (images) {
             id entry = images[@(token)];
             if ([entry isKindOfClass:PreviewSequence.class]) sequenceBytes -= ((PreviewSequence *)entry).bytes;

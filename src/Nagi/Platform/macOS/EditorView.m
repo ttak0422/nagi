@@ -1,5 +1,6 @@
 #import <QuartzCore/CATransaction.h>
 #import <AppKit/AppKit.h>
+#import "PreviewZoom.h"
 #import "WebView.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
@@ -7,7 +8,7 @@
 static void (*input)(const char *, int, int);
 typedef void (*MouseInput)(int, int, int, double, double);
 static MouseInput mouseInput;
-enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move };
+enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move, DoublePress };
 enum { WheelButton = 5, MoveButton = 6 };
 
 static int modifiers(NSEvent *event) {
@@ -21,6 +22,14 @@ static int modifiers(NSEvent *event) {
 static NSWindow *window;
 static CAMetalLayer *surface;
 static NSEdgeInsets padding;
+
+NSView *editorView(void) { return window.contentView; }
+
+static void requestQuit(void) {
+    // Neovim may need to prompt for unsaved buffers.
+    closePreviewZoom(zoomedPreview());
+    input(NULL, 0, 0);
+}
 
 static NSSize paddedSize(CGFloat width, CGFloat height) {
     return NSMakeSize(width + padding.left + padding.right, height + padding.top + padding.bottom);
@@ -48,7 +57,7 @@ static void resizeGrid(void) {
 @end
 @implementation EditorWindow
 - (void)sendEvent:(NSEvent *)event {
-    if (!handleWebEvent(self, event)) [super sendEvent:event];
+    if (zoomedPreview() || !handleWebEvent(self, event)) [super sendEvent:event];
 }
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
@@ -61,9 +70,9 @@ static void resizeGrid(void) {
     CGFloat scrollX, scrollY;
 }
 - (BOOL)acceptsFirstResponder { return YES; }
-- (BOOL)windowShouldClose:(NSWindow *)sender { input(NULL, 0, 0); return NO; }
+- (BOOL)windowShouldClose:(NSWindow *)sender { requestQuit(); return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    input(NULL, 0, 0);
+    requestQuit();
     return NSTerminateCancel;
 }
 - (void)windowDidResize:(NSNotification *)note {
@@ -80,6 +89,9 @@ static void resizeGrid(void) {
         && p.y < floor(surface.bounds.size.height / CellH);
 }
 - (void)button:(NSEvent *)event action:(int)action {
+    // Other mouse buttons can bubble up from the overlay. Finish a press
+    // that began in the editor, but don't start another one behind the image.
+    if (zoomedPreview() && action != Release) return;
     NSInteger button = event.buttonNumber;
     if (button < 0 || button > 4) return;
     NSPoint p = [self gridPoint:event];
@@ -87,6 +99,7 @@ static void resizeGrid(void) {
     if (action == Press) {
         if (![self insideGrid:p]) return;
         pressed |= bit;
+        if (button == 0 && event.clickCount == 2 && !modifiers(event)) action = DoublePress;
     } else {
         if (!(pressed & bit)) return;
         if (action == Release) pressed &= ~bit;
@@ -113,11 +126,13 @@ static void resizeGrid(void) {
 - (void)otherMouseUp:(NSEvent *)event { [self button:event action:Release]; }
 
 - (void)mouseMoved:(NSEvent *)event {
+    if (zoomedPreview()) return;
     NSPoint p = [self gridPoint:event];
     if ([self insideGrid:p]) mouseInput(MoveButton, Move, modifiers(event), p.x, p.y);
 }
 
 - (void)scrollWheel:(NSEvent *)event {
+    if (zoomedPreview()) return;
     NSPoint p = [self gridPoint:event];
     if (![self insideGrid:p]) return;
     CGFloat dx = event.scrollingDeltaX, dy = event.scrollingDeltaY;
@@ -140,6 +155,7 @@ static void resizeGrid(void) {
 }
 // Let the editor resolve buffer-local mappings before the global paste mapping.
 - (BOOL)handlePasteKey:(NSEvent *)event {
+    if (zoomedPreview()) return NO;
     NSEventModifierFlags mask = NSEventModifierFlagCommand | NSEventModifierFlagControl |
         NSEventModifierFlagOption | NSEventModifierFlagShift;
     if ((event.modifierFlags & mask) != NSEventModifierFlagCommand ||
@@ -171,7 +187,7 @@ static void resizeGrid(void) {
     NSUInteger mods = event.modifierFlags;
     NSString *raw = event.charactersIgnoringModifiers;
     if (mods & NSEventModifierFlagCommand) {
-        if ([raw isEqual:@"w"]) input(NULL, 0, 0);
+        if ([raw isEqual:@"w"]) requestQuit();
         return;
     }
     BOOL ctrl = mods & NSEventModifierFlagControl;

@@ -1,3 +1,4 @@
+using MessagePack;
 using Nagi.Neovim;
 
 namespace Nagi.Tests;
@@ -22,5 +23,63 @@ public class MouseTests
         await Assert.That(layout.Locate(31, 2)).IsEqualTo(new MouseCell(0, 2, 31));
         layout.Publish([]);
         await Assert.That(layout.Locate(12.75, 4.5)).IsEqualTo(new MouseCell(0, 4, 12));
+    }
+
+    [Test]
+    public async Task PreviewSlicesFollowThePresentedGridAndStayDistinctFromTags()
+    {
+        var layout = new MouseLayout();
+        var split = new WindowGrid(2) { Columns = 30, Rows = 4, Scale = 2 };
+        split.Resize(15, 2);
+        var styles = new Dictionary<int, Style>
+        {
+            [1] = new() { Decoration = 16 },
+            [2] = new() { Decoration = 16, Reverse = true },
+            [3] = new() { Decoration = 17 }, // inline SVG
+            [4] = new() { Decoration = (5 << 7) | 64 },
+        };
+        WriteLine(split, styles, 0, ("42:0", 1));
+        WriteLine(split, styles, 1, ("4", 1), ("2:1:3  ", 2), ("#", 0), ("7   ", 1), ("s", 3), ("T", 4));
+        split.UpdateHits(styles);
+        layout.Publish([split]);
+        layout.Locate(0, 0, out var clipped);
+        layout.Locate(14.5, 2, out var slice);
+        layout.Locate(16, 2, out var gap);
+        layout.Locate(20, 2, out var inline);
+        layout.Locate(26, 2, out var svg);
+        layout.Locate(28, 2, out var tag);
+        await Assert.That(clipped).IsEqualTo(default(WindowGrid.Hit));
+        await Assert.That(slice.Preview).IsEqualTo(42);
+        await Assert.That(gap).IsEqualTo(default(WindowGrid.Hit));
+        await Assert.That(inline.Preview).IsEqualTo(7);
+        await Assert.That(svg).IsEqualTo(default(WindowGrid.Hit));
+        await Assert.That(tag.Tag).IsEqualTo(5);
+
+        split.Scroll(0, 2, 0, 15, 1);
+        split.UpdateHits(styles);
+        layout.Locate(14.5, 2, out var previous);
+        layout.Publish([split]);
+        layout.Locate(14.5, 2, out var cleared);
+        layout.Locate(14.5, 0, out var shifted);
+        await Assert.That(previous).IsEqualTo(slice);
+        await Assert.That(cleared).IsEqualTo(default(WindowGrid.Hit));
+        await Assert.That(shifted.Preview).IsEqualTo(42);
+    }
+
+    static void WriteLine(WindowGrid split, Dictionary<int, Style> styles, int row, params (string Text, int Style)[] runs)
+    {
+        using var writer = new MessagePackWriter();
+        writer.WriteInt32(row); writer.WriteInt32(0);
+        writer.WriteArrayHeader(runs.Sum(run => run.Text.Length));
+        foreach (var (text, style) in runs)
+            foreach (char c in text)
+            {
+                writer.WriteArrayHeader(2); writer.WriteString(c.ToString()); writer.WriteInt32(style);
+            }
+        using var bytes = new MemoryStream();
+        writer.WriteTo(bytes);
+        var reader = new MessagePackReader(bytes.ToArray());
+        try { split.Line(ref reader, [], styles); }
+        finally { reader.Dispose(); }
     }
 }

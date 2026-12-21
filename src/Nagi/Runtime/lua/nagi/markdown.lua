@@ -16,6 +16,36 @@ local function editing_row(buf)
   return api.nvim_win_get_cursor(0)[1] - 1
 end
 
+local function current_media()
+  local buf = api.nvim_get_current_buf()
+  local state = buffers[buf]
+  local view = state and state.views[api.nvim_get_current_win()]
+  if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) or editing_row(buf) then return end
+  local row, col = unpack(api.nvim_win_get_cursor(0))
+  return Media.at(view, row - 1, col, state.editing)
+end
+
+nagi.markdown = {}
+
+---Identify the rendered Markdown preview under the cursor in the current window.
+---@return 'mermaid'|'image'|'math'|nil
+function nagi.markdown.media_at_cursor()
+  local item = current_media()
+  return item and (item.kind == 'inline' and 'math' or item.kind)
+end
+
+---Open the current preview or zoom in again if it is already open.
+---@return boolean requested
+function nagi.markdown.zoom()
+  local item = current_media()
+  if not item then return false end
+  vim.rpcnotify(1, 'nagi_preview_zoom', item.id)
+  return true
+end
+
+api.nvim_create_user_command('NagiMarkdownZoom', nagi.markdown.zoom,
+  { desc = 'Zoom the Markdown preview under the cursor' })
+
 -- Initial native grid before the first frame reports the applied font.
 local metrics = { width = 10, height = 21, points = 16 }
 

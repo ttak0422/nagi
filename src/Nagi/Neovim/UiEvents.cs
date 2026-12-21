@@ -43,6 +43,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
             case "nagi_preview_release" when count == 1:
                 releasePreview(r.ReadInt32());
                 break;
+            case "nagi_preview_zoom" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
+                ZoomPreview(r.ReadInt32());
+                break;
             case "nagi_window_closed" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
                 grid.ForgetWindow(r.ReadInt32());
                 break;
@@ -60,6 +63,8 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         int limit, delegate* unmanaged<int, int, int, void> completed);
     [LibraryImport("MacView")]
     private static partial void releasePreview(int token);
+    [LibraryImport("MacView", EntryPoint = "zoomPreview")]
+    internal static partial void ZoomPreview(int token);
 
     unsafe void Preview(ref MessagePackReader r)
     {

@@ -187,15 +187,58 @@ void pointerEvent(int action, double col, double row) {
                 return;
             }
             NSEventType types[] = {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp};
-            NSEvent *event = [NSEvent mouseEventWithType:types[action] location:point modifierFlags:0
+            BOOL twice = action == 4;
+            NSEvent *event = [NSEvent mouseEventWithType:types[twice ? 0 : action] location:point modifierFlags:0
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
-                context:nil eventNumber:1 clickCount:1 pressure:1];
-            if (action == 0) [view mouseDown:event];
+                context:nil eventNumber:1 clickCount:twice ? 2 : 1 pressure:1];
+            if (action == 0 || twice) [view mouseDown:event];
             if (action == 1) [view mouseDragged:event];
             if (action == 2) [view mouseUp:event];
             return;
         }
     });
+}
+
+// Inspect the live AppKit overlay independently of the editor's Metal texture.
+int checkPreviewZoom(int token, int exercise) {
+    __block int state = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            for (NSView *view in window.contentView.subviews) {
+                if (![view isKindOfClass:NSClassFromString(@"PreviewZoom")]) continue;
+                if (window.firstResponder != view || [[view valueForKey:@"token"] intValue] != token ||
+                    !NSEqualRects(view.frame,window.contentView.bounds)) { state = -1; return; }
+                [view layoutSubtreeIfNeeded];
+                CALayer *picture = [view valueForKey:@"picture"];
+                CGFloat w = NSWidth(picture.frame), fit = NSWidth(picture.superlayer.bounds);
+                if (!picture.contents || fit <= 0) { state = -2; return; }
+                state = 1;
+                if (!exercise || CGImageGetWidth((__bridge CGImageRef)picture.contents) < 2048) return;
+                // This wide diagram was opened once and enlarged a second time via Lua.
+                if (w <= fit) { state = -3; return; }
+                void (^key)(NSString *, unsigned short) = ^(NSString *text, unsigned short code) {
+                    [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                        context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code]];
+                    [view layoutSubtreeIfNeeded];
+                };
+                CGFloat x = NSMinX(picture.frame);
+                key(@"l",37);
+                if (NSMinX(picture.frame) >= x) { state = -4; return; }
+                key(@"0",29);
+                if (fabs(NSWidth(picture.frame)-fit) > 1 || fabs(NSMinX(picture.frame)) > 1) { state = -5; return; }
+                key(@"+",24);
+                if (fabs(NSWidth(picture.frame)-w) > 1) { state = -6; return; }
+                key(@"-",27);
+                if (fabs(NSWidth(picture.frame)-fit) > 1) { state = -7; return; }
+                key(@"\033",53);
+                state = !view.superview && window.firstResponder == window.contentView ? 2 : -8;
+                return;
+            }
+        }
+    });
+    return state;
 }
 
 // Measure the same label at each level, including both halves of the text.
