@@ -35,7 +35,8 @@ end
 -- Fit in logical points before rounding to whole cells. The renderer clips
 -- the last fractional cell to the original or requested width.
 function View:fit_image(image, columns, rows)
-  local scale = math.min(1, (image.pixels or image.width) / image.width,
+  local width = image.size and image.size.width or math.min(image.width, image.pixels or image.width)
+  local scale = math.min(width / image.width,
     columns * self.cell_width / image.width, rows * self.cell_height / image.height)
   return math.max(1, math.ceil(image.width * scale / self.cell_width - 1e-9)),
     math.max(1, math.ceil(image.height * scale / self.cell_height - 1e-9))
@@ -79,7 +80,7 @@ function View.new(buf, win, split)
     api.nvim__ns_set(text, { wins = { win } })
     api.nvim__ns_set(media, { wins = { win } })
   end
-  return setmetatable({ buf = buf, ns = text, media = media, split = split, marks = {}, blocks = {} }, View)
+  return setmetatable({ buf = buf, win = win, ns = text, media = media, split = split, marks = {}, blocks = {} }, View)
 end
 
 -- Keep a margin around the viewport so small scrolls can reuse the same marks.

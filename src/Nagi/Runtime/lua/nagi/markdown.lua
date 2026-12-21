@@ -16,13 +16,14 @@ local function editing_row(buf)
   return api.nvim_win_get_cursor(0)[1] - 1
 end
 
-local function current_media()
-  local buf = api.nvim_get_current_buf()
+local function current_media(win)
+  if win == 0 then win = api.nvim_get_current_win() end
+  local buf = api.nvim_win_get_buf(win)
   local state = buffers[buf]
-  local view = state and state.views[api.nvim_get_current_win()]
-  if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) or editing_row(buf) then return end
-  local row, col = unpack(api.nvim_win_get_cursor(0))
-  return Media.at(view, row - 1, col, state.editing)
+  local view = state and state.views[win]
+  if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) then return end
+  local row, col = unpack(api.nvim_win_get_cursor(win))
+  return Media.at(view, row - 1, col, editing_row(buf) or state.editing), state
 end
 
 nagi.markdown = {}
@@ -30,14 +31,14 @@ nagi.markdown = {}
 ---Identify the rendered Markdown preview under the cursor in the current window.
 ---@return 'mermaid'|'image'|'math'|nil
 function nagi.markdown.media_at_cursor()
-  local item = current_media()
+  local item = current_media(0)
   return item and (item.kind == 'inline' and 'math' or item.kind)
 end
 
 ---Open the current preview or zoom in again if it is already open.
 ---@return boolean requested
 function nagi.markdown.zoom()
-  local item = current_media()
+  local item = current_media(0)
   if not item then return false end
   vim.rpcnotify(1, 'nagi_preview_zoom', item.id)
   return true
@@ -60,6 +61,27 @@ local function ready(item)
   else
     Media.display(item.view, editing_row(item.buf))
   end
+end
+
+---Current displayed width in logical points. Pass 0 for the current window.
+---@param win integer
+---@return number|nil
+function nagi.markdown.get_media_size(win)
+  local item = current_media(win)
+  return item and Media.width(item)
+end
+
+---Resize the preview under this window's cursor in the document.
+---@param win integer
+---@param width? number Logical points, or nil to restore automatic sizing.
+---@return boolean handled
+function nagi.markdown.set_media_size(win, width)
+  assert(width == nil or (type(width) == 'number' and width > 0 and width < math.huge),
+    'media width must be a positive finite number or nil')
+  local item, state = current_media(win)
+  if not item then return false end
+  if Media.resize(item, state, width) then ready(item) end
+  return true
 end
 
 local function normal_bg()
@@ -194,6 +216,7 @@ local function disable(buf, unloading)
   for _, view in pairs(state.views) do
     view:clear()
   end
+  Media.clear_sizes(buf, state)
   for win in pairs(state.windows) do
     restore(state, win)
   end
@@ -214,6 +237,7 @@ local function enable(buf)
     parser = parser,
     group = group,
     views = {},
+    sizes = {},
     windows = {},
     fences = vim.treesitter.query.parse('markdown', '(fenced_code_block) @block'),
   }
@@ -236,7 +260,8 @@ local function enable(buf)
   end)
   api.nvim_create_autocmd({ 'VimResized', 'WinResized', 'WinScrolled', 'WinClosed', 'TabEnter' }, {
     group = group,
-    callback = function()
+    callback = function(ev)
+      if ev.event == 'WinClosed' then Media.clear_sizes(buf, state, tonumber(ev.match)) end
       schedule_view(buf, state)
     end,
   })

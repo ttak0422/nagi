@@ -11,6 +11,7 @@ static WKWebView *page;
 static NSMutableDictionary<NSNumber *, id> *images;
 static int active, previewType, requestedWidth;
 static NSMutableDictionary<NSNumber *, NSNumber *> *imageWidths;
+static NSMutableDictionary<NSNumber *, NSNumber *> *zoomWidths;
 static void storeImage(int token, id image, CGFloat width) {
     @synchronized (images) {
         images[@(token)] = image;
@@ -179,6 +180,18 @@ void zoomPreview(int token) {
     });
 }
 
+// Apply fractional point widths synchronously on the RPC reader, before its
+// next frame. Keep the document's original image width intact for reset.
+int setPreviewWidth(int token, double width) {
+    @synchronized (images) {
+        NSNumber *key = @(token);
+        if (!images[key] || [zoomWidths[key] doubleValue] == width) return 0;
+        if (width > 0) zoomWidths[key] = @(width);
+        else [zoomWidths removeObjectForKey:key];
+        return 1;
+    }
+}
+
 void renderPreview(int token, int type, const char *text, int dark, int background, int limit, Completion callback) {
     NSString *source = [NSString stringWithUTF8String:text];
     PreviewSequence *sequence = nil;
@@ -194,6 +207,7 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
             images = [NSMutableDictionary new];
             vectors = [NSMutableDictionary new];
             imageWidths = [NSMutableDictionary new];
+            zoomWidths = [NSMutableDictionary new];
         }
         requestedWidth = limit > 0 ? limit : INT_MAX;
         if (images.count >= 64) { callback(token,0,0); return; }
@@ -221,6 +235,7 @@ void releasePreview(int token) {
             if ([entry isKindOfClass:PreviewSequence.class]) sequenceBytes -= ((PreviewSequence *)entry).bytes;
             [images removeObjectForKey:@(token)];
             [imageWidths removeObjectForKey:@(token)];
+            [zoomWidths removeObjectForKey:@(token)];
         }
         if (!images.count && !active) page = nil;
     });
@@ -240,8 +255,9 @@ void drawPreview(CGContextRef ctx, CGRect box, const unichar *text, int length, 
     id snapshot;
     CGFloat maxWidth;
     @synchronized (images) {
-        snapshot = images[@(fields[0])];
-        maxWidth = [imageWidths[@(fields[0])] doubleValue];
+        NSNumber *key = @(fields[0]);
+        snapshot = images[key];
+        maxWidth = [(zoomWidths[key] ?: imageWidths[key]) doubleValue];
     }
     if (!snapshot) return;
     if ([snapshot isKindOfClass:PreviewSequence.class])

@@ -46,6 +46,13 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
             case "nagi_preview_zoom" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
                 ZoomPreview(r.ReadInt32());
                 break;
+            case "nagi_preview_width" when count == 2 && r.NextMessagePackType == MessagePackType.Integer:
+                int token = r.ReadInt32();
+                if (token <= 0 || r.NextMessagePackType is not (MessagePackType.Float or MessagePackType.Integer)) break;
+                double width = r.ReadDouble();
+                if (double.IsFinite(width) && width >= 0 && setPreviewWidth(token, width) != 0)
+                    grid.DamagePreview(token);
+                break;
             case "nagi_window_closed" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
                 grid.ForgetWindow(r.ReadInt32());
                 break;
@@ -65,6 +72,8 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
     private static partial void releasePreview(int token);
     [LibraryImport("MacView", EntryPoint = "zoomPreview")]
     internal static partial void ZoomPreview(int token);
+    [LibraryImport("MacView")]
+    private static partial int setPreviewWidth(int token, double width);
 
     unsafe void Preview(ref MessagePackReader r)
     {

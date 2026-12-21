@@ -35,6 +35,15 @@ sealed partial class Grid
         if (!updating) Flush();
     }
 
+    // Width can change without a single grid cell changing. Let the next
+    // redraw or RPC tick flush these rows together with any layout changes.
+    public void DamagePreview(int token)
+    {
+        foreach (var layer in layers)
+            foreach (var hit in layer.Hits)
+                if (hit.Preview == token) layer.Damage(Dirty, hit.Row, hit.Row + 1);
+    }
+
     WindowGrid Get(int id)
     {
         if (!windows.TryGetValue(id, out var layer)) windows.Add(id, layer = new(id));

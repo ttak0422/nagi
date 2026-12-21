@@ -16,30 +16,44 @@ Run this command from the repository root to open the [Markdown demo](demo.md).
 nix run . -- --clean -S scripts/demo.lua
 ```
 
-## Zoom a Markdown preview
+## Resize a Markdown preview
 
-Double-click a rendered Mermaid diagram, image or formula, or place the cursor
-on it and run `:NagiMarkdownZoom`. Both fence lines count as part of a diagram.
-The overlay opens with the whole preview in view. Use `+` / `-` or pinch to zoom,
-`hjkl`, arrow keys, drag or scroll to pan, and `0` to fit. Close it with `q` or
-`Esc`.
+Use `nagi.markdown.get_media_size(win)` to read the displayed width in logical
+points of the Mermaid diagram, image or formula under the cursor. It returns
+`nil` on ordinary text and while the source is visible. Both fence lines count
+as part of a diagram. Pass `0` for the current window.
 
-Nagi leaves your keymaps unchanged. This example uses **Ctrl+=** to zoom a
-preview under the cursor or increase the current window's font size elsewhere.
-Press **Ctrl+=** again in the overlay to zoom in further.
+`nagi.markdown.set_media_size(win, width)` resizes that occurrence in the
+document, preserving its aspect ratio. Pass `nil` to restore automatic sizing.
+It returns `false` if there is no rendered preview under the cursor. The size
+is local to the window and fits within the available space. Inline previews
+in running text stay within one line.
+
+Nagi leaves your keymaps unchanged. This example applies the same multiplier
+to the preview under the cursor or the window's font size elsewhere.
 
 ```lua
 if vim.g.nagi then
-  vim.keymap.set('n', '<C-=>', function()
-    if not nagi.markdown.zoom() then
-      nagi.set_font_size(0, math.min(128, nagi.get_font_size(0) + 1))
+  local function zoom(factor)
+    return function()
+      local width = nagi.markdown.get_media_size(0)
+      if width then
+        nagi.markdown.set_media_size(0, width * factor)
+      else
+        local size = nagi.get_font_size(0) * factor
+        nagi.set_font_size(0, math.max(1, math.min(128, size)))
+      end
     end
-  end)
+  end
+  local step = 1.1
+  vim.keymap.set('n', '<C-=>', zoom(step))
+  vim.keymap.set('n', '<C-+>', zoom(step))
+  vim.keymap.set('n', '<C-->', zoom(1 / step))
 end
 ```
 
 `nagi.markdown.media_at_cursor()` returns `'mermaid'`, `'image'`, `'math'` or
-`nil` without opening the overlay. `nagi.markdown.zoom()` returns `true` when
-it requests a zoom. Both functions use the current window's rendered previews.
-While the source is visible, including during editing or loading, the query
-returns `nil` and `zoom()` returns `false`.
+`nil`. To inspect a preview in a separate overlay, double-click it, run
+`:NagiMarkdownZoom` or call `nagi.markdown.zoom()`. Use `+` / `-` or pinch to
+zoom, `hjkl`, arrow keys, drag or scroll to pan, and `0` to fit. Close the
+overlay with `q` or `Esc`.

@@ -2,16 +2,67 @@ local api = vim.api
 local preview = require('nagi.preview')
 local Media = {}
 Media.__index = Media
+local size_ns = api.nvim_create_namespace('nagi.markdown.size')
+
+-- Track each occurrence across edits and scrolling. Different splits and
+-- identical diagrams can have independent widths.
+function Media.resize(item, state, width)
+  local view, size = item.view, item.size
+  if width == nil then
+    if not size then return false end
+    api.nvim_buf_del_extmark(view.buf, size_ns, size.id)
+    state.sizes[size.id], item.size = nil, nil
+  else
+    width = math.max(1, math.min(width, view.width * view.cell_width))
+    if size and size.width == width then return false end
+    if not size then
+      local col = item.col or 0
+      local id = api.nvim_buf_set_extmark(view.buf, size_ns, item.first, col, {
+        end_col = col + 1, invalidate = true, undo_restore = false,
+      })
+      size = { id = id, win = view.win, kind = item.kind }
+      state.sizes[id], item.size = size, size
+    end
+    size.width = width
+  end
+  return true
+end
+
+function Media.clear_sizes(buf, state, win)
+  for id, size in pairs(state.sizes) do
+    if not win or size.win == win then
+      api.nvim_buf_del_extmark(buf, size_ns, id)
+      state.sizes[id] = nil
+    end
+  end
+end
 
 function Media.measure(item)
   local view = item.view
-  if item.kind == 'image' then
-    item.columns, item.rows = view:fit_image(item, view.width, item.inline and 1 or view.height)
+  item.rows = nil
+  if item.kind == 'image' or item.size then
+    -- A diagram may already occupy 24 rows in a short split.
+    local limit = item.inline and 1 or math.max(view.height, item.last - item.first + 1,
+      item.kind == 'image' and 1 or 24)
+    item.columns, item.rows = view:fit_image(item, view.width, limit)
     item.columns = math.max(#tostring(item.id), item.columns)
   elseif item.inline then
     item.columns = math.max(#tostring(item.id), math.min(80, math.ceil(2 * item.width / item.height)))
-  elseif item.kind ~= 'mermaid' then
+  elseif item.kind == 'mermaid' then
+    item.columns = 80
+  else
     item.columns = math.max(8, math.min(80, math.ceil(item.width / 9)))
+  end
+  if item.rows and not item.inline then
+    item.rows = math.max(item.rows, item.last - item.first + 1)
+    if item.rows > 1 then
+      item.columns = math.max(item.columns, #('%d:%d:%d'):format(item.id, item.rows - 1, item.rows))
+    end
+  end
+  local width = item.size and item.size.width
+  if width ~= item.sent_width then
+    vim.rpcnotify(1, 'nagi_preview_width', item.id, width or 0)
+    item.sent_width = width
   end
 end
 
@@ -34,6 +85,28 @@ function Media.at(view, row, col, editing)
   end
 end
 
+local function dimensions(item)
+  local columns = math.max(1, math.min(item.view.width, item.columns))
+  local rows = item.rows or item.inline and 1
+    or math.max(
+      item.last - item.first + 1,
+      math.min(24, math.ceil(item.height / 20 * math.min(1, columns * 10 / item.width)))
+    )
+  return columns, rows
+end
+
+-- Match drawPreview's aspect fit. A five-row diagram can be much narrower
+-- than the 80 columns reserved by the default overlay.
+function Media.width(item)
+  local view = item.view
+  local columns, rows = dimensions(item)
+  if item.table_slice then columns, rows = #item.table_slice[1], item.table_rows end
+  local width = math.min(columns * view.cell_width, rows * view.cell_height * item.width / item.height)
+  if item.size then return math.min(width, item.size.width) end
+  if item.kind == 'image' then return math.min(width, item.width, item.pixels or item.width) end
+  return width
+end
+
 function Media.display(view, editing)
   local buf = view.buf
   local width, previews = view.width, view.media
@@ -43,12 +116,7 @@ function Media.display(view, editing)
   view.displayed = #view.blocks > 0
   for _, item in ipairs(view.blocks) do
     if visible(item, editing) and not item.table_continuation then
-      local columns = math.max(1, math.min(width, item.columns))
-      local rows = item.rows or item.inline and 1
-        or math.max(
-          item.last - item.first + 1,
-          math.min(24, math.ceil(item.height / 20 * math.min(1, columns * 10 / item.width)))
-        )
+      local columns, rows = dimensions(item)
       local function slice(index)
         local key = (item.inline or rows == 1) and tostring(item.id) or ('%d:%d:%d'):format(item.id, index, rows)
         return { { key .. string.rep(' ', math.max(0, columns - #key)), 'NagiPreview' } }
@@ -123,8 +191,21 @@ function Media.new(view, state, ready)
     bucket[#bucket + 1] = prev
     reuse[prev.source] = bucket
   end
+  local sizes = {}
+  for id, size in pairs(state.sizes) do
+    if size.win == view.win then
+      local row, col = unpack(api.nvim_buf_get_extmark_by_id(view.buf, size_ns, id, {}))
+      if row then
+        sizes[row] = sizes[row] or {}
+        sizes[row][col] = size
+      else
+        state.sizes[id] = nil
+      end
+    end
+  end
   return setmetatable({
     view = view, reuse = reuse, blocks = {}, ready = ready,
+    sizes = sizes,
     dark = state.dark, bg = state.bg, editing = state.editing,
   }, Media)
 end
@@ -157,9 +238,11 @@ function Media:add(kind, source, first, last, col, stop, pixels)
     preview.enqueue(item, self.ready)
   end
   item.first, item.last, item.col, item.stop = first, last, col, stop
-  item.table_slice = nil
+  item.table_slice, item.table_rows = nil, nil
   item.table_continuation = nil
   item.inline = col ~= nil
+  local size = self.sizes[first] and self.sizes[first][col or 0]
+  item.size = size and size.kind == kind and size or nil
   if item.width then Media.measure(item) end
   blocks[#blocks + 1] = item
   return item

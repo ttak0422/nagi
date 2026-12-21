@@ -230,6 +230,8 @@ local function check_preview()
     'See [![demo](assets/a.png)](demo.md) here.',
     '',
     '[![demo](assets/a.png) caption](demo.md)',
+    '',
+    '![parent](../assets/a.png){width=120}',
   })
   local items = {}
   preview.enqueue = function(item, ready)
@@ -239,7 +241,7 @@ local function check_preview()
   local started, reason = pcall(vim.cmd.NagiMarkdown)
   preview.enqueue = enqueue
   assert(started, reason)
-  assert(#items == 9)
+  assert(#items == 10)
   table.sort(items, function(a, b)
     return a.first < b.first or (a.first == b.first and a.col < b.col)
   end)
@@ -302,6 +304,26 @@ local function check_preview()
   assert(w == math.ceil(250 / view.cell_width) and h == math.ceil(125 / view.cell_height))
   local before = view.width
   local win = api.nvim_get_current_win()
+  -- A size override belongs to one occurrence, even with identical links.
+  local get, set = nagi.markdown.get_media_size, nagi.markdown.set_media_size
+  local font = nagi.get_font_size(win)
+  assert(not pcall(get, -1) and not pcall(set, -1, 120))
+  for _, item in ipairs({ items[4], items[10] }) do
+    item.width, item.height = 320, 160
+    item.ready(item)
+  end
+  api.nvim_win_set_cursor(win, { items[4].first + 1, 0 })
+  assert(get(0) == 120 and set(win, 120.5) and get(0) == 120.5)
+  api.nvim_win_set_cursor(win, { items[10].first + 1, 0 })
+  assert(get(win) == 120)
+  api.nvim_win_set_cursor(win, { items[4].first + 1, 0 })
+  assert(get(0) == 120.5 and set(0, 1.5) and get(win) == 1.5 and items[4].rows == 1)
+  assert(not pcall(set, 0, 0) and not pcall(set, 0, 0 / 0) and not pcall(set, 0, math.huge))
+  assert(get(0) == 1.5 and set(0, nil) and get(win) == 120 and items[4].rows > 1)
+  assert(nagi.get_font_size(win) == font)
+  api.nvim_win_set_cursor(win, { 4, 0 })
+  assert(get(0) == nil and set(0, 100) == false)
+
   local function resized()
     local info = vim.fn.getwininfo(win)[1]
     return view.width == info.width - info.textoff

@@ -76,6 +76,7 @@ local function draw(view, data, sizes, alignment, compact)
       if rows > 1 and columns >= #('%d:%d:%d'):format(cell.image.id, rows - 1, rows) then
         cell.ink, cell.rows = columns, rows
         cell.image.table_slice = slice(cell, 0)
+        cell.image.table_rows = rows
         height = math.max(height, rows)
       end
     else
