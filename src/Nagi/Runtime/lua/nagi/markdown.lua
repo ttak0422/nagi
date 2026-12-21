@@ -35,17 +35,17 @@ function nagi.markdown.media_at_cursor()
   return item and (item.kind == 'inline' and 'math' or item.kind)
 end
 
----Open the current preview or zoom in again if it is already open.
+---Open the current preview in a separate overlay.
 ---@return boolean requested
-function nagi.markdown.zoom()
+function nagi.markdown.open_overlay()
   local item = current_media(0)
   if not item then return false end
   vim.rpcnotify(1, 'nagi_preview_zoom', item.id)
   return true
 end
 
-api.nvim_create_user_command('NagiMarkdownZoom', nagi.markdown.zoom,
-  { desc = 'Zoom the Markdown preview under the cursor' })
+api.nvim_create_user_command('NagiMarkdownOverlay', nagi.markdown.open_overlay,
+  { desc = 'Inspect the Markdown preview in an overlay' })
 
 -- Initial native grid before the first frame reports the applied font.
 local metrics = { width = 10, height = 21, points = 16 }
@@ -83,6 +83,24 @@ function nagi.markdown.set_media_size(win, width)
   if Media.resize(item, state, width) then ready(item) end
   return true
 end
+
+---Scale the current preview in place, starting at its displayed width.
+---@param factor? number Positive multiplier, defaults to 1.1.
+---@return boolean handled
+function nagi.markdown.zoom(factor)
+  if factor == nil then factor = 1.1 end
+  assert(type(factor) == 'number' and factor > 0 and factor < math.huge, 'expected a positive zoom factor')
+  local width = nagi.markdown.get_media_size(0)
+  if not width then return false end
+  return nagi.markdown.set_media_size(0, width * factor)
+end
+
+api.nvim_create_user_command('NagiMarkdownZoom', function(opts)
+  if opts.args == 'reset' then return nagi.markdown.set_media_size(0, nil) end
+  local factor
+  if opts.args ~= '' then factor = assert(tonumber(opts.args), 'expected a zoom factor or reset') end
+  nagi.markdown.zoom(factor)
+end, { nargs = '?', desc = 'Scale the Markdown preview in place by a factor, or reset its size' })
 
 local function normal_bg()
   return api.nvim_get_hl(0, { name = 'Normal', link = false }).bg or -1

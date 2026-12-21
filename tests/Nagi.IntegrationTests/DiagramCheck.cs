@@ -99,7 +99,7 @@ sealed class DiagramCheck(bool customTheme)
                       assert(md.media_at_cursor() == 'mermaid')
                     end
                     local font, width = nagi.get_font_size(0), md.get_media_size(0)
-                    assert(md.set_media_size(0, width * 1.1))
+                    vim.cmd.NagiMarkdownZoom()
                     assert(math.abs(md.get_media_size(0) - width * 1.1) < 1e-6)
                     assert(nagi.get_font_size(0) == font)
                     """);
@@ -109,13 +109,13 @@ sealed class DiagramCheck(bool customTheme)
                     Math.Abs(headingWidth(currentTexture(), 3) - originalWidth * 1.1) > 3)
                     throw new IOException("Diagram did not grow in place by the requested factor");
                 step = Step.Smaller;
-                rpc.Send("nvim_command", "lua local md = nagi.markdown; md.set_media_size(0, md.get_media_size(0) / 1.1)");
+                rpc.Send("nvim_command", "lua assert(nagi.markdown.zoom(1 / 1.1))");
                 break;
             case Step.Smaller when preview && grid[6][0].Text == "t":
                 if (grid.Y != 3 || Math.Abs(headingWidth(currentTexture(), 3) - originalWidth) > 1)
                     throw new IOException("Inverse scale did not restore the original diagram size");
                 step = Step.Reset;
-                rpc.Send("nvim_command", "lua assert(nagi.markdown.set_media_size(0, nil))");
+                rpc.Send("nvim_command", "NagiMarkdownZoom reset");
                 break;
             case Step.Reset when preview && grid[1][79].Style == grid[1][0].Style:
                 if (currentToken != token || headingRowHash(currentTexture(), 2) != original)
@@ -123,8 +123,8 @@ sealed class DiagramCheck(bool customTheme)
                 step = Step.Zoom;
                 rpc.Send("nvim_command", """
                     lua
-                    assert(nagi.markdown.zoom())
-                    vim.cmd.NagiMarkdownZoom()
+                    assert(nagi.markdown.open_overlay())
+                    vim.cmd.NagiMarkdownOverlay()
                     -- WebKit's sharper image arrives independently of grid updates.
                     vim.g.zoom_timer = vim.fn.timer_start(40,function()
                       vim.api.nvim_win_set_cursor(0,{4,vim.fn.col('.')==1 and 1 or 0})

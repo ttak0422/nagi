@@ -52,8 +52,13 @@ if vim.g.nagi then
 end
 ```
 
+`nagi.markdown.zoom(factor)` and `:NagiMarkdownZoom [factor]` multiply the
+current width in place. The default factor is 1.1. For example, use
+`:NagiMarkdownZoom 0.8` to shrink a diagram or `:NagiMarkdownZoom reset` to
+restore automatic sizing.
+
 `nagi.markdown.media_at_cursor()` returns `'mermaid'`, `'image'`, `'math'` or
 `nil`. To inspect a preview in a separate overlay, double-click it, run
-`:NagiMarkdownZoom` or call `nagi.markdown.zoom()`. Use `+` / `-` or pinch to
+`:NagiMarkdownOverlay` or call `nagi.markdown.open_overlay()`. Use `+` / `-` or pinch to
 zoom, `hjkl`, arrow keys, drag or scroll to pan, and `0` to fit. Close the
 overlay with `q` or `Esc`.
