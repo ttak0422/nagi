@@ -62,3 +62,12 @@ restore automatic sizing.
 `:NagiMarkdownOverlay` or call `nagi.markdown.open_overlay()`. Use `+` / `-` or pinch to
 zoom, `hjkl`, arrow keys, drag or scroll to pan, and `0` to fit. Close the
 overlay with `q` or `Esc`.
+
+## Startup environment
+
+When your login shell is zsh, Nagi.app starts it in non-interactive login mode.
+Use `~/.zprofile` (or `$ZDOTDIR/.zprofile`) to export variables such as `PATH`,
+`XDG_CONFIG_HOME` and `NAGI_NVIM`. The app skips `.zshrc`.
+
+The `nagi` command and `nix run .` inherit the terminal's environment without
+running the login shell again.

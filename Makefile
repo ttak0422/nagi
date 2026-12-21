@@ -41,10 +41,26 @@ test:
 check: test
 	@tmp=$$(mktemp -d)
 	trap 'rm -rf "$$tmp"' EXIT
+	pkg=$$(nix build . --no-link --print-out-paths)
 	export NAGI_CASE="$$tmp/日本語 test.txt"
 	printf 'test\n' > "$$NAGI_CASE"
-	export NAGI_NVIM="$$tmp/nvim"
-	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:-nvim}" "$$@"' > "$$NAGI_NVIM"
-	chmod +x "$$NAGI_NVIM"
-	nix run . -- -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$$NAGI_CASE"
+	mkdir "$$tmp/zsh"
+	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:-nvim}" "$$@"' > "$$tmp/zsh/nvim"
+	chmod +x "$$tmp/zsh/nvim"
+	printf '%s\n' 'export ZDOTDIR="$$ZDOTDIR/zsh"' > "$$tmp/.zshenv"
+	printf '%s\n' 'echo "login startup output"' 'echo login >> "$$ZDOTDIR/log"' \
+	  'export NAGI_NVIM="$$ZDOTDIR/nvim"' > "$$tmp/zsh/.zprofile"
+	printf '%s\n' 'exit 1' > "$$tmp/zsh/.zshrc"
+	SHELL=/bin/zsh ZDOTDIR="$$tmp" NAGI_NVIM="$$tmp/zsh/nvim" \
+	  "$$pkg/bin/nagi" -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$$NAGI_CASE"
+	test ! -e "$$tmp/zsh/log"
+
+	# Launch Services does not report the app's exit status. Check what Neovim saw.
+	/usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" --env XDG_CONFIG_HOME="$$tmp/.config" \
+	  --env SHELL=/bin/zsh --env ZDOTDIR="$$tmp" --env NAGI_NVIM=/usr/bin/false \
+	  "$$pkg/Applications/Nagi.app" --args --clean -n -i NONE \
+	  -c 'call writefile([$$NAGI_WRAPPED], $$HOME .. "/wrapped")' \
+	  -c 'lua vim.defer_fn(function() vim.cmd("qa!") end, 100)'
+	test "$$(<"$$tmp/zsh/log")" = login
+	test "$$(<"$$tmp/wrapped")" = 1
 endif
