@@ -87,28 +87,41 @@ function View:scroll_key(down)
   if amount > 0 then return amount .. (down and '<C-e>' or '<C-y>') end
 end
 
+local function clear_marks(self)
+  api.nvim_buf_clear_namespace(self.buf, self.ns, 0, -1)
+  api.nvim_buf_clear_namespace(self.buf, self.media, 0, -1)
+  self.marks, self.displayed, self.needs_layout = {}, false, true
+end
+
 function View:clear()
   for _, item in ipairs(self.blocks) do
     preview.release(item)
   end
-  api.nvim_buf_clear_namespace(self.buf, self.ns, 0, -1)
-  api.nvim_buf_clear_namespace(self.buf, self.media, 0, -1)
+  self.blocks = {}
+  clear_marks(self)
 end
 
--- Scope layout to the window only when a document has multiple views.
-function View.new(buf, win, split)
-  local text, media = ns, previews
+-- Changing namespace invalidates the marks, but the images are still usable.
+function View:scope(split)
+  if self.ns then clear_marks(self) end
+  self.ns, self.media, self.split = ns, previews, split
   if split then
-    text = api.nvim_create_namespace('nagi.markdown.' .. win)
-    media = api.nvim_create_namespace('nagi.preview.' .. win)
-    api.nvim__ns_set(text, { wins = { win } })
-    api.nvim__ns_set(media, { wins = { win } })
+    self.ns = api.nvim_create_namespace('nagi.markdown.' .. self.win)
+    self.media = api.nvim_create_namespace('nagi.preview.' .. self.win)
+    api.nvim__ns_set(self.ns, { wins = { self.win } })
+    api.nvim__ns_set(self.media, { wins = { self.win } })
   end
-  return setmetatable({ buf = buf, win = win, ns = text, media = media, split = split, marks = {}, blocks = {} }, View)
+end
+
+function View.new(buf, win, split)
+  local view = setmetatable({ buf = buf, win = win, marks = {}, blocks = {} }, View)
+  view:scope(split)
+  return view
 end
 
 -- Keep a margin around the viewport so small scrolls can reuse the same marks.
 function View:prepare(win, metrics, count, refresh, changed)
+  self.tab, self.last_used = api.nvim_get_current_tabpage(), vim.uv.hrtime()
   local info = vim.fn.getwininfo(win)[1]
   local width = math.max(1, info.width - info.textoff)
   local scale = nagi._window_scale and nagi._window_scale(win, metrics.points) or 1
@@ -116,12 +129,13 @@ function View:prepare(win, metrics, count, refresh, changed)
   local points = metrics.points * scale
   local top = info.topline - 1
   local bottom = math.min(count, math.max(info.botline, top + info.height))
-  if not refresh and width == self.width and info.height == self.height
+  if not refresh and not self.needs_layout and width == self.width and info.height == self.height
     and cw == self.cell_width and ch == self.cell_height and points == self.points
     and top >= self.first and bottom <= self.stop then
     return false
   end
   local margin = math.max(16, info.height)
+  self.needs_layout = false
   self.height, self.cell_width, self.cell_height = info.height, cw, ch
   self.points = points
   self.width, self.changed, self.used = width, changed, 0

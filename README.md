@@ -32,6 +32,11 @@ The options work independently and both default to `false`. Use `:NagiMarkdown`
 to toggle the preview, or add `auto = true` to the same section to open it
 automatically. The default for `auto` is also `false`.
 
+Returning to a tab reuses its rendered previews and window layout. This works
+with either option off. Edits and theme changes invalidate stale previews.
+When all 64 renderer slots are occupied, Nagi releases previews from the
+least recently used window in a hidden tab and restores them on demand.
+
 `optimize_size` scales each Mermaid diagram so the median font size of its
 main labels, measured after applying CSS, matches the text in that window.
 The diagram can extend below the window. Labels may be smaller if the diagram

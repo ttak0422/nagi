@@ -2,22 +2,59 @@
 local api = vim.api
 local M = {}
 local pending, active, serial = {}, nil, 0
+local live, blocked = {}, false
 
-function M.pump()
-  if active then return end
-  while #pending > 0 do
-    local item = table.remove(pending, 1)
-    if not item.removed then
-      active = item
-      vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind, item.pixels or 0)
-      return
+-- renderPreview has 64 slots shared by Markdown and nagi.svg. Reclaim a
+-- hidden window only under pressure, before sending the next request.
+local function make_room(tab)
+  if vim.tbl_count(live) < 64 then return true end
+  local oldest
+  for item in pairs(live) do
+    local view = item.view
+    if view and view.tab ~= tab and (not oldest or view.last_used < oldest.last_used) then
+      oldest = view
     end
   end
+  if not oldest then return false end
+  oldest:clear()
+  return true
+end
+
+function M.pump()
+  if active or #pending == 0 then return end
+  local tab = api.nvim_get_current_tabpage()
+  -- Leave unfinished work in the queue until its tab becomes visible again.
+  local i = 1
+  while i <= #pending do
+    local item = pending[i]
+    if item.removed then
+      table.remove(pending, i)
+    elseif not item.view or item.view.tab == tab then
+      break
+    else
+      i = i + 1
+    end
+  end
+  if i > #pending then return end
+  if not make_room(tab) then
+    blocked = true
+    return
+  end
+  local item = table.remove(pending, i)
+  active = item
+  vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind, item.pixels or 0)
 end
 
 function M.release(item)
   item.removed = true
-  if item.width then vim.rpcnotify(1, 'nagi_preview_release', item.id) end
+  if item.width then
+    live[item] = nil
+    vim.rpcnotify(1, 'nagi_preview_release', item.id)
+    if blocked then
+      blocked = false
+      vim.schedule(M.pump)
+    end
+  end
 end
 
 function M.enqueue(item, ready)
@@ -36,6 +73,7 @@ function nagi._preview_ready(id, width, height, label_size)
   if item.removed then
     if width > 0 then vim.rpcnotify(1, 'nagi_preview_release', id) end
   elseif width > 0 then
+    live[item] = true
     item.width, item.height = width, height
     if label_size and label_size > 0 then item.label_size = label_size end
     item.ready(item)

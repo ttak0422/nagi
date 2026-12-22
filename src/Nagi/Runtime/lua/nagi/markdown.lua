@@ -1,4 +1,4 @@
--- One preview per buffer, with a layout for each visible window.
+-- One preview per buffer, with a layout for each window across tabs.
 local api = vim.api
 local layout = require('nagi.markdown.layout')
 local syntax = require('nagi.markdown.syntax')
@@ -80,14 +80,16 @@ local metrics = { width = 10, height = 21, points = 16 }
 
 local update
 
-local function ready(item)
+local function ready(item, resized)
   local state = buffers[item.buf]
   if not state or state.tick ~= api.nvim_buf_get_changedtick(item.buf) then return end
   Media.measure(item)
   if item.table_row == 'preview' then
-    update(item.buf, true)
+    -- Only this window's table needs new cell dimensions.
+    item.view.needs_layout = true
+    if item.view.tab == api.nvim_get_current_tabpage() then update(item.buf) end
   else
-    Media.display(item.view, editing_row(item.buf))
+    Media.display(item.view, editing_row(item.buf), not resized and item or nil)
   end
 end
 
@@ -108,7 +110,7 @@ function nagi.markdown.set_media_size(win, width)
     'media width must be a positive finite number or nil')
   local item, state = current_media(win)
   if not item then return false end
-  if Media.resize(item, state, width) then ready(item) end
+  if Media.resize(item, state, width) then ready(item, true) end
   return true
 end
 
@@ -163,33 +165,35 @@ update = function(buf, force)
   local tick = api.nvim_buf_get_changedtick(buf)
   local changed = state.tick ~= tick
   local editing = editing_row(buf)
-  local refresh = force or changed or state.editing ~= editing
+  local dark, bg = vim.o.background == 'dark', normal_bg()
+  local invalid = changed or state.dark ~= dark or state.bg ~= bg
+  local refresh = force or invalid or state.editing ~= editing
   local windows, old, count = vim.fn.win_findbuf(buf), state.views, api.nvim_buf_line_count(buf)
   local tab = api.nvim_get_current_tabpage()
-  windows = vim.tbl_filter(function(win)
-    return api.nvim_win_get_tabpage(win) == tab
-  end, windows)
+  -- Extmarks belong to the buffer. A second window needs its own namespace
+  -- even when it lives in a different tab.
+  local split = #windows > 1
   local views, ranges = {}, {}
   for _, win in ipairs(windows) do
-    local split = #windows > 1
     local view = old[win]
-    if view and view.split ~= split then
-      view:clear()
-      view = nil
-    end
-    view = view or View.new(buf, win, split)
-    old[win], views[win] = nil, view
-    if view:prepare(win, metrics, count, refresh, changed) then
-      ranges[#ranges + 1] = view
+    local visible = api.nvim_win_get_tabpage(win) == tab
+    -- Keep hidden windows intact until an edit or theme change invalidates them.
+    if visible or (view and not invalid) then
+      view = view or View.new(buf, win, split)
+      if view.split ~= split then view:scope(split) end
+      old[win], views[win] = nil, view
+      if not visible then
+        if refresh then view.needs_layout = true end
+      elseif view:prepare(win, metrics, count, refresh, changed) then
+        ranges[#ranges + 1] = view
+      end
     end
   end
   for _, view in pairs(old) do
     view:clear()
   end
   state.views, state.tick = views, tick
-  if #ranges > 0 then
-    state.editing, state.dark, state.bg = editing, vim.o.background == 'dark', normal_bg()
-  end
+  state.editing, state.dark, state.bg = editing, dark, bg
   for _, view in ipairs(ranges) do
     local tree = state.parser:parse({ view.first, view.stop })[1]
     layout.apply(view, state, tree:root(), ready)
@@ -306,18 +310,31 @@ local function enable(buf)
     api.nvim_create_autocmd(events, { group = group, buffer = buf, callback = callback })
   end
   on({ 'BufWinEnter', 'WinEnter' }, function()
-    conceal(state, api.nvim_get_current_win())
-    schedule_view(buf, state)
+    local win = api.nvim_get_current_win()
+    conceal(state, win)
+    if not state.views[win] then schedule_view(buf, state) end
+  end)
+  -- Replacing a buffer that still has another window skips BufWinLeave.
+  on('BufLeave', function()
+    local win = api.nvim_get_current_win()
+    if not state.views[win] or not state.views[win].split then return end
+    vim.schedule(function()
+      if buffers[buf] == state and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) ~= buf then
+        update(buf)
+      end
+    end)
   end)
   on('BufWinLeave', function()
     restore(state, api.nvim_get_current_win())
     schedule_view(buf, state)
   end)
-  api.nvim_create_autocmd({ 'VimResized', 'WinResized', 'WinScrolled', 'WinClosed', 'TabEnter' }, {
+  api.nvim_create_autocmd('WinClosed', {
     group = group,
     callback = function(ev)
-      if ev.event == 'WinClosed' then Media.clear_sizes(buf, state, tonumber(ev.match)) end
-      schedule_view(buf, state)
+      local win = tonumber(ev.match)
+      state.windows[win] = nil
+      Media.clear_sizes(buf, state, win)
+      if state.views[win] then schedule_view(buf, state) end
     end,
   })
   on({ 'InsertEnter', 'InsertLeave' }, function()
@@ -326,8 +343,13 @@ local function enable(buf)
   on('CursorMovedI', function()
     if state.editing ~= editing_row(buf) then update(buf, true) end
   end)
-  on({ 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufEnter' }, function()
+  on({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, function()
     update(buf)
+  end)
+  on('BufEnter', function()
+    if not state.views[api.nvim_get_current_win()] or state.tick ~= api.nvim_buf_get_changedtick(buf) then
+      update(buf)
+    end
   end)
   on({ 'CursorMoved', 'WinEnter' }, function()
     skip_marker(buf)
@@ -338,6 +360,26 @@ local function enable(buf)
   end)
   update(buf)
 end
+
+-- A tab change or scroll should not visit every open Markdown document.
+api.nvim_create_autocmd({ 'VimResized', 'WinResized', 'WinScrolled', 'TabEnter' }, {
+  callback = function(ev)
+    if not next(buffers) then return end
+    local entering = ev.event == 'TabEnter'
+    local seen = {}
+    for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+      local buf = api.nvim_win_get_buf(win)
+      local state = buffers[buf]
+      if state and not seen[buf] then
+        seen[buf] = true
+        -- Restore existing views before redraw. :tabnew can briefly show the
+        -- old buffer in a new window before opening the requested document.
+        if entering and state.views[win] then update(buf) else schedule_view(buf, state) end
+      end
+    end
+    if entering then preview.pump() end
+  end,
+})
 
 api.nvim_create_user_command('NagiMarkdown', function()
   local buf = api.nvim_get_current_buf()

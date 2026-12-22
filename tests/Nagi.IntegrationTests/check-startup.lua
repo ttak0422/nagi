@@ -468,6 +468,78 @@ local function check_scroll()
   vim.cmd('bwipeout!')
 end
 
+-- A freshly enqueued diagram gets a new token even on a native cache hit.
+-- Wait only for new views or edits. Returning to a warm tab must be immediate.
+local function check_diagram_tabs()
+  local api, md = vim.api, nagi.markdown
+  local function token()
+    local name = 'nagi.preview'
+    if #vim.fn.win_findbuf(api.nvim_get_current_buf()) > 1 then
+      name = name .. '.' .. api.nvim_get_current_win()
+    end
+    local ns = api.nvim_get_namespaces()[name]
+    if not ns then return end
+    local mark = api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true, limit = 1 })[1]
+    return mark and mark[4].virt_text[1][1]:match('^(%d+):')
+  end
+  local function loaded(old)
+    local id
+    assert(vim.wait(5000, function()
+      id = token()
+      return id and id ~= old
+    end, 10), 'Missing or stale Mermaid diagram')
+    return id
+  end
+
+  local original, width = assert(token()), md.get_media_size(0)
+  vim.cmd.tabnew()
+  api.nvim_buf_set_lines(0, 0, -1, false, { '~~~mermaid', 'flowchart LR', 'A --> B', '~~~' })
+  vim.bo.filetype = 'markdown'
+  vim.cmd.NagiMarkdown()
+  local other = loaded()
+  vim.cmd.tabprevious()
+  assert(token() == original, 'Recreated diagram after a tab switch')
+  vim.cmd.tabnext()
+  assert(token() == other, 'Lost the other tab’s diagram')
+  vim.cmd('bwipeout!')
+
+  vim.cmd('tab split')
+  local copy = loaded()
+  assert(md.zoom(0.8))
+  local zoomed = md.get_media_size(0)
+  vim.cmd.tabprevious()
+  local first = loaded()
+  assert(first == original and first ~= copy, 'Changing namespace replaced the original preview')
+  assert(md.get_media_size(0) == width, 'Tab zoom leaked into the original window')
+  vim.cmd.tabnext()
+  assert(token() == copy and md.get_media_size(0) == zoomed, 'Lost zoom in the second tab')
+  vim.cmd.tabprevious()
+  assert(token() == first, 'Recreated the original window’s diagram')
+  api.nvim_buf_set_lines(0, 3, 4, false, { 'A0[Edited] --> A1[Node 1]' })
+  api.nvim_exec_autocmds('TextChanged', { buffer = 0 })
+  local edited = loaded(first)
+  vim.cmd.tabnext()
+  loaded(copy)
+  vim.cmd.tabclose()
+
+  -- Fill the shared renderer while the diagram is hidden. Its slot should
+  -- be reclaimable, then the diagram should resume as soon as one is free.
+  vim.cmd.tabnew()
+  local svg = { source = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>', width = 1 }
+  local release = {}
+  for i = 1, 64 do release[i] = nagi.svg(0, 0, 0, svg) end
+  local ns = api.nvim_get_namespaces()['nagi.svg']
+  assert(vim.wait(5000, function()
+    return #api.nvim_buf_get_extmarks(0, ns, 0, -1, { type = 'virt_text' }) == 64
+  end, 10), 'A hidden tab exhausted the renderer slots')
+  vim.cmd.tabprevious()
+  assert(not token(), 'Expected eviction under pressure')
+  release[1]()
+  loaded(edited)
+  vim.cmd.tabnext()
+  vim.cmd('bwipeout!')
+end
+
 -- Use the packaged renderer and the fractional label size in the test CSS.
 local function check_diagram_size()
   local api, md = vim.api, nagi.markdown
@@ -524,6 +596,7 @@ local function check_diagram_size()
   assert(vim.wait(2000, function()
     return diagram.view.width == columns and matches(base)
   end, 10), 'Diagram did not return to the original font size')
+  check_diagram_tabs()
   vim.cmd('bwipeout!')
 end
 

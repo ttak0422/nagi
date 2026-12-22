@@ -118,14 +118,16 @@ function Media.width(item)
   return width
 end
 
-function Media.display(view, editing)
+-- A newly decoded block has no previous marks to clear. Other blocks may
+-- already cover hundreds of rows and can remain in place.
+function Media.display(view, editing, added)
   local buf = view.buf
   local width, previews = view.width, view.media
-  if view.displayed then
+  if view.displayed and not added then
     api.nvim_buf_clear_namespace(buf, previews, 0, -1)
   end
   view.displayed = #view.blocks > 0
-  for _, item in ipairs(view.blocks) do
+  for _, item in ipairs(added and { added } or view.blocks) do
     if visible(item, editing) and not item.table_continuation then
       local columns, rows = dimensions(item)
       local function slice(index)
