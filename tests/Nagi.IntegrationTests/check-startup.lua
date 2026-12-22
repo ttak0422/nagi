@@ -10,6 +10,26 @@ vim.api.nvim_create_autocmd('TermResponse', {
   end,
 })
 
+-- Exercise both entry points without switching the user's macOS Space.
+local function check_fullscreen()
+  local notify, requests = vim.rpcnotify, 0
+  vim.rpcnotify = function(channel, method, ...)
+    requests = requests + 1
+    assert(channel == 1 and method == 'nagi_toggle_fullscreen' and select('#', ...) == 0)
+  end
+  local ok, err = pcall(function()
+    vim.cmd.NagiToggleFullscreen()
+    assert(requests == 1)
+    nagi.toggle_fullscreen()
+    assert(requests == 2)
+    assert(not pcall(vim.cmd.NagiToggleFullscreen, 'on'))
+    assert(requests == 2)
+  end)
+  vim.rpcnotify = notify
+  if not ok then io.stderr:write(tostring(err), '\n') end
+  return ok
+end
+
 -- Each document uses a real renderer slot. A deleted buffer may still exist
 -- in the buffer list, so its slot must be released before the next document.
 local function check_preview_lifetime()
@@ -393,6 +413,7 @@ local function verify()
   end, 5)
   local messages = vim.fn.execute('messages')
   local ok = identified
+    and check_fullscreen()
     and not messages:find('E1568')
     and ready
     and replies[1]:match('^\27%]11;rgb:%x%x/%x%x/%x%x$')
