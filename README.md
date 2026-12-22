@@ -63,6 +63,18 @@ restore automatic sizing.
 zoom, `hjkl`, arrow keys, drag or scroll to pan, and `0` to fit. Close the
 overlay with `q` or `Esc`.
 
+## Full screen
+
+Run `:NagiToggleFullscreen` or call `nagi.toggle_fullscreen()` to enter or
+leave macOS full screen. To use the same mapping for both, add this to your
+`init.lua`.
+
+```lua
+if vim.g.nagi then
+  vim.keymap.set('n', '<leader>f', nagi.toggle_fullscreen)
+end
+```
+
 ## Startup environment
 
 When your login shell is zsh, Nagi.app starts it in non-interactive login mode.

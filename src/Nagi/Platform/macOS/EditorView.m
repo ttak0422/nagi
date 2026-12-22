@@ -68,6 +68,7 @@ static void resizeGrid(void) {
 @implementation Editor {
     unsigned pressed;
     CGFloat scrollX, scrollY;
+    BOOL changingFullScreen, pendingToggle;
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)windowShouldClose:(NSWindow *)sender { requestQuit(); return NO; }
@@ -77,6 +78,23 @@ static void resizeGrid(void) {
 }
 - (void)windowDidResize:(NSNotification *)note {
     resizeGrid();
+}
+// AppKit ignores toggles during the animation. Two pending presses cancel out.
+- (void)requestFullScreenToggle {
+    if (changingFullScreen) pendingToggle = !pendingToggle;
+    else [self.window toggleFullScreen:nil];
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)note { changingFullScreen = YES; }
+- (void)windowWillExitFullScreen:(NSNotification *)note { changingFullScreen = YES; }
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)sender { changingFullScreen = pendingToggle = NO; }
+- (void)windowDidFailToExitFullScreen:(NSWindow *)sender { changingFullScreen = pendingToggle = NO; }
+- (void)windowDidEnterFullScreen:(NSNotification *)note { [self finishFullScreen]; }
+- (void)windowDidExitFullScreen:(NSNotification *)note { [self finishFullScreen]; }
+- (void)finishFullScreen {
+    changingFullScreen = NO;
+    if (!pendingToggle) return;
+    pendingToggle = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self requestFullScreenToggle]; });
 }
 // Preserve fractional cells until the target window's zoom is known.
 - (NSPoint)gridPoint:(NSEvent *)event {
@@ -231,6 +249,7 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, int wid
         style |= NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     window = [[EditorWindow alloc] initWithContentRect:frame styleMask:style
         backing:NSBackingStoreBuffered defer:NO];
+    window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     if (borderless) window.hasShadow = NO;
     Editor *view = [[Editor alloc] initWithFrame:frame];
     view.layer = [CALayer layer];
@@ -271,6 +290,10 @@ void updateCellSize(int width, int height, int snapWindow) {
 
 void trackMouseMoves(int enabled) {
     dispatch_async(dispatch_get_main_queue(), ^{ window.acceptsMouseMovedEvents = enabled != 0; });
+}
+
+void toggleFullScreen(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [(Editor *)window.delegate requestFullScreenToggle]; });
 }
 
 void runView(void) { @autoreleasepool { [NSApp run]; } }

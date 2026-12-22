@@ -71,7 +71,8 @@ int checkWindow(int borderless, NSFont *font) {
             BOOL titled = (window.styleMask & NSWindowStyleMaskTitled) != 0;
             if (titled == (BOOL)borderless || !window.canBecomeKeyWindow ||
                 !window.canBecomeMainWindow || window.firstResponder != window.contentView ||
-                !(window.styleMask & NSWindowStyleMaskResizable)) return;
+                !(window.styleMask & NSWindowStyleMaskResizable) ||
+                !(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary)) return;
             if (borderless && (window.hasShadow || !NSEqualSizes(window.frame.size, window.contentView.bounds.size))) return;
             probeWidth = window.contentResizeIncrements.width;
             probeHeight = window.contentResizeIncrements.height;

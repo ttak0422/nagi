@@ -28,6 +28,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         int count = r.ReadArrayHeader();
         switch (method)
         {
+            case "nagi_toggle_fullscreen" when count == 0:
+                toggleFullScreen();
+                break;
             case "nagi_web_window" when count == 3:
                 grid.Web.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
                 break;
@@ -65,6 +68,8 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         }
     }
 
+    [LibraryImport("MacView")]
+    private static partial void toggleFullScreen();
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
     private static unsafe partial void renderPreview(int token, int type, string source, int dark, int background,
         int limit, delegate* unmanaged<int, int, int, void> completed);
