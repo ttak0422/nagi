@@ -80,11 +80,13 @@ static unsafe partial class Program
 
     internal static void SendPreviewReady(int token, double width, double height, double labelSize = 0)
     {
-        try
-        {
-            rpc.Send("nvim_command", FormattableString.Invariant(
-                $"lua nagi._preview_ready({token},{width},{height},{labelSize})"));
-        }
+        SendPreviewCommand(FormattableString.Invariant(
+            $"lua nagi._preview_ready({token},{width},{height},{labelSize})"));
+    }
+
+    internal static void SendPreviewCommand(string command)
+    {
+        try { rpc.Send("nvim_command", command); }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
     }
 
@@ -103,7 +105,7 @@ static unsafe partial class Program
         (int Width, int Height, double Points) lastMetrics = default;
         var grid = new Grid(g =>
         {
-            FrameRenderer.Present(g);
+            FrameRenderer.Present(g, waitForCompletion: afterPresent != null);
             g.Web.Layout(g.VisibleLayers);
             var metrics = FrameRenderer.Metrics;
             if (metrics != lastMetrics)

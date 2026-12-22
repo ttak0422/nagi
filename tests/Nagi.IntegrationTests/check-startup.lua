@@ -36,11 +36,19 @@ local function check_preview_lifetime()
   local api = vim.api
   local root = vim.fn.tempname()
   vim.fn.mkdir(root, 'p')
-  vim.fn.writefile({
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>',
-  }, root .. '/sample.svg')
+  -- Exercise images larger than the old data URL cache cutoff. An edit at
+  -- the same path and byte length must still replace the cached bitmap.
+  local function image(width)
+    vim.fn.writefile({
+      ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="16">'):format(width),
+      '<!--' .. (' '):rep(128 * 1024) .. '-->',
+      '<rect width="100%" height="100%"/></svg>',
+    }, root .. '/sample.svg')
+  end
+  image(16)
   local ns = api.nvim_get_namespaces()['nagi.preview']
   for i = 1, 65 do
+    if i == 64 then image(48) end
     local path = root .. '/' .. i .. '.md'
     vim.fn.writefile({ '![sample](sample.svg)' }, path)
     vim.cmd.edit(vim.fn.fnameescape(path))
@@ -50,6 +58,7 @@ local function check_preview_lifetime()
     assert(vim.wait(3000, function()
       return #api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}) > 0
     end, 5), 'Missing image in document ' .. i)
+    assert(nagi.markdown.get_media_size(0) == (i < 64 and 16 or 48), 'Stale image in document ' .. i)
     vim.cmd.bdelete()
     assert(not api.nvim_buf_is_loaded(buf))
   end
@@ -600,6 +609,74 @@ local function check_diagram_size()
   vim.cmd('bwipeout!')
 end
 
+-- Reopening a preview may find both cached diagrams and new work. Check the
+-- real renderer and the positions at the end of each batched reply.
+local function check_preview_cache()
+  local api = vim.api
+  vim.cmd.tabnew()
+  local lines = {}
+  for i = 1, 3 do
+    vim.list_extend(lines, { '~~~mermaid', 'flowchart LR', 'A[Cache ' .. i .. '] --> B', '~~~', '' })
+  end
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.bo.filetype = 'markdown'
+  local ns = api.nvim_get_namespaces()['nagi.preview']
+  local function rows()
+    return #api.nvim_buf_get_extmarks(0, ns, 0, -1, { type = 'virt_text' })
+  end
+  local function open()
+    vim.cmd.NagiMarkdown()
+    assert(vim.wait(5000, function() return rows() == 12 end, 5), 'Incomplete diagram batch')
+  end
+  local function close()
+    vim.cmd.NagiMarkdown()
+    assert(rows() == 0)
+  end
+  open()
+  close()
+  local cached = nagi._preview_cached
+  local replies = {}
+  nagi._preview_cached = function(hits)
+    cached(hits)
+    replies[#replies + 1] = { #hits, rows() }
+  end
+  local ok, err = pcall(function()
+    open()
+    close()
+    api.nvim_buf_set_lines(0, 7, 8, false, { 'A[Changed] --> C' })
+    open()
+    -- Cancel an in-flight cache lookup before Neovim can receive its reply.
+    -- The stale batch must not draw anything or stall the following request.
+    close()
+    vim.cmd.NagiMarkdown()
+    close()
+    open()
+  end)
+  nagi._preview_cached = cached
+  assert(ok, err)
+  assert(vim.deep_equal(replies, { { 3, 12 }, { 2, 8 }, { 3, 0 }, { 3, 12 } }), vim.inspect(replies))
+
+  -- A single cached diagram must not queue behind another tab's renderer.
+  close()
+  api.nvim_buf_set_lines(0, 4, -1, false, {})
+  vim.cmd.tabnew()
+  api.nvim_buf_set_lines(0, 0, -1, false, { '~~~mermaid', 'flowchart LR', 'X --> Y', '~~~' })
+  vim.bo.filetype = 'markdown'
+  local ready, held = nagi._preview_ready
+  nagi._preview_ready = function(...) held = { ... } end
+  vim.cmd.NagiMarkdown()
+  vim.cmd.tabprevious()
+  vim.cmd.NagiMarkdown()
+  local restored = vim.wait(5000, function() return held and rows() == 4 end, 5)
+  nagi._preview_ready = ready
+  assert(restored, 'Cache hit blocked by a hidden tab')
+  ready(unpack(held))
+  vim.cmd.tabnext()
+  assert(rows() == 4)
+  vim.cmd('bwipeout!')
+  vim.cmd('bwipeout!')
+end
+
 local function verify()
   local win = vim.api.nvim_get_current_win()
   local base = nagi.get_font_size(win)
@@ -644,6 +721,7 @@ local function verify()
     if vim.env.NAGI_CASE then
       check_scroll()
       check_diagram_size()
+      check_preview_cache()
     end
     check_preview()
   end)

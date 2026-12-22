@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using MessagePack;
 
 namespace Nagi.Neovim;
@@ -43,6 +44,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
             case "nagi_preview" when count == 6:
                 Preview(ref r);
                 break;
+            case "nagi_preview_cache" when count is >= 1 and <= 64:
+                CachedPreviews(ref r, count);
+                break;
             case "nagi_preview_release" when count == 1:
                 releasePreview(r.ReadInt32());
                 break;
@@ -80,16 +84,52 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
     [LibraryImport("MacView")]
     private static partial int setPreviewWidth(int token, double width);
 
-    unsafe void Preview(ref MessagePackReader r)
+    [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int reusePreview(int token, int type, string source, int dark, int background,
+        out double width, out double height, out double labelSize);
+
+    readonly record struct PreviewRequest(int Token, int Type, string Source, int Dark, int Background);
+
+    PreviewRequest ReadPreview(ref MessagePackReader r)
     {
         int token = r.ReadInt32();
         string source = r.ReadString() ?? "";
         int dark = r.ReadBoolean() ? 1 : 0;
-        int background = r.ReadInt32();
+        int bg = r.ReadInt32();
         int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
+        return new(token, type, source, dark, bg < 0 ? grid.Background : bg);
+    }
+
+    // A single reply lets Neovim install all cache hits in one redraw. Misses
+    // stay in the normal queue, so a cold diagram never holds up a warm one.
+    void CachedPreviews(ref MessagePackReader r, int count)
+    {
+        var batch = new PreviewRequest[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (r.NextMessagePackType != MessagePackType.Array || r.ReadArrayHeader() != 5) return;
+            batch[i] = ReadPreview(ref r);
+        }
+        _ = Task.Run(() =>
+        {
+            var reply = new StringBuilder("lua nagi._preview_cached({");
+            foreach (var v in batch)
+            {
+                if (v.Type > 2 || v.Token <= 0 || v.Source.Length > 32768) continue;
+                if (reusePreview(v.Token, v.Type, v.Source, v.Dark, v.Background,
+                        out var w, out var h, out var label) != 0)
+                    reply.Append(FormattableString.Invariant($"{{{v.Token},{w},{h},{label}}},"));
+            }
+            Program.SendPreviewCommand(reply.Append("})").ToString());
+        });
+    }
+
+    unsafe void Preview(ref MessagePackReader r)
+    {
+        var v = ReadPreview(ref r);
         int limit = r.ReadInt32();
-        if (type == 3) _ = Task.Run(() => LoadImage(token, source, limit));
-        else renderPreview(token, type, source, dark, background < 0 ? grid.Background : background, 0, &Program.PreviewReady);
+        if (v.Type == 3) _ = Task.Run(() => LoadImage(v.Token, v.Source, limit));
+        else renderPreview(v.Token, v.Type, v.Source, v.Dark, v.Background, 0, &Program.PreviewReady);
     }
 
     async Task LoadImage(int token, string path, int limit)

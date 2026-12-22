@@ -80,14 +80,17 @@ local metrics = { width = 10, height = 21, points = 16 }
 
 local update
 
-local function ready(item, resized)
+local function ready(item, resized, reflow)
   local state = buffers[item.buf]
   if not state or state.tick ~= api.nvim_buf_get_changedtick(item.buf) then return end
   Media.measure(item)
   if item.table_row == 'preview' then
-    -- Only this window's table needs new cell dimensions.
+    -- Several cached cells can arrive together. Reflow each affected
+    -- buffer once, after all its cells have been measured.
     item.view.needs_layout = true
-    if item.view.tab == api.nvim_get_current_tabpage() then update(item.buf) end
+    if item.view.tab == api.nvim_get_current_tabpage() then
+      if reflow then reflow[item.buf] = update else update(item.buf) end
+    end
   else
     Media.display(item.view, editing_row(item.buf), not resized and item or nil)
   end

@@ -7,8 +7,8 @@ namespace Nagi.Rendering;
 static unsafe class FrameRenderer
 {
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
-    [DllImport("MacView")] static extern void upload(int row);
-    [DllImport("MacView")] static extern int present(int background);
+    [DllImport("MacView")] static extern int present(int background, bool* dirty);
+    [DllImport("MacView")] static extern int waitForPresentation();
     [DllImport("MacView")] static extern void frame(delegate* unmanaged<void> draw);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
@@ -57,12 +57,14 @@ static unsafe class FrameRenderer
     static Grid grid = null!;
     static Exception? failure;
 
-    public static void Present(Grid source)
+    public static void Present(Grid source, bool waitForCompletion)
     {
         grid = source;
         failure = null;
         frame(&Draw);
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        if (waitForCompletion && waitForPresentation() == 0)
+            throw new IOException("Metal presentation failed");
     }
 
     [UnmanagedCallersOnly]
@@ -114,13 +116,12 @@ static unsafe class FrameRenderer
                     finally { endWindow(); }
                 }
                 for (int y = first; y < end; y++)
-                {
                     grid.Graphics.Paint(grid, y, grid[y]);
-                    upload(y);
-                }
                 first = end;
             }
-            if (present(grid.Background) == 0) throw new IOException("Metal presentation failed");
+            fixed (bool* dirty = grid.Dirty)
+                if (present(grid.Background, dirty) == 0)
+                    throw new IOException("Metal presentation failed");
         }
         catch (Exception ex) { failure = ex; }
     }

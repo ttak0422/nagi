@@ -2,12 +2,15 @@
 local api = vim.api
 local M = {}
 local pending, active, serial = {}, nil, 0
+local probing
 local live, blocked = {}, false
 
--- renderPreview has 64 slots shared by Markdown and nagi.svg. Reclaim a
--- hidden window only under pressure, before sending the next request.
-local function make_room(tab)
-  if vim.tbl_count(live) < 64 then return true end
+-- Markdown and nagi.svg share 64 slots. Reserve one for an in-flight
+-- render even if its window has since been closed.
+local function available(tab)
+  local capacity = active and 63 or 64
+  local free = capacity - vim.tbl_count(live)
+  if free > 0 then return free end
   local oldest
   for item in pairs(live) do
     local view = item.view
@@ -15,19 +18,41 @@ local function make_room(tab)
       oldest = view
     end
   end
-  if not oldest then return false end
+  if not oldest then return 0 end
   oldest:clear()
+  return capacity - vim.tbl_count(live)
+end
+
+-- Probe visible diagrams in one round trip. A single request normally uses
+-- the renderer's own cache lookup, unless it would wait behind another tab.
+local function lookup(tab, first, free)
+  local minimum = active and 1 or 2
+  if free < minimum or #pending - first + 1 < minimum then return false end
+  local requests, items = {}, {}
+  for i = first, #pending do
+    local item = pending[i]
+    if item.view and item.view.tab == tab and item.kind ~= 'image'
+      and not item.removed and not item.width and not item.checked then
+      requests[#requests + 1] = { item.id, item.source, item.dark, item.bg, item.kind }
+      items[item.id] = item
+      if #requests == free then break end
+    end
+  end
+  if #requests < minimum then return false end
+  probing = items
+  for _, item in pairs(items) do item.checked = true end
+  vim.rpcnotify(1, 'nagi_preview_cache', unpack(requests))
   return true
 end
 
 function M.pump()
-  if active or #pending == 0 then return end
+  if probing or #pending == 0 then return end
   local tab = api.nvim_get_current_tabpage()
   -- Leave unfinished work in the queue until its tab becomes visible again.
   local i = 1
   while i <= #pending do
     local item = pending[i]
-    if item.removed then
+    if item.removed or item.width then
       table.remove(pending, i)
     elseif not item.view or item.view.tab == tab then
       break
@@ -36,10 +61,12 @@ function M.pump()
     end
   end
   if i > #pending then return end
-  if not make_room(tab) then
+  local free = available(tab)
+  if free == 0 then
     blocked = true
     return
   end
+  if lookup(tab, i, free) or active then return end
   local item = table.remove(pending, i)
   active = item
   vim.rpcnotify(1, 'nagi_preview', item.id, item.source, item.dark, item.bg, item.kind, item.pixels or 0)
@@ -66,20 +93,36 @@ function M.enqueue(item, ready)
   pending[#pending + 1] = item
 end
 
-function nagi._preview_ready(id, width, height, label_size)
-  local item = active
-  if not item or item.id ~= id then return end
-  active = nil
+local function complete(item, width, height, label_size, reflow)
   if item.removed then
-    if width > 0 then vim.rpcnotify(1, 'nagi_preview_release', id) end
+    if width > 0 then vim.rpcnotify(1, 'nagi_preview_release', item.id) end
   elseif width > 0 then
     live[item] = true
     item.width, item.height = width, height
     if label_size and label_size > 0 then item.label_size = label_size end
-    item.ready(item)
+    item.ready(item, false, reflow)
   elseif item.failed then
     item.failed()
   end
+end
+
+function nagi._preview_cached(hits)
+  if not probing then return end
+  local reflow = {}
+  for _, hit in ipairs(hits) do
+    local item = probing[hit[1]]
+    if item then complete(item, hit[2], hit[3], hit[4], reflow) end
+  end
+  for buf, update in pairs(reflow) do update(buf) end
+  probing = nil
+  M.pump()
+end
+
+function nagi._preview_ready(id, width, height, label_size)
+  local item = active
+  if not item or item.id ~= id then return end
+  active = nil
+  complete(item, width, height, label_size)
   M.pump()
 end
 

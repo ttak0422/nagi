@@ -36,6 +36,12 @@ Returning to a tab reuses its rendered previews and window layout. This works
 with either option off. Edits and theme changes invalidate stale previews.
 When all 64 renderer slots are occupied, Nagi releases previews from the
 least recently used window in a hidden tab and restores them on demand.
+When a preview reopens, cached Mermaid diagrams and formulas appear together
+while new ones render. Nagi also reuses static images by content and keeps
+scaled rows for scrolling. The two caches target 128 MiB for snapshots and
+96 MiB for scaled rows. macOS can evict entries under memory pressure.
+The offscreen WebView stays available for 30 seconds after the last preview
+closes.
 
 `optimize_size` scales each Mermaid diagram so the median font size of its
 main labels, measured after applying CSS, matches the text in that window.
