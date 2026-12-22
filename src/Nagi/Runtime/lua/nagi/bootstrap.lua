@@ -1,5 +1,5 @@
 -- Loaded by --cmd before the user's init file. Channel 1 is the parent over stdio.
-return function(code_colors, auto_markdown)
+return function(code_colors, auto_markdown, optimize_scroll)
   vim.g.nagi = true
   _G.nagi = {}
 
@@ -13,5 +13,5 @@ return function(code_colors, auto_markdown)
   require('nagi.font')
   require('nagi.tag')
   nagi.web = require('nagi.web')
-  require('nagi.markdown').setup(code_colors, auto_markdown)
+  require('nagi.markdown').setup(code_colors, auto_markdown, optimize_scroll)
 end

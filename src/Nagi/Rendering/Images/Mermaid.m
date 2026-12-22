@@ -6,7 +6,7 @@
 
 // One offscreen page, created lazily. Only immutable snapshots cross from
 // AppKit to the RPC reader. The Lua side serializes and cancels requests.
-typedef void (*Completion)(int, int, int);
+typedef void (*Completion)(int token, double width, double height, double labelSize);
 static WKWebView *page;
 static NSMutableDictionary<NSNumber *, id> *images;
 static int active, previewType, requestedWidth;
@@ -23,9 +23,43 @@ static uint64_t generation;
 static __weak WKWebView *mathPage;
 static Completion complete;
 
+// Keep layout measurements with the bitmap, independent of its pixel density.
+@interface PreviewSnapshot : NSObject
+@property(nonatomic,strong) id bitmap;
+@property(nonatomic) NSSize size;
+@property(nonatomic) double labelSize;
+@end
+@implementation PreviewSnapshot
++ (instancetype)decode:(id)result type:(int)type measure:(BOOL)measure {
+    // Static images supply their natural dimensions. Measured diagrams also
+    // supply the label size in the same coordinate system as those dimensions.
+    NSArray *natural = [result isKindOfClass:NSArray.class] ? result : nil;
+    if (natural) {
+        if (!((measure && natural.count == 4) || (type == 3 && natural.count == 3))) return nil;
+        for (NSUInteger i = 1; i < natural.count; i++) {
+            NSNumber *value = natural[i];
+            if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue <= 0)
+                return nil;
+        }
+        result = natural[0];
+    }
+    if (![result isKindOfClass:NSString.class]) return nil;
+    NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
+    NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
+    CGImageRef bitmap = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!bitmap) return nil;
+    PreviewSnapshot *snapshot = [self new];
+    snapshot.bitmap = (__bridge id)bitmap;
+    snapshot.size = natural ? NSMakeSize([natural[1] doubleValue], [natural[2] doubleValue])
+                            : NSMakeSize(floor(image.size.width/Scale), floor(image.size.height/Scale));
+    if (measure && natural) snapshot.labelSize = [natural[3] doubleValue];
+    return snapshot;
+}
+@end
+
 static NSUInteger sequenceBytes;
 static NSArray *cacheKey;
-static NSCache *snapshots;
+static NSCache<NSArray *, PreviewSnapshot *> *snapshots;
 
 // Only live diagrams and math retain their bounded source and theme. A zoom
 // shares the sandboxed page, but never replaces an inline snapshot or its size.
@@ -34,20 +68,20 @@ static int pendingZoom;
 static dispatch_block_t pendingPreview;
 static void pumpZoom(void);
 
-static void finish(int token, NSImage *snapshot) {
+static void finish(int token, PreviewSnapshot *snapshot) {
     if (token != active) return;
     active = 0;
-    CGImageRef image = [snapshot CGImageForProposedRect:NULL context:nil hints:nil];
+    CGImageRef image = (__bridge CGImageRef)snapshot.bitmap;
+    NSSize size = snapshot ? snapshot.size : NSZeroSize;
     if (image && complete) {
         if (previewType <= 2) vectors[@(token)] = cacheKey;
-        CGFloat width = snapshot.size.width;
-        storeImage(token, (__bridge id)image, previewType == 3 ? MIN(width, requestedWidth) : 0);
+        storeImage(token, (__bridge id)image, previewType == 3 ? MIN(size.width, requestedWidth) : 0);
         if (cacheKey) [snapshots setObject:snapshot forKey:cacheKey
             cost:CGImageGetBytesPerRow(image)*CGImageGetHeight(image)];
     }
     cacheKey = nil;
     if (!images.count) page = nil;
-    if (complete) complete(token, image ? (int)snapshot.size.width : 0, image ? (int)snapshot.size.height : 0);
+    if (complete) complete(token, size.width, size.height, snapshot.labelSize);
     else if (image && vectors[@(token)]) sharpenPreviewZoom(token,image);
     if (pendingPreview) {
         dispatch_block_t next = pendingPreview;
@@ -58,10 +92,12 @@ static void finish(int token, NSImage *snapshot) {
 
 static NSString *renderScript;
 static NSArray<NSString *> *darkStyles, *lightStyles;
+static BOOL optimizeDiagramSize;
 
 void configureMermaid(const char *script, const char *defaults, const char *common,
-                      const char *dark, const char *light) {
+                      const char *dark, const char *light, int optimizeSize) {
     renderScript = @(script);
+    optimizeDiagramSize = optimizeSize != 0;
     darkStyles = @[@(defaults), @(common), @(dark)];
     lightStyles = @[@(defaults), @(common), @(light)];
 }
@@ -84,22 +120,17 @@ static void render(int token, NSString *source, BOOL dark, int background) {
         return;
     }
     NSString *bg = [NSString stringWithFormat:@"#%06x", background & 0xffffff];
+    BOOL measure = optimizeDiagramSize && previewType == 0 && complete != NULL;
     NSDictionary *arguments = @{
         @"kind": @(previewType), @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
         @"styles": dark ? darkStyles : lightStyles, @"zoom": @(!complete),
+        @"optimizeSize": @(measure),
     };
     [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
         if (token != active || request != generation) return;
         if (!complete && token != zoomedPreview()) { finish(token,nil); return; }
-        NSArray *natural = previewType == 3 && [result isKindOfClass:NSArray.class] ? result : nil;
-        if (natural.count == 3) result = natural[0];
-        if (error || ![result isKindOfClass:NSString.class]) { finish(token,nil); return; }
-        NSData *png = [[NSData alloc] initWithBase64EncodedString:result options:0];
-        NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
-        image.size = natural ? NSMakeSize([natural[1] doubleValue], [natural[2] doubleValue])
-                             : NSMakeSize(image.size.width/Scale, image.size.height/Scale);
-        finish(token,image);
+        finish(token,error ? nil : [PreviewSnapshot decode:result type:previewType measure:measure]);
     }];
 }
 
@@ -135,7 +166,7 @@ static void startPreview(int token, int type, NSString *source, int dark, int ba
         snapshots.totalCostLimit = 32*1024*1024;
     }
     cacheKey = callback && source.length <= 131072 ? @[@(type),source,@(dark),@(background)] : nil;
-    NSImage *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
+    PreviewSnapshot *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
     if (cached) { finish(token,cached); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
         if (active != token || request != generation) return;
@@ -200,7 +231,7 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         if ((active && complete) || pendingPreview || !source || token <= 0 || (type != 3 && source.length > 32768)) {
-            callback(token,0,0);
+            callback(token,0,0,0);
             return;
         }
         if (!images) {
@@ -210,14 +241,14 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
             zoomWidths = [NSMutableDictionary new];
         }
         requestedWidth = limit > 0 ? limit : INT_MAX;
-        if (images.count >= 64) { callback(token,0,0); return; }
+        if (images.count >= 64) { callback(token,0,0,0); return; }
         if (sequence && sequenceBytes + sequence.bytes <= 96*1024*1024) {
             sequence.start = CACurrentMediaTime();
             sequenceBytes += sequence.bytes;
 
             CGImageRef first = (__bridge CGImageRef)sequence.frames.firstObject;
             storeImage(token, sequence, MIN((CGFloat)CGImageGetWidth(first), requestedWidth));
-            callback(token,(int)CGImageGetWidth(first),(int)CGImageGetHeight(first));
+            callback(token,CGImageGetWidth(first),CGImageGetHeight(first),0);
             return;
         }
         // Lua serializes inline requests. At most one can arrive during a zoom.

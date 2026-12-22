@@ -39,11 +39,27 @@ end
 
 function Media.measure(item)
   local view = item.view
+  local width = item.size and item.size.width
+  if not width and item.label_size then
+    -- The original SVG width and label size share the same coordinate system.
+    width = item.width * view.points / item.label_size
+  end
+  if width ~= item.requested_width then
+    item.requested_width = width
+    vim.rpcnotify(1, 'nagi_preview_width', item.id, width or 0)
+  end
+
+  local lines = item.last - item.first + 1
   item.rows = nil
-  if item.kind == 'image' or item.size then
-    -- A diagram may already occupy 24 rows in a short split.
-    local limit = item.inline and 1 or math.max(view.height, item.last - item.first + 1,
-      item.kind == 'image' and 1 or 24)
+  if item.kind == 'image' or width then
+    local limit
+    if item.label_size then
+      -- Bound the number of slices and keep each group reachable by scrolling.
+      limit = math.min(1024, lines * view.height)
+    else
+      -- A diagram may already occupy 24 rows in a short split.
+      limit = item.inline and 1 or math.max(view.height, lines, item.kind == 'image' and 1 or 24)
+    end
     item.columns, item.rows = view:fit_image(item, view.width, limit)
     item.columns = math.max(#tostring(item.id), item.columns)
   elseif item.inline then
@@ -54,15 +70,10 @@ function Media.measure(item)
     item.columns = math.max(8, math.min(80, math.ceil(item.width / 9)))
   end
   if item.rows and not item.inline then
-    item.rows = math.max(item.rows, item.last - item.first + 1)
+    item.rows = math.max(item.rows, lines)
     if item.rows > 1 then
       item.columns = math.max(item.columns, #('%d:%d:%d'):format(item.id, item.rows - 1, item.rows))
     end
-  end
-  local width = item.size and item.size.width
-  if width ~= item.sent_width then
-    vim.rpcnotify(1, 'nagi_preview_width', item.id, width or 0)
-    item.sent_width = width
   end
 end
 
@@ -102,7 +113,7 @@ function Media.width(item)
   local columns, rows = dimensions(item)
   if item.table_slice then columns, rows = #item.table_slice[1], item.table_rows end
   local width = math.min(columns * view.cell_width, rows * view.cell_height * item.width / item.height)
-  if item.size then return math.min(width, item.size.width) end
+  if item.requested_width then return math.min(width, item.requested_width) end
   if item.kind == 'image' then return math.min(width, item.width, item.pixels or item.width) end
   return width
 end
@@ -132,14 +143,20 @@ function Media.display(view, editing)
       else
         -- Cover trailing annotations without changing the width of the image.
         local padding = width > columns and { string.rep(' ', width - columns), 'Normal' }
+        local offset = 0
         for line = item.first, item.last do
-          local extra = {}
-          if line == item.last then
-            for index = line - item.first + 1, rows - 1 do
-              extra[#extra + 1] = slice(index)
-            end
+          local stop = line == item.last and rows or offset + 1
+          if item.label_size then
+            -- A cursor cannot land on virtual rows. Spread slices across
+            -- the fence so each source line anchors at most one windowful.
+            stop = math.floor(rows * (line - item.first + 1) / (item.last - item.first + 1))
           end
-          local overlay = slice(line - item.first)
+          local extra = {}
+          for index = offset + 1, stop - 1 do
+            extra[#extra + 1] = slice(index)
+          end
+          local overlay = slice(offset)
+          offset = stop
           if padding then
             overlay[2] = padding
           end
@@ -149,8 +166,8 @@ function Media.display(view, editing)
             virt_lines = extra,
             priority = 65535,
           }
-          -- An overlay alone lets long alt text wrap between image slices.
-          if item.kind == 'image' then
+          -- An overlay alone lets long alt text or diagram source wrap between slices.
+          if item.kind == 'image' or item.label_size then
             opts.end_row, opts.conceal = line + 1, ''
           end
           api.nvim_buf_set_extmark(buf, previews, line, 0, opts)

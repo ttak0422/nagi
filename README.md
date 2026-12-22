@@ -16,6 +16,52 @@ Run this command from the repository root to open the [Markdown demo](demo.md).
 nix run . -- --clean -S scripts/demo.lua
 ```
 
+## Size and scroll Markdown previews
+
+To match Mermaid labels to the window font and scroll through tall diagrams
+with the keyboard, enable both options in
+`$XDG_CONFIG_HOME/nagi/config.toml` (normally `~/.config/nagi/config.toml`).
+
+```toml
+[markdown]
+optimize_size = true
+optimize_scroll = true
+```
+
+The options work independently and both default to `false`. Use `:NagiMarkdown`
+to toggle the preview, or add `auto = true` to the same section to open it
+automatically. The default for `auto` is also `false`.
+
+`optimize_size` scales each Mermaid diagram so the median font size of its
+main labels, measured after applying CSS, matches the text in that window.
+The diagram can extend below the window. Labels may be smaller if the diagram
+would exceed the available width or the height limit of one window per source
+line, up to 1,024 rows. Manual zoom takes precedence until you run
+`:NagiMarkdownZoom reset`. Images, formulas and diagrams without measurable
+labels keep their usual sizing.
+
+`optimize_scroll` makes Normal-mode `j` and `k` scroll by one wheel step when
+Nagi's virtual lines hide the next buffer line. Neovim's `mousescroll` option
+sets the step (normally three lines). Once the next line is visible, normal
+movement resumes. Counted motions such as `3j` keep their usual behavior.
+Setting `ver:0` disables the scroll step.
+
+Nagi adds these buffer-local mappings only while previewing and only if
+neither key already starts a Normal-mode mapping. If you use `gj` and `gk`,
+you can include the scroll step in your own expression mappings.
+`scroll_key` returns `nil` when the option is off or no scroll is needed.
+
+```lua
+if vim.g.nagi then
+  vim.keymap.set('n', 'j', function()
+    return nagi.markdown.scroll_key('down') or 'gj'
+  end, { expr = true })
+  vim.keymap.set('n', 'k', function()
+    return nagi.markdown.scroll_key('up') or 'gk'
+  end, { expr = true })
+end
+```
+
 ## Resize a Markdown preview
 
 Use `nagi.markdown.get_media_size(win)` to read the displayed width in logical
@@ -29,7 +75,7 @@ It returns `false` if there is no rendered preview under the cursor. The size
 is local to the window and fits within the available space. Inline previews
 in running text stay within one line.
 
-Nagi leaves your keymaps unchanged. This example applies the same multiplier
+Nagi provides no default zoom mappings. This example applies the same multiplier
 to the preview under the cursor or the window's font size elsewhere.
 
 ```lua

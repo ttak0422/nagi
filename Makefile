@@ -44,14 +44,16 @@ check: test
 	pkg=$$(nix build . --no-link --print-out-paths)
 	export NAGI_CASE="$$tmp/日本語 test.txt"
 	printf 'test\n' > "$$NAGI_CASE"
-	mkdir "$$tmp/zsh"
+	mkdir -p "$$tmp/zsh" "$$tmp/.config/nagi"
+	printf '%s\n' '[markdown]' 'optimize_scroll = true' 'optimize_size = true' \
+	  '[markdown.mermaid]' 'css = "text.pele-label { font-size: 12.5px; }"' > "$$tmp/.config/nagi/config.toml"
 	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:-nvim}" "$$@"' > "$$tmp/zsh/nvim"
 	chmod +x "$$tmp/zsh/nvim"
 	printf '%s\n' 'export ZDOTDIR="$$ZDOTDIR/zsh"' > "$$tmp/.zshenv"
 	printf '%s\n' 'echo "login startup output"' 'echo login >> "$$ZDOTDIR/log"' \
 	  'export NAGI_NVIM="$$ZDOTDIR/nvim"' > "$$tmp/zsh/.zprofile"
 	printf '%s\n' 'exit 1' > "$$tmp/zsh/.zshrc"
-	SHELL=/bin/zsh ZDOTDIR="$$tmp" NAGI_NVIM="$$tmp/zsh/nvim" \
+	SHELL=/bin/zsh ZDOTDIR="$$tmp" XDG_CONFIG_HOME="$$tmp/.config" NAGI_NVIM="$$tmp/zsh/nvim" \
 	  "$$pkg/bin/nagi" -n -i NONE -u tests/Nagi.IntegrationTests/check-startup.lua "$$NAGI_CASE"
 	test ! -e "$$tmp/zsh/log"
 

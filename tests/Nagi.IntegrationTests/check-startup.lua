@@ -399,6 +399,134 @@ local function check_preview()
   end
 end
 
+-- The packaged test enables optimize_scroll without enabling auto.
+local function check_scroll()
+  local api, fn = vim.api, vim.fn
+  local function key(keys)
+    api.nvim_feedkeys(keys, 'mx', false)
+    vim.cmd.redraw()
+  end
+  local function place(row, top)
+    fn.winrestview({ lnum = row, col = 0, curswant = 0, topline = top, topfill = 0 })
+    vim.cmd.redraw()
+  end
+  local old = vim.o.mousescroll
+  vim.cmd('botright 12new')
+  vim.wo.scrolloff = 0
+  local lines = vim.tbl_map(tostring, fn.range(1, 40))
+  lines[5] = ('x'):rep(api.nvim_win_get_width(0) + 10)
+  lines[15], lines[16], lines[17] = '', '| A | B |', '| --- | --- |'
+  lines[18], lines[19], lines[20] = '| 1 | a<br>b<br>c<br>d<br>e<br>f<br>g |', '| 2 | h |', ''
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.bo.filetype = 'markdown'
+  assert(fn.mapcheck('j', 'n') == '' and fn.mapcheck('k', 'n') == '')
+  vim.cmd.NagiMarkdown()
+  vim.o.mousescroll = 'ver:3,hor:6'
+  place(18, 8)
+  key('j')
+  assert(fn.line('.') == 18 and fn.line('w0') == 11, 'Expected one wheel step over the table')
+  key('j')
+  key('j')
+  assert(fn.line('.') == 19, 'Did not resume ordinary movement after the table')
+  place(19, 19)
+  vim.o.mousescroll = 'ver:2'
+  key('k')
+  assert(fn.line('.') == 19 and fn.winsaveview().topfill == 2, 'Ignored the updated wheel step')
+  key('2k')
+  assert(fn.line('.') == 17, 'Counted motion was intercepted')
+  place(18, 8)
+  vim.o.mousescroll = 'ver:0'
+  key('j')
+  assert(fn.line('.') == 19, 'A disabled wheel blocked normal movement')
+  vim.o.mousescroll = 'hor:6'
+  place(5, 1)
+  key('j')
+  assert(fn.line('.') == 6, 'Ordinary j stopped on a wrapped line')
+  local other = api.nvim_create_namespace('other')
+  api.nvim_buf_set_extmark(0, other, 31, 0, { virt_lines = { { { 'annotation' } } } })
+  place(32, 21)
+  assert(not nagi.markdown.scroll_key('down'), 'Intercepted another plugin’s virtual line')
+
+  local replacement = function() return 'gj' end
+  vim.keymap.set('n', 'j', replacement, { buffer = 0, expr = true })
+  vim.cmd.NagiMarkdown()
+  assert(fn.maparg('j', 'n', false, true).callback == replacement and fn.mapcheck('k', 'n') == '')
+  vim.keymap.del('n', 'j', { buffer = 0 })
+  vim.keymap.set('n', 'j', 'gj')
+  vim.keymap.set('n', 'k', 'gk')
+  vim.cmd.NagiMarkdown()
+  place(5, 1)
+  key('j')
+  assert(fn.line('.') == 5 and fn.col('.') > 1, 'Nagi masked a user mapping')
+  place(18, 8)
+  assert(nagi.markdown.scroll_key('down') == '3<C-e>')
+  vim.cmd.NagiMarkdown()
+  assert(not nagi.markdown.scroll_key('down'))
+  vim.keymap.del('n', 'j')
+  vim.keymap.del('n', 'k')
+  vim.o.mousescroll = old
+  vim.cmd('bwipeout!')
+end
+
+-- Use the packaged renderer and the fractional label size in the test CSS.
+local function check_diagram_size()
+  local api, md = vim.api, nagi.markdown
+  vim.cmd('botright 16new')
+  local lines = { 'intro', '~~~mermaid', 'flowchart TD' }
+  for i = 0, 18 do
+    lines[#lines + 1] = ('A%d[Node %d] -->|x| A%d[Node %d]'):format(i, i, i + 1, i + 1)
+  end
+  vim.list_extend(lines, { '~~~', 'tail' })
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.bo.filetype = 'markdown'
+  api.nvim_win_set_cursor(0, { 2, 0 })
+  local preview = require('nagi.preview')
+  local enqueue, diagram = preview.enqueue
+  preview.enqueue = function(item, ready)
+    diagram = item
+    enqueue(item, ready)
+  end
+  local ok, err = pcall(vim.cmd.NagiMarkdown)
+  preview.enqueue = enqueue
+  assert(ok, err)
+  assert(vim.wait(5000, function() return md.get_media_size(0) end, 10), 'Missing Mermaid diagram')
+  assert(diagram.label_size == 12.5, 'Expected the styled node label size')
+  local function matches(font)
+    local width = md.get_media_size(0)
+    return width and math.abs(width * diagram.label_size / diagram.width - font) < 1e-6
+  end
+  local base = nagi.get_font_size(0)
+  assert(matches(base) and diagram.rows > 24, 'Tall diagram did not match the window font')
+
+  -- A single block of virtual lines taller than the window skips slices
+  -- when the cursor moves between its adjacent buffer lines.
+  local marks = api.nvim_buf_get_extmarks(0, diagram.view.media, 0, -1, { details = true })
+  local next_row = 0
+  for _, mark in ipairs(marks) do
+    local details = mark[4]
+    local count = 1 + #(details.virt_lines or {})
+    assert(count <= api.nvim_win_get_height(0), 'Too many virtual rows on one source line')
+    assert(tonumber(details.virt_text[1][1]:match('^%d+:(%d+):')) == next_row, 'Missing diagram slice')
+    next_row = next_row + count
+  end
+  assert(next_row == diagram.rows)
+  -- Publish the new split to the GUI before requesting its grid resize.
+  vim.cmd.redraw()
+  local columns = diagram.view.width
+  nagi.set_font_size(0, base * 1.25)
+  assert(vim.wait(2000, function()
+    return diagram.view.width < columns and matches(base * 1.25)
+  end, 10), 'Diagram ignored window zoom')
+  assert(md.zoom(0.8) and matches(base), 'Manual zoom was ignored')
+  vim.cmd('NagiMarkdownZoom reset')
+  assert(matches(base * 1.25), 'Reset did not restore automatic sizing')
+  nagi.set_font_size(0, nil)
+  assert(vim.wait(2000, function()
+    return diagram.view.width == columns and matches(base)
+  end, 10), 'Diagram did not return to the original font size')
+  vim.cmd('bwipeout!')
+end
+
 local function verify()
   local win = vim.api.nvim_get_current_win()
   local base = nagi.get_font_size(win)
@@ -439,7 +567,13 @@ local function verify()
       '\n'
     )
   end
-  local passed, err = pcall(check_preview)
+  local passed, err = pcall(function()
+    if vim.env.NAGI_CASE then
+      check_scroll()
+      check_diagram_size()
+    end
+    check_preview()
+  end)
   if not passed then
     io.stderr:write(tostring(err), '\n')
   end

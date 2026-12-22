@@ -35,7 +35,7 @@ end
 -- Fit in logical points before rounding to whole cells. The renderer clips
 -- the last fractional cell to the original or requested width.
 function View:fit_image(image, columns, rows)
-  local width = image.size and image.size.width or math.min(image.width, image.pixels or image.width)
+  local width = image.requested_width or math.min(image.width, image.pixels or image.width)
   local scale = math.min(width / image.width,
     columns * self.cell_width / image.width, rows * self.cell_height / image.height)
   return math.max(1, math.ceil(image.width * scale / self.cell_width - 1e-9)),
@@ -61,6 +61,30 @@ function View:replace(row, col, stop, text, group)
     virt_text = { { text, group } },
     virt_text_pos = 'inline',
   })
+end
+
+-- Nagi puts virtual rows below their source line. Only scroll while the
+-- next buffer line in the requested direction is still outside this split.
+function View:scroll_key(down)
+  local line = vim.fn.line('.')
+  if down and line < vim.fn.line('w$') or not down and line > vim.fn.line('w0') then return end
+  if vim.wo.diff or vim.fn.foldclosed(line) >= 0 then return end
+
+  local anchor = down and line - 1 or line - 2
+  if anchor < 0 then return end
+  local function has_rows(ns)
+    return #api.nvim_buf_get_extmarks(self.buf, ns, { anchor, 0 }, { anchor, -1 },
+      { type = 'virt_lines', limit = 1 }) > 0
+  end
+  if not has_rows(self.media) and not has_rows(self.ns) then return end
+
+  -- At EOF there is no following line to signal that the whole preview fits.
+  if down and line == api.nvim_buf_line_count(self.buf) then
+    local remaining = api.nvim_win_text_height(self.win, { start_row = anchor, start_vcol = 0 })
+    if remaining.all <= self.height - vim.fn.winline() + 1 then return end
+  end
+  local amount = tonumber(vim.opt.mousescroll:get().ver) or 3
+  if amount > 0 then return amount .. (down and '<C-e>' or '<C-y>') end
 end
 
 function View:clear()
@@ -89,14 +113,17 @@ function View:prepare(win, metrics, count, refresh, changed)
   local width = math.max(1, info.width - info.textoff)
   local scale = nagi._window_scale and nagi._window_scale(win, metrics.points) or 1
   local cw, ch = metrics.width * scale, metrics.height * scale
+  local points = metrics.points * scale
   local top = info.topline - 1
   local bottom = math.min(count, math.max(info.botline, top + info.height))
   if not refresh and width == self.width and info.height == self.height
-    and cw == self.cell_width and ch == self.cell_height and top >= self.first and bottom <= self.stop then
+    and cw == self.cell_width and ch == self.cell_height and points == self.points
+    and top >= self.first and bottom <= self.stop then
     return false
   end
   local margin = math.max(16, info.height)
   self.height, self.cell_width, self.cell_height = info.height, cw, ch
+  self.points = points
   self.width, self.changed, self.used = width, changed, 0
   self.first, self.stop = math.max(0, top - margin), math.min(count, bottom + margin)
   self.indents = {}

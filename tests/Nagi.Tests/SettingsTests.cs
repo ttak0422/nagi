@@ -54,11 +54,22 @@ public class SettingsTests
     }
 
     [Test]
-    public async Task MarkdownPreviewIsOptIn()
+    [Arguments(null, false, false, false)]
+    [Arguments("[markdown]\nauto = false\noptimize_scroll = false\noptimize_size = false", false, false, false)]
+    [Arguments("[markdown]\nauto = true", true, false, false)]
+    [Arguments("[markdown]\noptimize_scroll = true", false, true, false)]
+    [Arguments("[markdown]\noptimize_size = true", false, false, true)]
+    [Arguments("[markdown]\nauto = true\noptimize_scroll = true", true, true, false)]
+    [Arguments("[markdown]\nauto = true\noptimize_size = true", true, false, true)]
+    [Arguments("[markdown]\noptimize_scroll = true\noptimize_size = true", false, true, true)]
+    [Arguments("[markdown]\nauto = true\noptimize_scroll = true\noptimize_size = true", true, true, true)]
+    public async Task MarkdownOptionsAreIndependent(string? text, bool auto, bool optimizeScroll, bool optimizeSize)
     {
-        await Assert.That(Load(null).Value.Markdown.Auto).IsFalse();
-        await Assert.That(Load("[markdown]\nauto = false").Value.Markdown.Auto).IsFalse();
-        await Assert.That(Load("[markdown]\nauto = true").Value.Markdown.Auto).IsTrue();
+        var (settings, errors, _) = Load(text);
+        await Assert.That(settings.Markdown.Auto).IsEqualTo(auto);
+        await Assert.That(settings.Markdown.OptimizeScroll).IsEqualTo(optimizeScroll);
+        await Assert.That(settings.Markdown.OptimizeSize).IsEqualTo(optimizeSize);
+        await Assert.That(errors).IsEmpty();
     }
 
     [Test]
@@ -124,6 +135,8 @@ public class SettingsTests
 
     [Test]
     [Arguments("[web]\npersistent = 'false'")]
+    [Arguments("[markdown]\noptimize_scroll = 'true'")]
+    [Arguments("[markdown]\noptimize_size = 'true'")]
     [Arguments("[markdown.code]\nbackground = 'red'")]
     [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]
     [Arguments("[markdown.code.light]\ntab_foreground = '#fffffg'")]

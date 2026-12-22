@@ -33,6 +33,12 @@ readonly record struct MarkdownSettings
     [TomlPropertyName("auto")]
     public bool Auto { get; init; }
 
+    [TomlPropertyName("optimize_scroll")]
+    public bool OptimizeScroll { get; init; }
+
+    [TomlPropertyName("optimize_size")]
+    public bool OptimizeSize { get; init; }
+
     [TomlPropertyName("remote_images")]
     public bool? RemoteImages { get; init; }
 

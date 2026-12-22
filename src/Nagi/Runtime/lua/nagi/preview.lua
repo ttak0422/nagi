@@ -29,7 +29,7 @@ function M.enqueue(item, ready)
   pending[#pending + 1] = item
 end
 
-function nagi._preview_ready(id, width, height)
+function nagi._preview_ready(id, width, height, label_size)
   local item = active
   if not item or item.id ~= id then return end
   active = nil
@@ -37,6 +37,7 @@ function nagi._preview_ready(id, width, height)
     if width > 0 then vim.rpcnotify(1, 'nagi_preview_release', id) end
   elseif width > 0 then
     item.width, item.height = width, height
+    if label_size and label_size > 0 then item.label_size = label_size end
     item.ready(item)
   elseif item.failed then
     item.failed()

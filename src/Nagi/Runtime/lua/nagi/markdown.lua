@@ -5,7 +5,7 @@ local syntax = require('nagi.markdown.syntax')
 local View = require('nagi.markdown.view')
 local Media = require('nagi.markdown.media')
 local preview = require('nagi.preview')
-local code_view
+local code_view, optimize_scroll
 local buffers = {}
 syntax.register(buffers)
 
@@ -27,6 +27,34 @@ local function current_media(win)
 end
 
 nagi.markdown = {}
+
+---For a Normal-mode expression mapping. Fall back to the user's motion on nil.
+---@param direction 'down'|'up'
+---@return string|nil
+function nagi.markdown.scroll_key(direction)
+  assert(direction == 'down' or direction == 'up', 'expected down or up')
+  if not optimize_scroll or vim.v.count > 0 or api.nvim_get_mode().mode ~= 'n' then return end
+  local buf = api.nvim_get_current_buf()
+  local state = buffers[buf]
+  local view = state and state.views[api.nvim_get_current_win()]
+  if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) then return end
+  return view:scroll_key(direction == 'down')
+end
+
+local function bind_scroll(buf, state)
+  api.nvim_buf_call(buf, function()
+    -- Include global and local mappings, and longer sequences starting with j/k.
+    if vim.fn.mapcheck('j', 'n') ~= '' or vim.fn.mapcheck('k', 'n') ~= '' then return end
+    state.scroll_maps = {}
+    for key, direction in pairs({ j = 'down', k = 'up' }) do
+      local function move() return nagi.markdown.scroll_key(direction) or key end
+      vim.keymap.set('n', key, move, {
+        buffer = buf, expr = true, silent = true, desc = 'Scroll through Markdown previews',
+      })
+      state.scroll_maps[key] = move
+    end
+  end)
+end
 
 ---Identify the rendered Markdown preview under the cursor in the current window.
 ---@return 'mermaid'|'image'|'math'|nil
@@ -231,6 +259,14 @@ local function disable(buf, unloading)
   if not state then
     return
   end
+  if state.scroll_maps then
+    -- A plugin or the user may have replaced a binding while previewing.
+    for _, map in ipairs(api.nvim_buf_get_keymap(buf, 'n')) do
+      if map.callback and state.scroll_maps[map.lhs] == map.callback then
+        vim.keymap.del('n', map.lhs, { buffer = buf })
+      end
+    end
+  end
   for _, view in pairs(state.views) do
     view:clear()
   end
@@ -261,6 +297,7 @@ local function enable(buf)
   }
   local state = buffers[buf]
   syntax.attach(buf, state)
+  if optimize_scroll then bind_scroll(buf, state) end
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     conceal(state, win)
   end
@@ -335,9 +372,10 @@ api.nvim_create_autocmd('ColorScheme', {
 })
 
 return {
-  setup = function(overrides, auto)
+  setup = function(overrides, auto, scroll)
+    optimize_scroll = scroll
     code_view = require('nagi.markdown.code')(overrides)
-    if not auto then
+    if not auto and not optimize_scroll then
       return
     end
     api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
@@ -349,6 +387,7 @@ return {
           end
           return
         end
+        if not auto then return end
         -- Let filetype plugins finish configuring the window and highlighter.
         vim.schedule(function()
           if not api.nvim_buf_is_loaded(buf) or buffers[buf] or vim.b[buf].nagi_markdown_disabled then

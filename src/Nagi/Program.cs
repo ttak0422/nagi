@@ -13,7 +13,8 @@ static unsafe partial class Program
     [DllImport("MacView")] static extern void trackMouseMoves(int enabled);
     [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6);
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
-    static partial void configureMermaid(string script, string defaults, string common, string dark, string light);
+    static partial void configureMermaid(string script, string defaults, string common, string dark, string light,
+        int optimizeSize);
 
     static string ReadResource(string name)
     {
@@ -71,15 +72,19 @@ static unsafe partial class Program
     }
 
     [UnmanagedCallersOnly]
-    internal static void PreviewReady(int token, int width, int height)
+    internal static void PreviewReady(int token, double width, double height, double labelSize)
     {
         // The renderer completes on AppKit's thread. Keep pipe writes off it.
-        _ = Task.Run(() => SendPreviewReady(token, width, height));
+        _ = Task.Run(() => SendPreviewReady(token, width, height, labelSize));
     }
 
-    internal static void SendPreviewReady(int token, int width, int height)
+    internal static void SendPreviewReady(int token, double width, double height, double labelSize = 0)
     {
-        try { rpc.Send("nvim_command", $"lua nagi._preview_ready({token},{width},{height})"); }
+        try
+        {
+            rpc.Send("nvim_command", FormattableString.Invariant(
+                $"lua nagi._preview_ready({token},{width},{height},{labelSize})"));
+        }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
     }
 
@@ -116,7 +121,7 @@ static unsafe partial class Program
             grid.Web.Persistent = settings.PersistentWeb;
             var mermaid = settings.Markdown.Mermaid;
             configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
-                mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "");
+                mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "", settings.Markdown.OptimizeSize ? 1 : 0);
             var padding = settings.WindowPadding;
             var scale = settings.HeadingScale;
             setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
@@ -124,7 +129,7 @@ static unsafe partial class Program
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");
-            using var session = new Rpc(args, grid, settings.CodeColors, settings.RemoteImages, settings.Markdown.Auto);
+            using var session = new Rpc(args, grid, settings);
             rpc = session;
             grid.TrackMouseMoves = enabled => trackMouseMoves(enabled ? 1 : 0);
             grid.ResizeGrid = session.ResizeGrid;

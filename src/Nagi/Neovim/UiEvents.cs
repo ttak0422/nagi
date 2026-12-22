@@ -72,7 +72,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
     private static partial void toggleFullScreen();
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
     private static unsafe partial void renderPreview(int token, int type, string source, int dark, int background,
-        int limit, delegate* unmanaged<int, int, int, void> completed);
+        int limit, delegate* unmanaged<int, double, double, double, void> completed);
     [LibraryImport("MacView")]
     private static partial void releasePreview(int token);
     [LibraryImport("MacView", EntryPoint = "zoomPreview")]

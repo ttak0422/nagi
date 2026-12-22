@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MessagePack;
+using Nagi.Configuration;
 
 namespace Nagi.Neovim;
 
@@ -11,10 +12,10 @@ sealed class Rpc : IDisposable
     int sequence;
     readonly Lock writeLock = new();
 
-    public Rpc(string[] args, Grid grid, string? codeColors, bool remoteImages, bool autoMarkdown)
+    public Rpc(string[] args, Grid grid, Settings settings)
     {
         this.grid = grid;
-        events = new(grid, remoteImages);
+        events = new(grid, settings.RemoteImages);
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
@@ -23,12 +24,14 @@ sealed class Rpc : IDisposable
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
         };
-        start.Environment["NAGI_REMOTE_IMAGES"] = remoteImages ? "1" : "0";
+        start.Environment["NAGI_REMOTE_IMAGES"] = settings.RemoteImages ? "1" : "0";
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
+        var autoMarkdown = settings.Markdown.Auto ? "true" : "false";
+        var optimizeScroll = settings.Markdown.OptimizeScroll ? "true" : "false";
         start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
-            + $"require('nagi.bootstrap')({codeColors ?? "nil"}, {(autoMarkdown ? "true" : "false")})");
+            + $"require('nagi.bootstrap')({settings.CodeColors ?? "nil"}, {autoMarkdown}, {optimizeScroll})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }

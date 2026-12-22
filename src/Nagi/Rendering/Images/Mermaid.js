@@ -15,9 +15,40 @@ async function rasterize(url, width, height) {
   return kind === 3 ? [png, img.naturalWidth, img.naturalHeight] : png;
 }
 
+// Resolve inherited styles and group transforms at the original SVG size,
+// before the raster budget or the offscreen page can shrink the labels.
+function measureLabels(root, width, height) {
+  root.style.maxWidth = 'none';
+  root.style.width = width + 'px';
+  root.style.height = height + 'px';
+  document.body.append(root);
+  try {
+    // Prefer node labels over smaller edge annotations and larger titles.
+    for (const selector of ['text.pele-label', 'text']) {
+      const sizes = [];
+      for (const text of root.querySelectorAll(selector)) {
+        if (!text.textContent.trim()) continue;
+        const label = text.querySelector('tspan') || text;
+        const style = getComputedStyle(label);
+        const matrix = label.getCTM();
+        if (!matrix || style.display === 'none' || style.visibility === 'hidden') continue;
+        const size = parseFloat(style.fontSize) * Math.hypot(matrix.c, matrix.d);
+        if (Number.isFinite(size) && size > 0) sizes.push(size);
+      }
+      if (sizes.length) {
+        sizes.sort((a, b) => a - b);
+        const mid = Math.floor(sizes.length / 2);
+        return sizes.length % 2 ? sizes[mid] : (sizes[mid - 1] + sizes[mid]) / 2;
+      }
+    }
+  } finally {
+    root.remove();
+  }
+}
+
 if (kind === 3) return rasterize(source);
 if (kind === 4) return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source));
-let root, width, height;
+let root, width, height, labelSize;
 if (kind === 1 || kind === 2) {
   await MathJax.startup.promise;
   MathJax.texReset();
@@ -51,8 +82,13 @@ if (kind === 1 || kind === 2) {
     style.textContent = css;
     root.appendChild(style);
   }
+  if (optimizeSize) labelSize = measureLabels(root, width, height);
 }
-const scale = Math.min(1, 800 / width, 640 / height);
+// Rasterize small labels for the default 16pt font within the inline pixel
+// budget. Each window computes its own display scale from the SVG measurements.
+const scale = labelSize
+  ? Math.min(Math.max(1, 16 / labelSize), 4096 / width, 4096 / height, Math.sqrt(800 * 640 / (width * height)))
+  : Math.min(1, 800 / width, 640 / height);
 let w = Math.max(1, Math.ceil(width * scale)) * density;
 let h = Math.max(1, Math.ceil(height * scale)) * density;
 if (zoom) {
@@ -65,4 +101,5 @@ root.style.maxWidth = 'none';
 root.style.width = w + 'px';
 root.style.height = h + 'px';
 const xml = new XMLSerializer().serializeToString(root);
-return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml), w, h);
+const png = await rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml), w, h);
+return labelSize ? [png, width, height, labelSize] : png;
