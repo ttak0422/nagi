@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <PDFKit/PDFKit.h>
 #import <WebKit/WebKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -300,6 +301,118 @@ uint64_t headingRowHash(id<MTLTexture> texture, int row) {
         for (int x=0; x<w; x++)
             hash = (hash ^ pixels[y][x]) * 1099511628211ULL;
     return hash;
+}
+
+int writePdfFixture(void) {
+    __block int ok = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSString *path = NSProcessInfo.processInfo.environment[@"NAGI_PDF_FIXTURE"];
+        if (!path) return;
+        NSURL *url = [NSURL fileURLWithPath:path];
+        CGRect bounds = CGRectMake(0,0,420,800);
+        CGContextRef pdf = CGPDFContextCreateWithURL((__bridge CFURLRef)url,&bounds,NULL);
+        if (!pdf) return;
+        NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:18],
+                                NSForegroundColorAttributeName:NSColor.blackColor};
+        for (NSString *prefix in @[@"最初", @"次の資料"]) {
+            CGPDFContextBeginPage(pdf,NULL);
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:pdf flipped:NO];
+            [@"Alpha" drawAtPoint:NSMakePoint(24,744) withAttributes:attrs];
+            [@"Beta" drawAtPoint:NSMakePoint(24,704) withAttributes:attrs];
+            [[prefix stringByAppendingString:@" 検索語 here"] drawAtPoint:NSMakePoint(24,664) withAttributes:attrs];
+            [NSGraphicsContext restoreGraphicsState];
+            CGPDFContextEndPage(pdf);
+        }
+        CGPDFContextClose(pdf);
+        CGContextRelease(pdf);
+        ok = 1;
+    });
+    return ok;
+}
+
+static __weak PDFView *pdfView;
+
+void pdfClickSecondLine(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        PDFView *pdf = pdfView;
+        PDFPage *page = [pdf.document pageAtIndex:0];
+        NSRange word = [page.string rangeOfString:@"Beta"];
+        if (!page || word.location == NSNotFound) return;
+        PDFSelection *letter = [page selectionForRange:NSMakeRange(word.location, 1)];
+        NSRect rect = [pdf convertRect:[letter boundsForPage:page] fromPage:page];
+        NSPoint point = [pdf convertPoint:NSMakePoint(NSMidX(rect), NSMidY(rect)) toView:nil];
+        [pdf mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:pdf.window.windowNumber
+            context:nil eventNumber:1 clickCount:1 pressure:1]];
+    });
+}
+
+// Test the actual on-page glyph and selection, not just the backing buffer.
+int pdfState(void) {
+    __block int state = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            for (NSView *view in window.contentView.subviews) {
+                if (![view isKindOfClass:PDFView.class]) continue;
+                PDFView *pdf = (PDFView *)view;
+                pdfView = pdf;
+                if (window.firstResponder != window.contentView || NSMinX(view.frame) <= 0 ||
+                    !NSContainsRect(window.contentView.bounds,view.frame)) { state = -1; return; }
+                state = 1;
+                PDFSelection *selection = pdf.currentSelection;
+                BOOL visual = selection.string.length > 0;
+                if (!visual) selection = pdf.highlightedSelections.firstObject;
+                PDFPage *page = selection.pages.firstObject;
+                if (!page) return;
+                NSRect rect = [pdf convertRect:[selection boundsForPage:page] fromPage:page];
+                if (!NSIntersectsRect(rect, pdf.visibleRect)) return;
+                NSUInteger index = [pdf.document indexForPage:page];
+                NSString *text = selection.string;
+                if (visual) {
+                    if (index == 1 && [text isEqual:@"検索語"]) state = 6;
+                } else if ([text isEqual:@"検"]) {
+                    // The focused PDF highlights the whole search match as well as the caret.
+                    if (index == 0 && ![pdf.highlightedSelections.lastObject.string isEqual:@"検索語"]) return;
+                    state = index == 0 ? 4 : 5;
+                }
+                else if (index == 0 && [text isEqual:@"A"]) state = 2;
+                else if (index == 0 && [text isEqual:@"B"]) state = 3;
+                return;
+            }
+        }
+    });
+    return state;
+}
+
+// Observe actual media subviews independently of the buffer filetype.
+int mediaState(uintptr_t *frame) {
+    __block int state = 0;
+    *frame = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            for (NSView *view in window.contentView.subviews) {
+                if ([view isKindOfClass:PDFView.class]) {
+                    state |= ((PDFView *)view).document ? 1 : 4;
+                } else if ([view isKindOfClass:NSClassFromString(@"NagiImageView")]) {
+                    CGImageRef image = (__bridge CGImageRef)view.layer.sublayers.firstObject.contents;
+                    if (!image) state |= 4;
+                    else if (CGImageGetWidth(image) == 20 && CGImageGetHeight(image) == 14) state |= 2;
+                    else if (CGImageGetWidth(image) == 12 && CGImageGetHeight(image) == 12) {
+                        // The sequence retains both CGImages for the lifetime of the view.
+                        // Report the one currently assigned to its picture layer.
+                        *frame = (uintptr_t)image;
+                        state |= 8;
+                    } else { state = -1; return; }
+                } else continue;
+                if (window.firstResponder != window.contentView || NSIsEmptyRect(view.frame) ||
+                    !NSContainsRect(window.contentView.bounds,view.frame)) { state = -2; return; }
+            }
+        }
+    });
+    return state;
 }
 
 // Check the live WebKit view independently of the underlying Metal grid.

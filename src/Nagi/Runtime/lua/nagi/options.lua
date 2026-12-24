@@ -21,7 +21,11 @@ return function(defaults)
       if value == nil then value = defaults[name] end
       local message = 'invalid value for nagi.g.' .. name
       local wire = value
-      if fields[name] then
+      if name == 'media_file_patterns' then
+        assert(type(value) == 'table' and vim.islist(value), message)
+        for _, pattern in ipairs(value) do assert(type(pattern) == 'string', message) end
+        value = vim.deepcopy(value)
+      elseif fields[name] then
         assert(type(value) == 'table', message)
         local merged = vim.deepcopy(values[name])
         for key, item in pairs(value) do
@@ -40,7 +44,9 @@ return function(defaults)
         assert(type(value) == 'string' or type(value) == 'number', message)
       end
       if vim.deep_equal(values[name], value) then return end
-      if name ~= 'markdown_auto' then
+      if name == 'media_file_patterns' then
+        require('nagi.media').configure(value)
+      elseif name ~= 'markdown_auto' then
         assert(vim.rpcrequest(1, 'nagi_set_option', name, wire), message)
       end
       values[name] = value

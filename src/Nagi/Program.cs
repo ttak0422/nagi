@@ -100,9 +100,23 @@ static unsafe partial class Program
     }
 
     [UnmanagedCallersOnly]
-    internal static void ActivateWeb(int buffer)
+    internal static void ActivateView(int token)
     {
-        try { rpc.Send("nvim_command", $"lua nagi._web_activate({buffer})"); }
+        try { rpc.Send("nvim_command", $"lua nagi._view_activate({token})"); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+    }
+
+    [UnmanagedCallersOnly]
+    internal static void MediaReady(int token, byte* text, byte* error)
+    {
+        try { rpc.MediaReady(token, Marshal.PtrToStringUTF8((nint)text), Marshal.PtrToStringUTF8((nint)error)); }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* editor closed */ }
+    }
+
+    [UnmanagedCallersOnly]
+    internal static void ClickPdf(int token, int row, int column)
+    {
+        try { rpc.Send("nvim_command", $"lua nagi._pdf_click({token},{row},{column})"); }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
     }
 
@@ -115,7 +129,7 @@ static unsafe partial class Program
         var grid = new Grid(g =>
         {
             FrameRenderer.Present(g, waitForCompletion: afterPresent != null);
-            g.Web.Layout(g.VisibleLayers);
+            g.Views.Layout(g.VisibleLayers);
             var metrics = FrameRenderer.Metrics;
             if (metrics != lastMetrics)
             {

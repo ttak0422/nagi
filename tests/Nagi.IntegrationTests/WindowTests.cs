@@ -7,6 +7,8 @@ public class WindowTests
     [Test]
     [Arguments("full")]
     [Arguments("none")]
+    [Arguments("pdf")]
+    [Arguments("media")]
     [NotInParallel]
     public async Task RenderEditor(string mode)
     {
@@ -61,6 +63,10 @@ public class WindowTests
                 css = ".pele { --node: #afe1cb; }"
                 """");
             File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
+            var pdfFile = Path.Combine(temp.FullName, "資料 test.pdf");
+            if (mode == "media")
+                File.WriteAllBytes(pdfFile + ".PNG", Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAABQAAAAOCAIAAACgpqunAAAAF0lEQVR4nGM40OBANmIY1TyqeVQzJgIARGmkEJ6067kAAAAASUVORK5CYII="));
             var start = new ProcessStartInfo("dotnet")
             {
                 UseShellExecute = false,
@@ -69,7 +75,8 @@ public class WindowTests
                 {
                     ["HOME"] = temp.FullName,
                     ["CFFIXED_USER_HOME"] = temp.FullName, // Keep WebKit's persistent profile inside the fixture.
-                    ["NAGI_WEB_FIXTURE"] = webFile
+                    ["NAGI_WEB_FIXTURE"] = webFile,
+                    ["NAGI_PDF_FIXTURE"] = pdfFile
                 }
             };
             if (mode == "full") start.Environment["XDG_CONFIG_HOME"] = custom.FullName;

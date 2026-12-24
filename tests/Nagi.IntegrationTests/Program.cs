@@ -5,13 +5,18 @@ static class Program
     // Enter AppKit on the child's original main thread, before any asynchronous work.
 #pragma warning disable TUnit0034
     public static Task<int> Main(string[] args) =>
-        args is ["--gui", "full" or "none"] ? Task.FromResult(RunGui(args[1]))
+        args is ["--gui", "full" or "none" or "pdf" or "media"] ? Task.FromResult(RunGui(args[1]))
             : MicrosoftTestingPlatformApplication.RunAsync(args);
 #pragma warning restore TUnit0034
 
     static int RunGui(string mode)
     {
-        var smoke = new SmokeTest(mode);
+        IGuiCheck smoke = mode switch
+        {
+            "pdf" => new PdfCheck(),
+            "media" => new MediaCheck(),
+            _ => new SmokeTest(mode)
+        };
         using var timeout = new Timer(_ =>
         {
             Console.Error.WriteLine($"Smoke test stalled at {smoke.Status}");
@@ -24,4 +29,11 @@ static class Program
         if (status == 0) smoke.Verify();
         return status;
     }
+}
+
+interface IGuiCheck
+{
+    string Status { get; }
+    void Advance(Nagi.Neovim.Grid grid, Nagi.Neovim.Rpc rpc);
+    void Verify();
 }

@@ -1,5 +1,4 @@
 #import "PreviewSequence.h"
-#import <ImageIO/ImageIO.h>
 
 @implementation PreviewSequence
 
@@ -9,8 +8,10 @@
     NSData *data = [[NSData alloc] initWithBase64EncodedString:[url componentsSeparatedByString:@","].lastObject options:0];
     if (!data) return nil;
     id source = CFBridgingRelease(CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL));
-    if (!source) return nil;
-    CGImageSourceRef src = (__bridge CGImageSourceRef)source;
+    return source ? [self decodeSource:(__bridge CGImageSourceRef)source] : nil;
+}
+
++ (instancetype)decodeSource:(CGImageSourceRef)src {
     size_t count = CGImageSourceGetCount(src);
     if (count < 2 || count > 256) return nil;
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyProperties(src,NULL));

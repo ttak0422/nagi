@@ -17,7 +17,7 @@ sealed class Rpc : IDisposable
         this.grid = grid;
         events = new(grid, settings.RemoteImages);
         grid.SetScroll(settings.Scroll);
-        grid.Web.Persistent = settings.PersistentWeb;
+        grid.Views.PersistentWeb = settings.PersistentWeb;
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
@@ -107,6 +107,18 @@ sealed class Rpc : IDisposable
     {
         if (method == "nvim_input") grid.Mouse.Trackpad = null;
         lock (writeLock) Write(method, arg, width, height);
+    }
+
+    // Keep untrusted document text out of Ex commands and Lua source.
+    public void MediaReady(int token, string? text, string? error)
+    {
+        using var w = new MessagePackWriter();
+        w.WriteArrayHeader(3); w.WriteInt32(2); w.WriteString("nvim_exec_lua");
+        w.WriteArrayHeader(2); w.WriteString("nagi._media_ready(...)");
+        w.WriteArrayHeader(3); w.WriteInt32(token);
+        w.WriteBoolean(text != null);
+        w.WriteString(text ?? error ?? "Cannot read document");
+        lock (writeLock) w.WriteTo(process.StandardInput.BaseStream);
     }
 
     void Write(string method, string? arg, int width, int height)

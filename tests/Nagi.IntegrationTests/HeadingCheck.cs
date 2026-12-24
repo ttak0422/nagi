@@ -86,13 +86,13 @@ sealed class HeadingCheck(bool enlargedH5)
                     """.Replace('\n', ' '));
                 break;
             case Step.Shrink when headingWidth(currentTexture(), 1) < titleWidth:
-                if (checkLivePadding(enlargedH5 ? 0 : 1) == 0 || grid.Web.Persistent != enlargedH5)
+                if (checkLivePadding(enlargedH5 ? 0 : 1) == 0 || grid.Views.PersistentWeb != enlargedH5)
                     throw new IOException("Live padding or web settings did not reach the GUI");
                 step = Step.Reset;
                 rpc.Send("nvim_command", "lua nagi.g.window_padding = nil; nagi.g.web_persistent = nil; nagi.g.markdown_heading_scale = nil");
                 break;
             case Step.Reset when Pixels() == original:
-                if (checkLivePadding(enlargedH5 ? 1 : 0) == 0 || grid.Web.Persistent == enlargedH5)
+                if (checkLivePadding(enlargedH5 ? 1 : 0) == 0 || grid.Views.PersistentWeb == enlargedH5)
                     throw new IOException("Startup settings were not restored");
                 step = Step.Marker;
                 rpc.Send("nvim_input", "j");

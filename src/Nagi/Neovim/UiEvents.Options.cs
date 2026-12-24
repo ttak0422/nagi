@@ -59,7 +59,7 @@ sealed partial class UiEvents
                     scroll = scroll with { MaxLines = Auto(ref r) ? null : Count(ref r) };
                     break;
                 case "web_persistent" when r.NextMessagePackType == MessagePackType.Boolean:
-                    grid.Web.Persistent = r.ReadBoolean();
+                    grid.Views.PersistentWeb = r.ReadBoolean();
                     return true;
                 case "window_padding":
                     ArrayOf(ref r, 4);

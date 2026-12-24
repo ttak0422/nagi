@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import "PreviewZoom.h"
 #import "WebView.h"
+#import "PdfView.h"
+#import "ImageView.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
 
@@ -69,6 +71,8 @@ static void layoutSurface(NSSize size) {
     surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
     [CATransaction commit];
     layoutWebViews(window.contentView, surface.frame);
+    layoutPdfViews(window.contentView, surface.frame);
+    layoutImageViews(window.contentView, surface.frame);
 }
 
 static void resizeGrid(void) {

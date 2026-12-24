@@ -1,0 +1,202 @@
+#import "PdfView.h"
+#import "Rendering/Canvas.h"
+#import <PDFKit/PDFKit.h>
+
+// Newlines in PDFPage.string may occupy more than one character. Keep the
+// original page offsets even though the Neovim buffer uses one LF per break.
+typedef struct { int page, start, length; } PdfLine;
+
+@interface NagiPDFView : PDFView
+@property int buffer;
+@property PdfClick click;
+@property NSRect cells;
+@property NSProgress *load;
+@property NSData *lines;
+@end
+
+static NSMutableDictionary<NSNumber *, NagiPDFView *> *views;
+static __weak NSView *host;
+static NSRect grid;
+
+@implementation NagiPDFView
+- (void)layoutPage {
+    if (NSIsEmptyRect(self.cells)) {
+        [self removeFromSuperview];
+        return;
+    }
+    NSRect cells = self.cells;
+    self.frame = NSMakeRect(NSMinX(grid) + NSMinX(cells)*CellW, NSMaxY(grid) - NSMaxY(cells)*CellH,
+                            cells.size.width*CellW, cells.size.height*CellH);
+    if (!self.superview) [host addSubview:self];
+}
+
+// Keep text input, motions, registers and selection in Neovim. Let the
+// native scroll view continue to receive wheel and trackpad events.
+- (BOOL)acceptsFirstResponder { return NO; }
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit || [hit isKindOfClass:NSScroller.class]) return hit;
+    return NSApp.currentEvent.type == NSEventTypeScrollWheel ? hit : self;
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeFirstResponder:host];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    PDFPage *page = [self pageForPoint:point nearest:NO];
+    int row = -1, column = -1;
+    if (page && self.document.allowsCopying) {
+        // characterIndexAtPoint omits synthesized newlines in some PDFs.
+        // A selection reports its index in the same string we extracted.
+        NSPoint p = [self convertPoint:point toPage:page];
+        PDFSelection *glyph = [page selectionForRect:NSMakeRect(p.x - .1, p.y - .1, .2, .2)];
+        NSRange hit = [glyph rangeAtIndex:0 onPage:page];
+        int index = (int)[self.document indexForPage:page];
+        int pos = (int)hit.location;
+        const PdfLine *lines = self.lines.bytes;
+        NSUInteger lo = 0, hi = self.lines.length / sizeof(PdfLine);
+        while (lo < hi && hit.length) {
+            NSUInteger mid = lo + (hi - lo) / 2;
+            PdfLine line = lines[mid];
+            if (line.page < index || (line.page == index && line.start + line.length <= pos)) lo = mid + 1;
+            else if (line.page > index || line.start > pos) hi = mid;
+            else { row = (int)mid; column = pos - line.start; break; }
+        }
+    }
+    self.click(self.buffer, row, column);
+}
+- (void)mouseDragged:(NSEvent *)event {}
+- (void)mouseUp:(NSEvent *)event {}
+
+- (void)moveToRow:(int)row column:(int)column
+            first:(int)first start:(int)start last:(int)last end:(int)end matchEnd:(int)matchEnd {
+    const PdfLine *lines = self.lines.bytes;
+    int count = (int)(self.lines.length / sizeof(PdfLine));
+    if (row < 0 || row >= count || column < 0) return;
+    PDFDocument *doc = self.document;
+    PDFSelection *selection = nil;
+    if (first >= 0 && last >= first && last < count && start >= 0 && end >= 0) {
+        // A span may start at EOL or end at column zero of the following line.
+        while (first < last && start >= lines[first].length) { first++; start = 0; }
+        while (last > first && (!end || !lines[last].length)) { last--; end = lines[last].length; }
+        PdfLine a = lines[first], b = lines[last];
+        end = MIN(end, b.length);
+        if (start < a.length && end && (first < last || start < end)) {
+            selection = [doc selectionFromPage:[doc pageAtIndex:a.page] atCharacterIndex:a.start + start
+                                        toPage:[doc pageAtIndex:b.page] atCharacterIndex:b.start + end - 1];
+        }
+    }
+    self.currentSelection = selection;
+    PdfLine line = lines[row];
+    PDFPage *page = [doc pageAtIndex:line.page];
+    PDFSelection *caret = nil;
+    if (line.length) {
+        NSUInteger pos = line.start + MIN(column, line.length - 1);
+        NSRange glyph = [page.string rangeOfComposedCharacterSequenceAtIndex:pos];
+        caret = [page selectionForRange:glyph];
+        caret.color = [NSColor.systemOrangeColor colorWithAlphaComponent:0.7];
+    }
+    PDFSelection *match = nil;
+    if (matchEnd > column && matchEnd <= line.length) {
+        match = [page selectionForRange:NSMakeRange(line.start + column, matchEnd - column)];
+        match.color = [NSColor.systemYellowColor colorWithAlphaComponent:0.4];
+    }
+    self.highlightedSelections = !caret ? nil : match ? @[caret, match] : @[caret];
+    if (caret) {
+        NSRect rect = [caret boundsForPage:page];
+        [self goToRect:NSInsetRect(rect, -2, -4) onPage:page];
+    } else if (![self.visiblePages containsObject:page]) [self goToPage:page];
+}
+@end
+
+void layoutPdfViews(NSView *editor, NSRect surface) {
+    host = editor;
+    grid = surface;
+    for (NagiPDFView *view in views.objectEnumerator) [view layoutPage];
+}
+
+// Extract off the AppKit and RPC threads, then transfer ownership of the
+// document to the main thread. Even a page without text gets a navigable row.
+static NSString *extract(PDFDocument *doc, NSMutableData *lines, NSProgress *load) {
+    const NSUInteger limit = 16*1024*1024;
+    NSMutableString *text = [NSMutableString string];
+    BOOL copy = doc.allowsCopying;
+    for (NSUInteger i = 0; i < doc.pageCount; i++) @autoreleasepool {
+        if (load.cancelled) return nil;
+        NSString *s = copy ? [doc pageAtIndex:i].string : nil;
+        s = s ?: @"";
+        if (s.length > limit - text.length) return nil;
+        NSUInteger pos = 0;
+        do {
+            NSUInteger next = 0, end = 0;
+            [s getLineStart:NULL end:&next contentsEnd:&end forRange:NSMakeRange(pos, 0)];
+            if (lines.length >= 1000000 * sizeof(PdfLine)) return nil;
+            PdfLine line = { (int)i, (int)pos, (int)(end - pos) };
+            if (lines.length) [text appendString:@"\n"];
+            [lines appendBytes:&line length:sizeof(line)];
+            [text appendString:[s substringWithRange:NSMakeRange(pos, line.length)]];
+            pos = next;
+        } while (pos < s.length);
+        if (text.length > limit) return nil;
+    }
+    [text replaceOccurrencesOfString:@"\0" withString:@"\uFFFD" options:NSLiteralSearch range:NSMakeRange(0,text.length)];
+    return [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= limit ? text : nil;
+}
+
+void openPdf(int buffer, const char *path, PdfReady ready, PdfClick click) {
+    NSURL *url = [NSURL fileURLWithPath:@(path)];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!views) views = [NSMutableDictionary new];
+        NagiPDFView *view = [[NagiPDFView alloc] initWithFrame:NSMakeRect(0, 0, 600, 800)];
+        view.buffer = buffer;
+        view.click = click;
+        view.displayMode = kPDFDisplaySinglePageContinuous;
+        view.autoScales = YES;
+        NSProgress *load = [NSProgress discreteProgressWithTotalUnitCount:-1];
+        view.load = load;
+        views[@(buffer)] = view;
+        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+        dispatch_async(queue, ^{
+            PDFDocument *doc = [[PDFDocument alloc] initWithURL:url];
+            NSMutableData *lines = [NSMutableData data];
+            NSString *text = nil, *error = nil;
+            if (doc.isLocked) error = @"Password-protected PDF";
+            else if (!doc.pageCount) error = @"Invalid or empty PDF";
+            else if (!(text = extract(doc, lines, load))) error = @"PDF text exceeds the preview limit";
+            if (load.cancelled) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NagiPDFView *target = views[@(buffer)];
+                if (target.load != load) return;
+                if (text) {
+                    target.lines = lines;
+                    target.document = doc;
+                    [target moveToRow:0 column:0 first:-1 start:0 last:0 end:0 matchEnd:0];
+                }
+                dispatch_async(queue, ^{
+                    if (!load.cancelled) ready(buffer, text.UTF8String, error.UTF8String);
+                });
+            });
+        });
+    });
+}
+
+void placePdf(int buffer, int left, int top, int width, int height) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NagiPDFView *view = views[@(buffer)];
+        view.cells = NSMakeRect(left, top, width, height);
+        [view layoutPage];
+    });
+}
+
+void selectPdf(int buffer, int row, int column, int firstRow, int firstColumn, int lastRow, int lastColumn, int matchEnd) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [views[@(buffer)] moveToRow:row column:column first:firstRow start:firstColumn last:lastRow end:lastColumn matchEnd:matchEnd];
+    });
+}
+
+void closePdf(int buffer) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NagiPDFView *view = views[@(buffer)];
+        [view.load cancel];
+        [view removeFromSuperview];
+        [views removeObjectForKey:@(buffer)];
+    });
+}

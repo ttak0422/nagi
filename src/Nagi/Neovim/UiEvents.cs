@@ -17,10 +17,13 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         if (method == "nagi_set_option" && count == 2 && r.NextMessagePackType == MessagePackType.String)
             return SetOption(r.ReadString()!, ref r);
         if (count == 0 || r.NextMessagePackType != MessagePackType.Integer) return null;
-        if (method == "nagi_web_open" && count == 2)
+        if (count == 2 && method is "nagi_web_open" or "nagi_pdf_open" or "nagi_image_open")
         {
-            int buffer = r.ReadInt32();
-            return r.NextMessagePackType == MessagePackType.String && grid.Web.TryOpen(buffer, r.ReadString()!);
+            int view = r.ReadInt32();
+            if (r.NextMessagePackType != MessagePackType.String) return false;
+            string source = r.ReadString()!;
+            return method == "nagi_web_open" ? grid.Views.TryOpenWeb(view, source)
+                : grid.Views.TryOpenMedia(view, source, pdf: method == "nagi_pdf_open");
         }
         if (method == "nagi_preview_zoom_at" && count == 3)
         {
@@ -51,14 +54,18 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
             case "nagi_toggle_fullscreen" when count == 0:
                 toggleFullScreen();
                 break;
-            case "nagi_web_window" when count == 3:
-                grid.Web.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
+            case "nagi_view_window" when count == 3:
+                grid.Views.Attach(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), grid.VisibleLayers);
                 break;
             case "nagi_web_reload" when count == 1:
-                grid.Web.Reload(r.ReadInt32());
+                grid.Views.Reload(r.ReadInt32());
                 break;
-            case "nagi_web_close" when count == 1:
-                grid.Web.Close(r.ReadInt32());
+            case "nagi_view_close" when count == 1:
+                grid.Views.Close(r.ReadInt32());
+                break;
+            case "nagi_pdf_select" when count == 8:
+                grid.Views.SelectPdf(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
+                    r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                 break;
             case "nagi_preview" when count == 6:
                 Preview(ref r);

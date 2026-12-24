@@ -3,7 +3,7 @@ using Nagi.Neovim;
 
 namespace Nagi.IntegrationTests;
 
-sealed class SmokeTest(string mode)
+sealed class SmokeTest(string mode) : IGuiCheck
 {
     [DllImport("MacView")] static extern nint currentFont();
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);

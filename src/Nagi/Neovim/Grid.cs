@@ -11,7 +11,7 @@ readonly record struct Style(int Foreground, int Background, bool Reverse, bool 
 
 sealed partial class Grid(Action<Grid> present)
 {
-    public readonly WebViews Web = new();
+    public readonly SplitViews Views = new();
     public readonly KittyGraphics Graphics = new();
     public int Width { get; private set; }
     public int Height { get; private set; }

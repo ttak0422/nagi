@@ -1,7 +1,10 @@
 -- Loaded by --cmd before the user's init file. Channel 1 is the parent over stdio.
 return function(code_colors, options)
   vim.g.nagi = true
-  _G.nagi = { g = require('nagi.options')(options) }
+  _G.nagi = {}
+  local media = require('nagi.media')
+  options.media_file_patterns = media.defaults
+  nagi.g = require('nagi.options')(options)
 
   function nagi.toggle_fullscreen()
     vim.rpcnotify(1, 'nagi_toggle_fullscreen')
@@ -18,5 +21,7 @@ return function(code_colors, options)
   require('nagi.font')
   require('nagi.tag')
   nagi.web = require('nagi.web')
+  nagi.pdf = require('nagi.pdf')
+  media.configure(nagi.g.media_file_patterns)
   require('nagi.markdown').setup(code_colors, nagi.g)
 end
