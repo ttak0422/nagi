@@ -47,7 +47,7 @@ check: test
 	mkdir -p "$$tmp/zsh" "$$tmp/.config/nagi"
 	printf '%s\n' '[markdown]' 'optimize_scroll = true' 'optimize_size = true' \
 	  '[markdown.mermaid]' 'css = "text.pele-label { font-size: 12.5px; }"' > "$$tmp/.config/nagi/config.toml"
-	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:-nvim}" "$$@"' > "$$tmp/zsh/nvim"
+	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:?}" "$$@"' > "$$tmp/zsh/nvim"
 	chmod +x "$$tmp/zsh/nvim"
 	printf '%s\n' 'export ZDOTDIR="$$ZDOTDIR/zsh"' > "$$tmp/.zshenv"
 	printf '%s\n' 'echo "login startup output"' 'echo login >> "$$ZDOTDIR/log"' \
@@ -59,10 +59,20 @@ check: test
 
 	# Launch Services does not report the app's exit status. Check what Neovim saw.
 	/usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" --env XDG_CONFIG_HOME="$$tmp/.config" \
-	  --env SHELL=/bin/zsh --env ZDOTDIR="$$tmp" --env NAGI_NVIM=/usr/bin/false \
+	  --env SHELL=zsh --env ZDOTDIR="$$tmp" --env NAGI_NVIM=/usr/bin/false \
 	  "$$pkg/Applications/Nagi.app" --args --clean -n -i NONE \
 	  -c 'call writefile([$$NAGI_WRAPPED], $$HOME .. "/wrapped")' \
 	  -c 'lua vim.defer_fn(function() vim.cmd("qa!") end, 100)'
 	test "$$(<"$$tmp/zsh/log")" = login
 	test "$$(<"$$tmp/wrapped")" = 1
+
+	# Spotlight starts in / without a terminal's ZDOTDIR or PATH.
+	printf '%s\n' 'export ZDOTDIR=zsh' > "$$tmp/.zshenv"
+	printf '%s\n' 'export PATH="$$HOME/$$ZDOTDIR:$$PATH"' 'export NAGI_NVIM=nvim' \
+	  'export NAGI_PROFILE=loaded' > "$$tmp/zsh/.zprofile"
+	/usr/bin/env -i /usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" \
+	  "$$pkg/Applications/Nagi.app" --args --clean -n -i NONE \
+	  -c 'call writefile([$$NAGI_PROFILE, $$NAGI_WRAPPED, expand("%:t")], $$HOME .. "/profile")' \
+	  -c 'lua vim.defer_fn(function() vim.cmd("qa!") end, 100)' "$$NAGI_CASE"
+	test "$$(<"$$tmp/profile")" = "$$(printf '%s\n' loaded 1 "$${NAGI_CASE:t}")"
 endif

@@ -5,7 +5,14 @@ let
   # before Nagi resolves XDG_CONFIG_HOME and the Neovim executable.
   launch = pkgs.writeShellScript "nagi-launch" ''
     shell="''${SHELL:-/bin/zsh}"
-    if [[ "$shell" == /*/zsh && -x "$shell" ]]; then
+    if [[ "''${shell##*/}" == zsh ]]; then
+      [[ "$shell" == /* && -x "$shell" ]] || shell=/bin/zsh
+      export SHELL="$shell"
+      # Launch Services starts in /. Resolve relative ZDOTDIR and profile
+      # paths from home, as in a fresh terminal login.
+      if [[ "$PWD" == / && -d "$HOME" ]]; then
+        cd -- "$HOME"
+      fi
       exec "$shell" -lc 'exec "$0" "$@"' "$@"
     fi
     exec "$@"
