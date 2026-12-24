@@ -6,10 +6,11 @@ namespace Nagi.IntegrationTests;
 sealed class HeadingCheck(bool enlargedH5)
 {
     [DllImport("TextureProbe")] static extern int headingWidth(nint texture, int row);
+    [DllImport("TextureProbe")] static extern int checkLivePadding(int padded);
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Body, Down, Next, Up, End, First, Preview, Marker, Latin, Wide, Restore, Disabled }
+    enum Step { Start, Body, Down, Next, Up, End, First, Preview, Shrink, Reset, Marker, Latin, Wide, Restore, Disabled }
     (ulong Top, ulong Bottom) original, latin;
     static (ulong Top, ulong Bottom) Pixels() => (headingRowHash(currentTexture(), 1), headingRowHash(currentTexture(), 2));
     Step step;
@@ -29,7 +30,7 @@ sealed class HeadingCheck(bool enlargedH5)
             case Step.Start:
                 step = Step.Body;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'foo','# bar','baz'}); vim.api.nvim_buf_set_extmark(0,vim.api.nvim_create_namespace('annotation'),1,0,{virt_text={{'note'}},virt_text_pos='eol',priority=300}); vim.bo.filetype='markdown'; vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'foo','# bar','baz'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.api.nvim_buf_set_extmark(0,vim.api.nvim_create_namespace('annotation'),1,0,{virt_text={{'note'}},virt_text_pos='eol',priority=300}); nagi.g.markdown_auto=true; vim.bo.filetype='markdown'
                     """);
                 break;
             case Step.Body when grid[0][0].Text == "f" && grid[3][0].Text == "b":
@@ -37,7 +38,7 @@ sealed class HeadingCheck(bool enlargedH5)
                     grid.Colors(grid[1][7].Style, false).flags != grid.Colors(grid[1][2].Style, false).flags)
                     throw new IOException("EOL annotation overlaps the enlarged heading");
                 step = Step.Down;
-                rpc.Send("nvim_input", "<Down>");
+                rpc.Send("nvim_command", "lua nagi.g.markdown_auto = nil; vim.cmd('normal! j')");
                 break;
             case Step.Down when grid.Y == 1 && grid.X == 2 && grid[1][2].Text == "b":
                 step = Step.Next;
@@ -75,6 +76,24 @@ sealed class HeadingCheck(bool enlargedH5)
                     previous = width;
                 }
                 original = Pixels();
+                step = Step.Shrink;
+                rpc.Send("nvim_command", """
+                    lua local g = nagi.g
+                    g.window_padding = g.window_padding.left == 0 and { top=3, bottom=7, right=9, left=5 }
+                      or { top=0, bottom=0, right=0, left=0 }
+                    g.web_persistent = not g.web_persistent
+                    g.markdown_heading_scale = { h1 = 0.8 }
+                    """.Replace('\n', ' '));
+                break;
+            case Step.Shrink when headingWidth(currentTexture(), 1) < titleWidth:
+                if (checkLivePadding(enlargedH5 ? 0 : 1) == 0 || grid.Web.Persistent != enlargedH5)
+                    throw new IOException("Live padding or web settings did not reach the GUI");
+                step = Step.Reset;
+                rpc.Send("nvim_command", "lua nagi.g.window_padding = nil; nagi.g.web_persistent = nil; nagi.g.markdown_heading_scale = nil");
+                break;
+            case Step.Reset when Pixels() == original:
+                if (checkLivePadding(enlargedH5 ? 1 : 0) == 0 || grid.Web.Persistent == enlargedH5)
+                    throw new IOException("Startup settings were not restored");
                 step = Step.Marker;
                 rpc.Send("nvim_input", "j");
                 break;

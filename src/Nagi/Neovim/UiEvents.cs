@@ -14,6 +14,8 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         string? method = r.ReadString();
         if (r.NextMessagePackType != MessagePackType.Array) return null;
         int count = r.ReadArrayHeader();
+        if (method == "nagi_set_option" && count == 2 && r.NextMessagePackType == MessagePackType.String)
+            return SetOption(r.ReadString()!, ref r);
         if (count == 0 || r.NextMessagePackType != MessagePackType.Integer) return null;
         if (method == "nagi_web_open" && count == 2)
         {

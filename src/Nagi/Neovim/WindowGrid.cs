@@ -1,4 +1,5 @@
 using MessagePack;
+using Nagi.Configuration;
 
 namespace Nagi.Neovim;
 
@@ -17,7 +18,8 @@ sealed class WindowGrid(int id)
     public bool Separate => Floating || Scale != 1;
     public readonly Viewport Viewport = new(id);
     public double ScrollOffset => Viewport.Offset;
-    public void CommitViewport(long now, Trackpad? input) => Viewport.Commit(Width, Height, cells, now, input);
+    public void CommitViewport(long now, Trackpad? input, ScrollSettings settings = default) =>
+        Viewport.Commit(Width, Height, cells, now, input, settings);
     public void DamageViewport(bool[] dirty) => Damage(dirty, Viewport.Margins.Top, Height - Viewport.Margins.Bottom);
     public FloatFrame Frame { get; private set; }
     // 'shadow' reserves its own column and row. Other frames cast a shadow outside.

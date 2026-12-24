@@ -13,6 +13,8 @@ static unsafe partial class Program
         int top, int bottom, int right, int left);
     [DllImport("MacView")] static extern void trackMouseMoves(int enabled);
     [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6);
+    internal static void ApplyHeadingScale(HeadingScale scale) =>
+        setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
     static partial void configureMermaid(string script, string defaults, string common, string dark, string light,
         int optimizeSize);
@@ -127,13 +129,11 @@ static unsafe partial class Program
         try
         {
             var settings = Settings.Load();
-            grid.Web.Persistent = settings.PersistentWeb;
             var mermaid = settings.Markdown.Mermaid;
             configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
                 mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "", settings.Markdown.OptimizeSize ? 1 : 0);
             var padding = settings.WindowPadding;
-            var scale = settings.HeadingScale;
-            setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
+            ApplyHeadingScale(settings.HeadingScale);
             if (openView(&Input, &Mouse, &Trackpad, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)

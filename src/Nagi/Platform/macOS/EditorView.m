@@ -23,7 +23,7 @@ static int modifiers(NSEvent *event) {
 
 static NSWindow *window;
 static CAMetalLayer *surface;
-static NSEdgeInsets padding;
+static NSEdgeInsets requestedPadding, padding;
 
 NSView *editorView(void) { return window.contentView; }
 
@@ -33,12 +33,35 @@ static void requestQuit(void) {
     input(NULL, 0, 0);
 }
 
+static NSEdgeInsets pixelInsets(int top, int bottom, int right, int left) {
+    return NSEdgeInsetsMake(top/(CGFloat)Scale, left/(CGFloat)Scale,
+                            bottom/(CGFloat)Scale, right/(CGFloat)Scale);
+}
+
 static NSSize paddedSize(CGFloat width, CGFloat height) {
     return NSMakeSize(width + padding.left + padding.right, height + padding.top + padding.bottom);
 }
 
+// A live change must not enlarge the window or hide the entire grid. Restore
+// the requested proportions as space becomes available, including in full screen.
+static CGFloat fitInsets(CGFloat size, CGFloat minimum, CGFloat *first, CGFloat *last) {
+    CGFloat total = *first + *last;
+    CGFloat available = floor(MAX(0, size - minimum) * Scale) / Scale;
+    if (total <= available) return minimum + total;
+    *first = round((*first / total) * available * Scale) / Scale;
+    *last = available - *first;
+    // A clamped inset must not ratchet the minimum up on every resize.
+    return minimum;
+}
+
 // The view uses a bottom-left origin. Keep the grid texture in its own coordinates.
 static void layoutSurface(NSSize size) {
+    padding = requestedPadding;
+    NSSize minimum = NSMakeSize(fitInsets(size.width, 300, &padding.left, &padding.right),
+                                fitInsets(size.height, 168, &padding.top, &padding.bottom));
+    // Don't let a full-screen layout constrain the restored window frame.
+    if (!(window.styleMask & NSWindowStyleMaskFullScreen) && !NSEqualSizes(window.contentMinSize, minimum))
+        window.contentMinSize = minimum;
     CGFloat w = MAX(0, size.width - padding.left - padding.right);
     CGFloat h = MAX(0, size.height - padding.top - padding.bottom);
     [CATransaction begin];
@@ -52,6 +75,15 @@ static void resizeGrid(void) {
     layoutSurface(window.contentView.bounds.size);
     NSSize size = surface.bounds.size;
     input(NULL, MAX(1, (int)size.width / CellW), MAX(1, (int)size.height / CellH));
+}
+
+void setWindowPadding(int top, int bottom, int right, int left) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSEdgeInsets insets = pixelInsets(top, bottom, right, left);
+        if (NSEdgeInsetsEqual(requestedPadding, insets)) return;
+        requestedPadding = insets;
+        resizeGrid();
+    });
 }
 
 // An untitled NSWindow must explicitly opt into keyboard focus.
@@ -103,7 +135,10 @@ static void resizeGrid(void) {
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)sender { changingFullScreen = pendingToggle = NO; }
 - (void)windowDidFailToExitFullScreen:(NSWindow *)sender { changingFullScreen = pendingToggle = NO; }
 - (void)windowDidEnterFullScreen:(NSNotification *)note { [self finishFullScreen]; }
-- (void)windowDidExitFullScreen:(NSNotification *)note { [self finishFullScreen]; }
+- (void)windowDidExitFullScreen:(NSNotification *)note {
+    resizeGrid();
+    [self finishFullScreen];
+}
 - (void)finishFullScreen {
     changingFullScreen = NO;
     if (!pendingToggle) return;
@@ -258,8 +293,7 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, Trackpa
     surface = createMetalSurface();
     if (!surface) return 0;
     [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
-    padding = NSEdgeInsetsMake(top/(CGFloat)Scale, left/(CGFloat)Scale,
-                               bottom/(CGFloat)Scale, right/(CGFloat)Scale);
+    padding = requestedPadding = pixelInsets(top, bottom, right, left);
     NSRect frame = {NSZeroPoint, paddedSize(width*CellW,height*CellH)};
     NSWindowStyleMask style = NSWindowStyleMaskResizable;
     if (!borderless)
@@ -275,7 +309,6 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, Trackpa
     window.title = @"Nagi";
     window.contentView = view;
     layoutSurface(frame.size);
-    window.contentMinSize = paddedSize(300,168);
     window.contentResizeIncrements = NSMakeSize(CellW,CellH);
     [window center];
     [window makeFirstResponder:view];

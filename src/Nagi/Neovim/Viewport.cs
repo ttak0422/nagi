@@ -1,3 +1,5 @@
+using Nagi.Configuration;
+
 namespace Nagi.Neovim;
 
 readonly record struct Insets(int Top, int Bottom, int Left, int Right);
@@ -11,9 +13,11 @@ sealed class Viewport(int id)
     Cell[] rows = [];
     int width, origin;
     int? lineCount;
-    long delta, start, next, notchTime;
+    long delta, next, notchTime;
     double distance, notchRows;
-    int duration;
+    readonly record struct Motion(long Start, int Duration, double Rows);
+    readonly List<Motion> motions = [];
+    ScrollEasing easing;
     int firstChanged = int.MaxValue, endChanged;
     public double Offset { get; private set; }
     public Insets Margins { get; private set; }
@@ -24,11 +28,17 @@ sealed class Viewport(int id)
         endChanged = Math.Max(endChanged, end);
     }
 
+    public void Stop()
+    {
+        motions.Clear();
+        Offset = 0;
+    }
+
     public void Reset(bool newBuffer = false)
     {
         if (newBuffer) lineCount = null;
         delta = 0;
-        Offset = 0;
+        Stop();
         rows = [];
     }
 
@@ -44,7 +54,7 @@ sealed class Viewport(int id)
         if (lineCount != count)
         {
             delta = 0;
-            Offset = 0;
+            Stop();
             Damage(0, int.MaxValue);
         }
         else delta += change;
@@ -54,7 +64,7 @@ sealed class Viewport(int id)
     int Index(int y) => (origin + (y - Margins.Top) * width + rows.Length) % rows.Length;
     public ReadOnlySpan<Cell> Row(int y) => rows.AsSpan(Index(y), width);
 
-    public void Commit(int columns, int height, ReadOnlySpan<Cell> cells, long now, Trackpad? input)
+    public void Commit(int columns, int height, ReadOnlySpan<Cell> cells, long now, Trackpad? input, ScrollSettings settings)
     {
         if (!lineCount.HasValue || (firstChanged >= endChanged && delta == 0 && rows.Length != 0)) return;
         int first = Margins.Top, end = height - Margins.Bottom;
@@ -70,21 +80,35 @@ sealed class Viewport(int id)
         else if (delta != 0)
         {
             // Large jumps have approximate deltas and no continuous overlap.
-            Offset = Math.Abs(delta) >= visible ? 0 : Math.Clamp(Offset + delta, 1 - visible, visible - 1);
-            if (Offset != 0)
+            int limit = Math.Min(visible - 1, settings.MaxLines ?? int.MaxValue);
+            double remaining = Offset + delta;
+            if (Math.Abs(delta) >= visible || limit == 0 || settings.Duration == 0 || remaining == 0)
+                Stop();
+            else
             {
+                // Rebase on reversal or when the outgoing rows exceed the available history.
+                if (Math.Sign(delta) != Math.Sign(Offset) || Math.Abs(remaining) > limit)
+                    motions.Clear();
+                Offset = Math.Clamp(remaining, -limit, limit);
                 origin = Index(first + (int)delta);
                 notchRows = 0;
                 if (input is { } p && p.Grid == id && now - p.Time < 75 &&
                     Math.Sign(p.Steps) == Math.Sign(delta) && Math.Sign(delta) == Math.Sign(Offset))
                 {
                     notchTime = p.Time;
-                    notchRows = Math.Abs((double)delta / p.Steps);
+                    notchRows = Math.Min(Math.Abs(Offset), Math.Abs((double)delta / p.Steps));
                 }
-                duration = notchRows > 0 ? 58 : Math.Min(155, 80 + (int)Math.Abs(Offset) * 5);
+                easing = settings.Easing;
+                int duration = settings.Milliseconds(Offset, notchRows > 0);
                 distance = Offset;
-                // Start a half-frame into the transition for immediate feedback.
-                start = now - FrameInterval / 2;
+                // Keep each input's elapsed time. Restarting an ease-in curve on
+                // every trackpad event would stall the viewport until release.
+                double amount = motions.Count == 0 ? Math.Abs(Offset) : Math.Abs(delta);
+                long start = now - FrameInterval / 2;
+                if (motions.Count > 0 && motions[^1].Start == start)
+                    motions[^1] = new(start, duration, motions[^1].Rows + amount);
+                else
+                    motions.Add(new(start, duration, amount));
                 next = now;
                 Advance(now, input);
             }
@@ -108,14 +132,33 @@ sealed class Viewport(int id)
         if (Offset == 0) return Timeout.Infinite;
         if (now >= next)
         {
-            double t = Math.Clamp((now - start) / (double)duration, 0, 1);
-            double value = Math.Min(Math.Abs(Offset), Math.Abs(distance) * (1 - t) * (1 - t));
+            double value = 0;
+            int active = 0;
+            for (int i = 0; i < motions.Count; i++)
+            {
+                var m = motions[i];
+                double t = (now - m.Start) / (double)m.Duration;
+                if (t >= (easing.IsSpring ? 2.5 : 1)) continue;
+                value += m.Rows * (1 - easing.Progress(t));
+                motions[active++] = m;
+            }
+            motions.RemoveRange(active, motions.Count - active);
+            double remaining = Math.Min(Math.Abs(Offset), value);
             // The fractional tail applies to just the last confirmed notch,
             // never to a whole swipe or to a predicted row past EOF.
             if (notchRows > 0 && input is { } p && p.Grid == id && p.Time == notchTime &&
                 Math.Sign(p.Remainder) == Math.Sign(distance))
-                value = Math.Min(value, Math.Abs(distance) - notchRows * Math.Abs(p.Remainder));
-            Offset = value < 0.01 ? 0 : Math.CopySign(value, distance);
+                remaining = Math.Min(remaining, Math.Abs(distance) - notchRows * Math.Abs(p.Remainder));
+            if (remaining < 0.01) Stop();
+            else
+            {
+                // The trackpad can outrun the curve. Remove the consumed
+                // distance so a new notch never waits for old motion to catch up.
+                if (remaining < value)
+                    for (int i = 0; i < active; i++)
+                        motions[i] = motions[i] with { Rows = motions[i].Rows * (remaining / value) };
+                Offset = Math.CopySign(remaining, distance);
+            }
             next = now + FrameInterval;
         }
         return Offset == 0 ? Timeout.Infinite : (int)(next - now);

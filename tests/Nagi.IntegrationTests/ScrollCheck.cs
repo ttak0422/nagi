@@ -10,7 +10,7 @@ sealed class ScrollCheck
     [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
 
     const int Odd = 0xe05c74, Even = 0x43a0d4, Edge = 0xf7c830;
-    enum Step { Start, Ready, Split, Float, Reverse, Closed }
+    enum Step { Start, Ready, Split, Float, Reverse, Instant, Closed }
     Step step;
     bool interpolated;
     public string Status => step.ToString();
@@ -39,6 +39,8 @@ sealed class ScrollCheck
             step = Step.Ready;
             rpc.Send("nvim_command", """
                 lua
+                    nagi.g.scroll_easing = 'spring'
+                    nagi.g.scroll_duration = 0.125
                     local a = vim.api
                     vim.cmd('tabnew | setlocal bufhidden=wipe | set mouse=a mousescroll=ver:1,hor:1')
                     local ns = a.nvim_create_namespace('test.scroll')
@@ -59,17 +61,29 @@ sealed class ScrollCheck
         }
         var panel = grid.Layers.FirstOrDefault(w => w.Floating && w.Window > 0);
         if (step == Step.Closed)
-            return panel == null && grid.Layers.Count(w => !w.Floating) == 1 && grid.Y == 0;
+            return grid.Scroll == default && panel == null && grid.Layers.Count(w => !w.Floating) == 1 && grid.Y == 0;
         var split = grid.Layers.FirstOrDefault(w => !w.Floating && w.Id == grid.CursorGrid);
         var peer = grid.Layers.FirstOrDefault(w => !w.Floating && w.Id != grid.CursorGrid);
         if (panel == null || split == null || peer == null || !grid.MouseEnabled) return false;
         CheckBands(peer, Odd, Odd);
         if (step == Step.Ready)
         {
+            if (!grid.Scroll.Easing.IsSpring || grid.Scroll.Duration != 0.125)
+                throw new IOException("Scroll settings did not reach the GUI");
             CheckBands(split, Odd, Odd);
             CheckBands(panel, Odd, Odd);
             step = Step.Split;
             rpc.Send("nvim_input", "<C-e>");
+            return false;
+        }
+        if (step == Step.Instant)
+        {
+            if (split[0][1].Text != "2") return false;
+            if (grid.Scroll.Duration != 0 || split.ScrollOffset != 0)
+                throw new IOException($"Instant scroll: duration {grid.Scroll.Duration}, offset {split.ScrollOffset}");
+            CheckBands(split, Even, Even);
+            step = Step.Closed;
+            rpc.Send("nvim_command", "lua nagi.g.scroll_duration = nil; nagi.g.scroll_easing = nil; vim.cmd('tabclose! | set mouse& mousescroll&')");
             return false;
         }
 
@@ -114,8 +128,9 @@ sealed class ScrollCheck
         }
         else
         {
-            step = Step.Closed;
-            rpc.Send("nvim_command", "tabclose! | set mouse& mousescroll&");
+            step = Step.Instant;
+            // nvim_input is a fast RPC and can overtake a queued nvim_command.
+            rpc.Send("nvim_command", "lua nagi.g.scroll_duration = 0; vim.cmd('normal! ' .. string.char(5))");
         }
         return false;
     }

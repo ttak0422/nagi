@@ -33,6 +33,41 @@ public class SettingsTests
     }
 
     [Test]
+    public async Task ScrollSettingsAreOptionalAndUseSeconds()
+    {
+        var original = Load(null).Value.Scroll;
+        await Assert.That(original.Easing.Name).IsEqualTo("quad-out");
+        await Assert.That(original.Milliseconds(14, false)).IsEqualTo(150);
+        await Assert.That(original.Milliseconds(14, true)).IsEqualTo(58);
+        var (settings, errors, _) = Load("[scroll]\neasing = 'spring'\nduration = 0.125\nmax_lines = 3");
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.Scroll.Easing.IsSpring).IsTrue();
+        await Assert.That(settings.Scroll.MaxLines).IsEqualTo(3);
+        await Assert.That(settings.Scroll.Milliseconds(14, true)).IsEqualTo(125);
+        await Assert.That(settings.OptionsLua()).Contains("scroll_duration=0.125");
+        var custom = Load("[scroll]\nbezier = [0.22, 1, 0.36, 1]\nduration = 0");
+        await Assert.That(custom.Errors).IsEmpty();
+        await Assert.That(custom.Value.Scroll.Easing.ToLua()).IsEqualTo("{0.22,1,0.36,1}");
+        await Assert.That(custom.Value.Scroll.Milliseconds(1, false)).IsZero();
+    }
+
+    [Test]
+    [Arguments("easing = 'missing'")]
+    [Arguments("easing = 'linear'\nbezier = [0, 0, 1, 1]")]
+    [Arguments("bezier = [0, 1, 1]")]
+    [Arguments("bezier = [0, 1, 2, 1]")]
+    [Arguments("duration = nan")]
+    [Arguments("duration = -0.1")]
+    [Arguments("duration = 11")]
+    [Arguments("max_lines = -1")]
+    public async Task InvalidScrollSettingsUseTheUsualConfigFallback(string text)
+    {
+        var (s, errors, path) = Load("[scroll]\n" + text);
+        await Assert.That(s.Scroll).IsEqualTo(default(ScrollSettings));
+        await Assert.That(errors).Contains(path);
+    }
+
+    [Test]
     public async Task MissingSidesDefaultToZero()
     {
         var (settings, errors, _) = Load("frame = 'none'\n[window_padding]\ntop = 5\nright = 7");

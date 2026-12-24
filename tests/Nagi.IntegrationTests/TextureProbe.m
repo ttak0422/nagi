@@ -56,6 +56,16 @@ static BOOL checkInsets(NSView *view, BOOL padded) {
         && (view.bounds.size.height-CGRectGetMaxY(rect))*Scale == (padded ? 3 : 0);
 }
 
+int checkLivePadding(int padded) {
+    __block BOOL matches = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows)
+            if ([window.title isEqualToString:@"Nagi"])
+                matches = checkInsets(window.contentView, padded);
+    });
+    return matches;
+}
+
 int blockWidth(id<MTLTexture> texture, int column) {
     int background = cellPixel(texture,column+3,0);
     for (int i=0; i<3; i++)

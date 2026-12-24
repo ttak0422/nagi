@@ -412,7 +412,8 @@ api.nvim_create_autocmd('ColorScheme', {
 })
 
 return {
-  setup = function(overrides, auto)
+  setup = function(overrides, options)
+    options = options or {}
     code_view = require('nagi.markdown.code')(overrides, editing_row)
     api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
       callback = function(ev)
@@ -423,10 +424,10 @@ return {
           end
           return
         end
-        if not auto then return end
+        if not options.markdown_auto then return end
         -- Let filetype plugins finish configuring the window and highlighter.
         vim.schedule(function()
-          if not api.nvim_buf_is_loaded(buf) or buffers[buf] or vim.b[buf].nagi_markdown_disabled then
+          if not options.markdown_auto or not api.nvim_buf_is_loaded(buf) or buffers[buf] or vim.b[buf].nagi_markdown_disabled then
             return
           end
           if vim.bo[buf].filetype == 'markdown' and vim.bo[buf].buftype == '' and vim.fn.bufwinid(buf) ~= -1 then

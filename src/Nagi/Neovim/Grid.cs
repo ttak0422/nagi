@@ -1,4 +1,5 @@
 using MessagePack;
+using Nagi.Configuration;
 using Nagi.Kitty;
 
 namespace Nagi.Neovim;
@@ -58,6 +59,22 @@ sealed partial class Grid(Action<Grid> present)
     }
 
     public readonly MouseLayout Mouse = new();
+    public ScrollSettings Scroll { get; private set; }
+
+    public void SetScroll(ScrollSettings settings)
+    {
+        if (settings == Scroll) return;
+        Scroll = settings;
+        // Finish the old motion on the next presentation. Don't discard
+        // uncommitted win_viewport deltas or present a partial redraw here.
+        foreach (var layer in layers)
+        {
+            if (layer.ScrollOffset == 0) continue;
+            layer.DamageViewport(Dirty);
+            layer.Viewport.Stop();
+        }
+    }
+
     public volatile bool MouseEnabled;
     public Action<bool>? TrackMouseMoves;
     bool updating;
@@ -126,7 +143,7 @@ sealed partial class Grid(Action<Grid> present)
         long now = Environment.TickCount64;
         foreach (var layer in layers)
         {
-            layer.CommitViewport(now, Mouse.Trackpad);
+            layer.CommitViewport(now, Mouse.Trackpad, Scroll);
             // Even a single changed row can straddle two rows on screen.
             if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
         }

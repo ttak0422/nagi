@@ -1,5 +1,44 @@
 -- Run as the init file so the check observes what user configuration sees.
 local identified = vim.g.nagi == true
+local options_ready, options_error = pcall(function()
+  local g = nagi.g
+  local initial = g.scroll_easing
+  g.scroll_easing = 'spring'
+  assert(g.scroll_easing == 'spring')
+  g.scroll_easing = 'ease-out'
+  assert(g.scroll_easing == 'ease-out')
+  local points = { 0.22, 1, 0.36, 1 }
+  g.scroll_easing = points
+  points[1] = 1
+  g.scroll_easing[2] = 0
+  assert(vim.deep_equal(g.scroll_easing, { 0.22, 1, 0.36, 1 }))
+  g.scroll_easing = nil
+  assert(vim.deep_equal(g.scroll_easing, initial))
+  local function reject(name, value)
+    local before = g[name]
+    assert(not pcall(function() g[name] = value end))
+    assert(vim.deep_equal(g[name], before))
+  end
+  reject('scroll_easing', 'unknown')
+  reject('scroll_easing', { 0, 1, 0 / 0, 1 })
+  reject('scroll_duration', -1)
+  reject('scroll_duration', math.huge)
+  reject('scroll_max_lines', 1.5)
+  reject('markdown_auto', 1)
+  reject('markdown_heading_scale', { h7 = 1 })
+  reject('window_padding', { top = -1 })
+  assert(not pcall(function() g.scroll_typo = true end))
+  local padding = g.window_padding
+  g.window_padding = { left = 8 }
+  assert(g.window_padding.left == 8 and g.window_padding.right == padding.right)
+  g.window_padding = nil
+  assert(vim.deep_equal(g.window_padding, padding))
+  local persistent = g.web_persistent
+  g.web_persistent = not persistent
+  assert(g.web_persistent ~= persistent)
+  g.web_persistent = nil
+  assert(g.web_persistent == persistent)
+end)
 local replies = {}
 vim.api.nvim_create_autocmd('TermResponse', {
   callback = function(ev)
@@ -789,6 +828,7 @@ local function verify()
     )
   end
   local passed, err = pcall(function()
+    assert(options_ready, options_error)
     if vim.env.NAGI_CASE then
       check_scroll()
       check_diagram_size()

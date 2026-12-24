@@ -16,6 +16,8 @@ sealed class Rpc : IDisposable
     {
         this.grid = grid;
         events = new(grid, settings.RemoteImages);
+        grid.SetScroll(settings.Scroll);
+        grid.Web.Persistent = settings.PersistentWeb;
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")
             ?? Environment.GetEnvironmentVariable("NAGI_DEFAULT_NVIM")
@@ -28,9 +30,8 @@ sealed class Rpc : IDisposable
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
-        var autoMarkdown = settings.Markdown.Auto ? "true" : "false";
         start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
-            + $"require('nagi.bootstrap')({settings.CodeColors ?? "nil"}, {autoMarkdown})");
+            + $"require('nagi.bootstrap')({settings.CodeColors ?? "nil"}, {settings.OptionsLua()})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }

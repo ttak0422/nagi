@@ -14,7 +14,7 @@ typedef struct { int width, fg, bg, flags, length, iconColumns, fill, selectionS
 typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
 enum { Block = 0, Vertical = 1, Horizontal = 2 };
 
-// Initialized once before the first frame. Index by the Markdown heading level.
+// Initialized before the first frame, then owned by the rendering thread.
 static CGFloat headingScales[7];
 
 void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6) {

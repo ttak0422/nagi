@@ -1,4 +1,5 @@
 using MessagePack;
+using Nagi.Configuration;
 using Nagi.Neovim;
 
 namespace Nagi.Tests;
@@ -131,6 +132,122 @@ public class ViewportTests : IDisposable
         Redraw(Forward + """,["flush",[]]""");
         await Assert.That(w.ScrollOffset is > 0 and < 1).IsTrue();
         await Assert.That(w.Viewport.Row(0)[0].Text).IsEqualTo("A");
+    }
+
+    [Test]
+    public async Task RepeatedEaseInRetainsElapsedTimeAndReversesFromTheVisibleRow()
+    {
+        var w = Open();
+        var scroll = new ScrollSettings(ScrollEasing.Parse("quad-in"), 0.1, null);
+        w.Viewport.Move(20, 1);
+        w.CommitViewport(100, null, scroll);
+        w.Viewport.Move(20, 1);
+        w.CommitViewport(150, null, scroll);
+        // A half-frame head start puts the two moves at 54 and 4 ms.
+        await Assert.That(Math.Abs(w.ScrollOffset - (2 - 0.54 * 0.54 - 0.04 * 0.04))).IsLessThan(1e-8);
+        w.Viewport.Advance(196, null);
+        await Assert.That(w.ScrollOffset).IsEqualTo(0.75);
+        w.Viewport.Move(20, -1);
+        w.CommitViewport(196, null, scroll);
+        await Assert.That(w.ScrollOffset is < 0 and > -0.25).IsTrue();
+        await Assert.That(w.Viewport.Advance(296, null)).IsEqualTo(Timeout.Infinite);
+    }
+
+    [Test]
+    public async Task SpringUsesTheConfiguredTailAndSettles()
+    {
+        var w = Open();
+        var scroll = new ScrollSettings(ScrollEasing.Parse("spring"), 0.2, 2);
+        w.Viewport.Move(20, 3);
+        w.CommitViewport(100, null, scroll);
+        await Assert.That(w.ScrollOffset is > 1.9 and < 2).IsTrue();
+        w.Viewport.Advance(296, null);
+        await Assert.That(Math.Abs(w.ScrollOffset - 0.02)).IsLessThan(1e-8);
+        await Assert.That(w.Viewport.Advance(500, null)).IsEqualTo(Timeout.Infinite);
+    }
+
+    bool? Request(string name, string value)
+    {
+        var events = new UiEvents(grid, false);
+        var reader = new MessagePackReader(MessagePackSerializer.ConvertFromJson(
+            $$"""["nagi_set_option",["{{name}}",{{value}}]]"""));
+        try
+        {
+            reader.ReadArrayHeader();
+            return events.Request(ref reader);
+        }
+        finally { reader.Dispose(); }
+    }
+
+    [Test]
+    public async Task LiveOptionsCancelMotionAndKeepPendingRedraws()
+    {
+        var w = Open();
+        await Assert.That(Request("scroll_easing", "\"linear\"")).IsTrue();
+        await Assert.That(Request("scroll_duration", "0.15")).IsTrue();
+        await Assert.That(Request("scroll_max_lines", "1")).IsTrue();
+        Redraw(Forward + """,["flush",[]]""");
+        await Assert.That(w.ScrollOffset).IsGreaterThan(0);
+        await Assert.That(Request("scroll_duration", "0.15")).IsTrue();
+        await Assert.That(w.ScrollOffset).IsGreaterThan(0);
+        await Assert.That(Request("scroll_duration", "0")).IsTrue();
+        await Assert.That(w.ScrollOffset).IsZero();
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        Redraw(Forward + """,["flush",[]]""");
+        await Assert.That(w.ScrollOffset).IsZero();
+        Redraw(Forward);
+        await Assert.That(Request("scroll_easing", "[0.22,1,0.36,1]")).IsTrue();
+        await Assert.That(Request("scroll_duration", "\"auto\"")).IsTrue();
+        await Assert.That(Request("scroll_max_lines", "\"auto\"")).IsTrue();
+        await Assert.That(w.ScrollOffset).IsZero();
+        Redraw("""["flush",[]]""");
+        await Assert.That(w.ScrollOffset).IsGreaterThan(0);
+        await Assert.That(grid.Scroll.Easing).IsEqualTo(ScrollEasing.Bezier(0.22, 1, 0.36, 1));
+        await Assert.That(grid.Scroll.Duration).IsNull();
+        await Assert.That(grid.Scroll.MaxLines).IsNull();
+    }
+
+    [Test]
+    [Arguments("scroll_easing", "\"unknown\"")]
+    [Arguments("scroll_easing", "[0,1,2,1]")]
+    [Arguments("scroll_easing", "[0,1,1]")]
+    [Arguments("scroll_duration", "-1")]
+    [Arguments("scroll_duration", "\"0.1\"")]
+    [Arguments("scroll_max_lines", "0.25")]
+    [Arguments("scroll_max_lines", "3000000000")]
+    [Arguments("markdown_heading_scale", "[1,1,0,1,1,1]")]
+    [Arguments("window_padding", "[2,3,4,-1]")]
+    [Arguments("missing", "true")]
+    public async Task RejectInvalidLiveValuesWithoutStoppingAnimation(string name, string value)
+    {
+        var w = Open();
+        Redraw(Forward + """,["flush",[]]""");
+        await Assert.That(Request(name, value)).IsFalse();
+        await Assert.That(grid.Scroll).IsEqualTo(default(ScrollSettings));
+        await Assert.That(w.ScrollOffset).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task FractionalAdvanceIsNotReplayedOnTheNextNotch()
+    {
+        var w = Open();
+        var scroll = new ScrollSettings(ScrollEasing.Parse("linear"), 0.15, null);
+        w.Viewport.Move(20, 1);
+        w.CommitViewport(100, new Trackpad(w.Id, 1, 0.8, 100), scroll);
+        await Assert.That(w.ScrollOffset is > 0.19 and < 0.21).IsTrue();
+        w.Viewport.Move(20, 1);
+        w.CommitViewport(108, new Trackpad(w.Id, 1, 0, 108), scroll);
+        w.Viewport.Advance(132, null);
+        await Assert.That(w.ScrollOffset is > 0.9 and < 1.05).IsTrue();
+    }
+
+    [Test]
+    public async Task FractionalTailRespectsTheAnimatedLineLimit()
+    {
+        var w = Open();
+        w.Viewport.Move(20, 3);
+        w.CommitViewport(100, new Trackpad(w.Id, 1, 0.5, 100), new(default, null, 1));
+        await Assert.That(w.ScrollOffset).IsEqualTo(0.5);
     }
 
     [Test]
