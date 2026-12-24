@@ -56,6 +56,18 @@ static void resizeGrid(void) {
 @interface EditorWindow : NSWindow
 @end
 @implementation EditorWindow
+- (void)setStyleMask:(NSWindowStyleMask)style {
+    // Rebuilding a borderless frame for full screen can reset both the
+    // first responder and the grid's resize increments.
+    NSResponder *focused = self.firstResponder;
+    NSSize increments = self.contentResizeIncrements;
+    [super setStyleMask:style];
+    if (!NSEqualSizes(self.contentResizeIncrements, increments))
+        self.contentResizeIncrements = increments;
+    if (self.firstResponder == self && [focused isKindOfClass:NSView.class] &&
+        ((NSView *)focused).window == self)
+        [self makeFirstResponder:focused];
+}
 - (void)sendEvent:(NSEvent *)event {
     if (zoomedPreview() || !handleWebEvent(self, event)) [super sendEvent:event];
 }

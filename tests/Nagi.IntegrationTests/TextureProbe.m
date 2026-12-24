@@ -58,6 +58,20 @@ int blockWidth(id<MTLTexture> texture, int column) {
     return 3;
 }
 
+// Adding a title bar triggers the same borderless frame rebuild as full screen
+// without taking over the user's display during a background test.
+static BOOL checkFrameRebuild(NSWindow *window) {
+    NSWindowStyleMask style = window.styleMask;
+    if (style & NSWindowStyleMaskTitled) return YES;
+    NSResponder *focused = window.firstResponder;
+    NSSize increments = window.contentResizeIncrements;
+    window.styleMask = style | NSWindowStyleMaskTitled;
+    BOOL keptFocus = window.firstResponder == focused;
+    window.styleMask = style;
+    return keptFocus && window.firstResponder == focused &&
+        NSEqualSizes(window.contentResizeIncrements, increments);
+}
+
 int checkWindow(int borderless, NSFont *font) {
     __block int ok = 0;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -74,6 +88,7 @@ int checkWindow(int borderless, NSFont *font) {
                 !(window.styleMask & NSWindowStyleMaskResizable) ||
                 !(window.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary)) return;
             if (borderless && (window.hasShadow || !NSEqualSizes(window.frame.size, window.contentView.bounds.size))) return;
+            if (!checkFrameRebuild(window)) return;
             probeWidth = window.contentResizeIncrements.width;
             probeHeight = window.contentResizeIncrements.height;
             if (borderless) {
@@ -216,6 +231,7 @@ int checkPreviewZoom(int token, int exercise) {
                 if (!picture.contents || fit <= 0) { state = -2; return; }
                 state = 1;
                 if (!exercise || CGImageGetWidth((__bridge CGImageRef)picture.contents) < 2048) return;
+                if (!checkFrameRebuild(window)) { state = -9; return; }
                 // This wide diagram was opened once and enlarged a second time via Lua.
                 if (w <= fit) { state = -3; return; }
                 void (^key)(NSString *, unsigned short) = ^(NSString *text, unsigned short code) {
