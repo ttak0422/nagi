@@ -1,0 +1,122 @@
+using System.Runtime.InteropServices;
+using Nagi.Neovim;
+
+namespace Nagi.IntegrationTests;
+
+sealed class ScrollCheck
+{
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern int edgePixel(nint texture, int x, int y, int dx, int dy);
+    [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
+
+    const int Odd = 0xe05c74, Even = 0x43a0d4, Edge = 0xf7c830;
+    enum Step { Start, Ready, Split, Float, Reverse, Closed }
+    Step step;
+    bool interpolated;
+    public string Status => step.ToString();
+
+    // Sample the two ends of each viewport. A sub-cell translation must
+    // expose the next stripe without losing the previous one or leaving gaps.
+    static void CheckBands(WindowGrid w, int upper, int lower)
+    {
+        int inset = w.Floating ? 1 : 0;
+        int x = w.Left + 5, y = w.Top + inset, last = w.Height - 2 * inset - 1;
+        int Color(int first) => last % 2 == 0 ? first : first == Odd ? Even : Odd;
+        var texture = currentTexture();
+        if (edgePixel(texture, x, y, 0, 0) != upper || edgePixel(texture, x, y + 1, 0, -1) != lower ||
+            edgePixel(texture, x, y + last, 0, 0) != Color(upper) ||
+            edgePixel(texture, x, y + last + 1, 0, -1) != Color(lower))
+            throw new IOException($"Wrong scroll pixels in grid {w.Id} at offset {w.ScrollOffset}");
+        if (w.Floating && (edgePixel(texture, x, w.Top, 0, 0) != Edge ||
+            edgePixel(texture, x, w.Top + w.Height, 0, -1) != Edge))
+            throw new IOException("Scrolling displaced the float border");
+    }
+
+    public bool Advance(Grid grid, Rpc rpc)
+    {
+        if (step == Step.Start)
+        {
+            step = Step.Ready;
+            rpc.Send("nvim_command", """
+                lua
+                    local a = vim.api
+                    vim.cmd('tabnew | setlocal bufhidden=wipe | set mouse=a mousescroll=ver:1,hor:1')
+                    local ns = a.nvim_create_namespace('test.scroll')
+                    a.nvim_set_hl(0, 'ScrollOdd', {bg=0xe05c74})
+                    a.nvim_set_hl(0, 'ScrollEven', {bg=0x43a0d4})
+                    a.nvim_set_hl(0, 'ScrollEdge', {fg=0xf7c830})
+                    local lines = vim.tbl_map(function(i) return string.format('%02d        x', i) end, vim.fn.range(1, 80))
+                    a.nvim_buf_set_lines(0,0,-1,false,lines)
+                    for i=1,#lines do
+                        a.nvim_buf_set_extmark(0,ns,i-1,0,{end_col=10,hl_group=i%2==1 and 'ScrollOdd' or 'ScrollEven'})
+                    end
+                    vim.cmd('vsplit')
+                    local win = a.nvim_open_win(0,false,{relative='editor',row=5,col=12,width=16,height=5,
+                        style='minimal',border='single'})
+                    vim.wo[win].winhighlight = 'FloatBorder:ScrollEdge'
+                """.Replace('\n', ' '));
+            return false;
+        }
+        var panel = grid.Layers.FirstOrDefault(w => w.Floating && w.Window > 0);
+        if (step == Step.Closed)
+            return panel == null && grid.Layers.Count(w => !w.Floating) == 1 && grid.Y == 0;
+        var split = grid.Layers.FirstOrDefault(w => !w.Floating && w.Id == grid.CursorGrid);
+        var peer = grid.Layers.FirstOrDefault(w => !w.Floating && w.Id != grid.CursorGrid);
+        if (panel == null || split == null || peer == null || !grid.MouseEnabled) return false;
+        CheckBands(peer, Odd, Odd);
+        if (step == Step.Ready)
+        {
+            CheckBands(split, Odd, Odd);
+            CheckBands(panel, Odd, Odd);
+            step = Step.Split;
+            rpc.Send("nvim_input", "<C-e>");
+            return false;
+        }
+
+        bool reverse = step == Step.Reverse;
+        int stationary = step == Step.Split ? Odd : Even;
+        CheckBands(step == Step.Float ? split : panel, stationary, stationary);
+        var target = step == Step.Float ? panel : split;
+        int inset = target.Floating ? 1 : 0;
+        if (target[inset][inset + 1].Text != (reverse ? "1" : "2")) return false;
+        if (target.ScrollOffset != 0)
+        {
+            double offset = reverse ? -target.ScrollOffset : target.ScrollOffset;
+            if (offset is > 0.05 and < 0.95)
+            {
+                CheckBands(target, Odd, Even);
+                // Hit-test the part of the translated row across a cell boundary.
+                double y = target.Top + inset + 1 + target.ScrollOffset / 2;
+                var hit = grid.Mouse.Locate(target.Left + 5.5, y);
+                if (hit.Grid != target.Id || hit.Row != inset + (reverse ? 1 : 0))
+                    throw new IOException($"{step} pointer did not follow the visible row");
+                interpolated = true;
+            }
+            return false;
+        }
+        if (!interpolated) throw new IOException($"{step} scroll skipped intermediate pixels");
+        interpolated = false;
+        int final = reverse ? Odd : Even;
+        CheckBands(target, final, final);
+        if (step == Step.Split)
+        {
+            step = Step.Float;
+            // Two precise half-cell events must scroll only the hovered float.
+            pointerEvent(3, panel.Left + 4.5, panel.Top + 2.5);
+            if (grid.Mouse.Trackpad is not { Remainder: 0.5 } sample || sample.Grid != panel.Id)
+                throw new IOException("The float did not receive its fractional trackpad delta");
+            pointerEvent(3, panel.Left + 4.5, panel.Top + 2.5);
+        }
+        else if (step == Step.Float)
+        {
+            step = Step.Reverse;
+            rpc.Send("nvim_input", "<C-y>");
+        }
+        else
+        {
+            step = Step.Closed;
+            rpc.Send("nvim_command", "tabclose! | set mouse& mousescroll&");
+        }
+        return false;
+    }
+}

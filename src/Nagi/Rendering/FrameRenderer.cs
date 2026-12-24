@@ -28,6 +28,7 @@ static unsafe class FrameRenderer
     [DllImport("MacView")] static extern void beginWindow(int left, int top, int columns,
         double scale, int first, int end, WindowPaint* paint);
     [DllImport("MacView")] static extern void endWindow();
+    [DllImport("MacView")] static extern void beginViewport(int left, int top, int right, int bottom, double offset);
 
     static void UpdateFont(string value)
     {
@@ -74,6 +75,40 @@ static unsafe class FrameRenderer
             throw new IOException("Metal presentation failed");
     }
 
+    static void DrawLayer(WindowGrid layer, int start, int stop, double now, long stamp)
+    {
+        int from = Math.Max(0, (int)Math.Floor((start - layer.Top) / layer.Scale));
+        int to = Math.Min(layer.Height, (int)Math.Ceiling((stop - layer.Top) / layer.Scale));
+        int x = layer.Id == grid.CursorGrid ? grid.LocalX : -1;
+        var m = layer.Viewport.Margins;
+        double offset = layer.ScrollOffset;
+        int bottom = layer.Height - m.Bottom;
+        for (int y = from; y < to; y++)
+        {
+            if (offset != 0 && y >= m.Top && y < bottom && m.Left == 0 && m.Right == 0) continue;
+            int delay = renderer.Draw(now, grid, y, x, grid.LocalY, layer);
+            if (delay > 0)
+                for (int row = Math.Max(start, layer.ScreenRow(y));
+                     row < Math.Min(stop, layer.Top + (int)Math.Ceiling((y+1)*layer.Scale)); row++)
+                    grid.SchedulePreview(row, stamp, delay, overlay: true);
+            grid.Graphics.Paint(grid, y, layer[y], virtualOnly: true);
+        }
+        if (offset == 0 || to <= m.Top || from >= bottom) return;
+        beginViewport(m.Left, m.Top, layer.Width - m.Right, bottom, offset);
+        try
+        {
+            int first = (int)Math.Floor(Math.Max(from, m.Top) - offset);
+            int end = (int)Math.Ceiling(Math.Min(to, bottom) - offset);
+            for (int y = first; y < end; y++)
+            {
+                // Animation ticks repaint the entire viewport until it settles.
+                renderer.Draw(now, grid, y, x, grid.LocalY, layer, scrolling: true);
+                grid.Graphics.Paint(grid, y, layer.Viewport.Row(y), virtualOnly: true);
+            }
+        }
+        finally { endWindow(); }
+    }
+
     [UnmanagedCallersOnly]
     static void Draw()
     {
@@ -89,19 +124,26 @@ static unsafe class FrameRenderer
             if (beginFrame(grid.Width,grid.Height) == 0) throw new IOException("Failed to allocate Metal texture");
             double now = CACurrentMediaTime();
             long stamp = Environment.TickCount64;
+            // Retain the fast, merged root rows at rest. During split motion
+            // paint each window at its own offset, below all floating windows.
+            WindowGrid? root = null;
             bool rootCursor = true;
             foreach (var layer in grid.VisibleLayers)
+            {
+                if (!layer.Separate && layer.ScrollOffset != 0) root = grid.Root;
                 if (layer.Id == grid.CursorGrid) rootCursor = !layer.Separate;
+            }
+            if (root != null) rootCursor = grid.CursorGrid == 1;
             for (int first = 0; first < grid.Height;)
             {
                 if (!grid.Dirty[first]) { first++; continue; }
                 int end = first + 1;
                 while (end < grid.Height && grid.Dirty[end]) end++;
                 for (int y = first; y < end; y++)
-                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, rootCursor ? grid.X : -1, grid.Y));
+                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, rootCursor ? grid.X : -1, grid.Y, root));
                 foreach (var layer in grid.VisibleLayers)
                 {
-                    if (!layer.Separate) continue;
+                    if (root == null && !layer.Separate) continue;
                     int start = Math.Max(first, layer.Top - layer.FrameOutset);
                     int stop = Math.Min(end, layer.Top + layer.Rows + layer.FrameOutset);
                     if (start >= stop || layer.Columns == 0) continue;
@@ -114,25 +156,11 @@ static unsafe class FrameRenderer
                         if (frame.Kind == FrameKind.Shadow) paint.Blend = grid.Blend(frame.Style);
                     }
                     beginWindow(layer.Left, layer.Top, layer.Columns, layer.Scale, start, stop, &paint);
-                    try
-                    {
-                        int from = Math.Max(0, (int)Math.Floor((start - layer.Top) / layer.Scale));
-                        int to = Math.Min(layer.Height, (int)Math.Ceiling((stop - layer.Top) / layer.Scale));
-                        for (int y = from; y < to; y++)
-                        {
-                            int x = layer.Id == grid.CursorGrid ? grid.LocalX : -1;
-                            int delay = renderer.Draw(now, grid, y, x, grid.LocalY, layer);
-                            if (delay > 0)
-                                for (int row = Math.Max(start, layer.ScreenRow(y));
-                                     row < Math.Min(stop, layer.Top + (int)Math.Ceiling((y+1)*layer.Scale)); row++)
-                                    grid.SchedulePreview(row, stamp, delay, overlay: true);
-                            grid.Graphics.Paint(grid, y, layer[y], virtualOnly: true);
-                        }
-                    }
+                    try { DrawLayer(layer, start, stop, now, stamp); }
                     finally { endWindow(); }
                 }
                 for (int y = first; y < end; y++)
-                    grid.Graphics.Paint(grid, y, grid[y]);
+                    grid.Graphics.Paint(grid, y, root == null ? grid[y] : root[y]);
                 first = end;
             }
             fixed (bool* dirty = grid.Dirty)

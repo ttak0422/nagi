@@ -15,6 +15,10 @@ sealed class WindowGrid(int id)
     public int Width, Height;
     public double Scale = 1;
     public bool Separate => Floating || Scale != 1;
+    public readonly Viewport Viewport = new(id);
+    public double ScrollOffset => Viewport.Offset;
+    public void CommitViewport(long now, Trackpad? input) => Viewport.Commit(Width, Height, cells, now, input);
+    public void DamageViewport(bool[] dirty) => Damage(dirty, Viewport.Margins.Top, Height - Viewport.Margins.Bottom);
     public FloatFrame Frame { get; private set; }
     // 'shadow' reserves its own column and row. Other frames cast a shadow outside.
     public int FrameOutset => Frame.Kind is FrameKind.Cells or FrameKind.Shadow ? 0 : 1;
@@ -78,15 +82,16 @@ sealed class WindowGrid(int id)
 
     public void SetMargins(int top, int bottom, int left, int right, bool[] dirty)
     {
+        var insets = new Insets(top, bottom, left, right);
+        if (insets == Viewport.Margins) return;
+        Viewport.SetMargins(insets);
         // A winbar adds a second row inside the top border.
-        var next = (top, bottom, left, right) switch
+        margins = (top, bottom, left, right) switch
         {
             (>= 1, 1, 1, 1) => Margins.Full,
             (0 or 1, 1, 0, 1) => Margins.RightBottom,
             _ => Margins.Other
         };
-        if (next == margins) return;
-        margins = next;
         Damage(dirty);
     }
 
@@ -153,6 +158,7 @@ sealed class WindowGrid(int id)
     public void Resize(int width, int height)
     {
         if (width == Width && height == Height) return;
+        Viewport.Reset();
         // A resize may be followed only by updates for newly exposed cells.
         var next = new Cell[checked(width * height)];
         int count = Math.Min(Width, width);
@@ -166,6 +172,7 @@ sealed class WindowGrid(int id)
 
     public void Clear()
     {
+        Viewport.Reset();
         Array.Clear(cells);
         Hits = [];
         hitsChanged = false;
@@ -186,6 +193,7 @@ sealed class WindowGrid(int id)
     public void Line(ref MessagePackReader r, bool[] dirty, Dictionary<int, Style> styles)
     {
         int row = r.ReadInt32(), col = r.ReadInt32(), style = 0;
+        Viewport.Damage(row, row + 1);
         Damage(dirty, row, row + 1);
         if (!hitsChanged)
             foreach (var hit in Hits)
@@ -215,6 +223,7 @@ sealed class WindowGrid(int id)
 
     public void Scroll(int top, int bottom, int left, int right, int rows)
     {
+        Viewport.Damage(top, bottom);
         hitsChanged |= Hits.Length != 0;
         for (int i = 0; i < bottom - top; i++)
         {

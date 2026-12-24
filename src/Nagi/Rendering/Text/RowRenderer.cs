@@ -44,15 +44,16 @@ sealed class RowRenderer
         };
     }
 
-    public unsafe int Draw(double now, Grid grid, int y, int cursorX, int cursorY, WindowGrid? layer = null)
+    public unsafe int Draw(double now, Grid grid, int y, int cursorX, int cursorY, WindowGrid? layer = null,
+        bool scrolling = false)
     {
-        ReadOnlySpan<Cell> line = layer == null ? grid[y] : layer[y];
+        ReadOnlySpan<Cell> line = scrolling ? layer!.Viewport.Row(y) : layer == null ? grid[y] : layer[y];
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
         int count = 0, used = 0;
         DrawCursor cursor = new() { Index = -1 };
         int selected = grid.Cursor.Visible && y == cursorY ? cursorX : -1;
-        var frame = layer?.Frame ?? default;
+        var frame = scrolling ? default : layer?.Frame ?? default;
         bool shadow = frame.Kind == FrameKind.Shadow;
         bool edge = y == layer?.Height - 1 || (!shadow && y == 0);
         for (int x = 0; x < line.Length;)
@@ -86,8 +87,8 @@ sealed class RowRenderer
                 int start = x, offset = used;
                 // Each clip uses the selection on the source row, in shaped text offsets.
                 ReadOnlySpan<Cell> source = line;
-                if (decoration is >= 9 and <= 14 && y > 0)
-                    source = layer == null ? grid[y - 1] : layer[y - 1];
+                if (decoration is >= 9 and <= 14 && (scrolling || y > 0))
+                    source = scrolling ? layer!.Viewport.Row(y - 1) : layer == null ? grid[y - 1] : layer[y - 1];
                 dst.SelectionStart = dst.SelectionEnd = 0;
                 if (decoration >= 128)
                 {

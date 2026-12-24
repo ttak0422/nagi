@@ -334,3 +334,17 @@ void beginWindow(int left, int top, int columns, double scale,
 }
 
 void endWindow(void) { CGContextRestoreGState(currentCanvas().context); }
+
+// Apply the same pixel-aligned translation to text, images and cursor. Clip
+// first so neither incoming nor outgoing rows move the winbar or float frame.
+void beginViewport(int left, int top, int right, int bottom, double offset) {
+    Canvas target = currentCanvas();
+    CGContextRef ctx = target.context;
+    CGContextSaveGState(ctx);
+    CGAffineTransform t = CGContextGetCTM(ctx);
+    CGRect body = CGRectMake(left*CellW,(target.rows-bottom)*CellH,
+                             (right-left)*CellW,(bottom-top)*CellH);
+    alignCellSpan(&body.origin.x,&body.size.width,t.a,t.tx);
+    CGContextClipToRect(ctx,pixelAlignedRow(ctx,body));
+    CGContextTranslateCTM(ctx,0,-round(offset*CellH*t.d)/t.d);
+}

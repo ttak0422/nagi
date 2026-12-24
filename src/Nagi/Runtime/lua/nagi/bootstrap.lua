@@ -10,6 +10,11 @@ return function(code_colors, auto_markdown)
   vim.api.nvim_create_user_command('NagiToggleFullscreen', nagi.toggle_fullscreen,
     { desc = 'Toggle macOS full screen' })
 
+  -- win_viewport can report a scroll across two buffers sharing a window.
+  vim.api.nvim_create_autocmd('BufWinEnter', { callback = function()
+    vim.rpcnotify(1, 'nagi_buffer_entered', vim.api.nvim_get_current_win())
+  end })
+
   require('nagi.font')
   require('nagi.tag')
   nagi.web = require('nagi.web')

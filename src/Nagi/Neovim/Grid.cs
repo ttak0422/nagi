@@ -90,6 +90,15 @@ sealed partial class Grid(Action<Grid> present)
             if (blink != Timeout.Infinite && (delay == Timeout.Infinite || blink < delay)) delay = blink;
         }
         long now = Environment.TickCount64;
+        long nextScroll = long.MaxValue;
+        foreach (var layer in layers)
+        {
+            if (layer.ScrollOffset == 0) continue;
+            double previous = layer.ScrollOffset;
+            int wait = layer.Viewport.Advance(now, Mouse.Trackpad);
+            if (previous != layer.ScrollOffset) layer.DamageViewport(Dirty);
+            if (wait != Timeout.Infinite) nextScroll = Math.Min(nextScroll, now + wait);
+        }
         if (nextPreview <= now)
         {
             nextPreview = long.MaxValue;
@@ -102,9 +111,10 @@ sealed partial class Grid(Action<Grid> present)
             }
         }
         Flush();
-        if (nextPreview != long.MaxValue)
+        long dueFrame = Math.Min(nextPreview, nextScroll);
+        if (dueFrame != long.MaxValue)
         {
-            int wait = (int)Math.Max(1, nextPreview - Environment.TickCount64);
+            int wait = (int)Math.Max(1, dueFrame - Environment.TickCount64);
             if (delay == Timeout.Infinite || wait < delay) delay = wait;
         }
         return delay;
@@ -113,6 +123,13 @@ sealed partial class Grid(Action<Grid> present)
     void Flush()
     {
         if (Width == 0 || !Dirty.Contains(true)) return;
+        long now = Environment.TickCount64;
+        foreach (var layer in layers)
+        {
+            layer.CommitViewport(now, Mouse.Trackpad);
+            // Even a single changed row can straddle two rows on screen.
+            if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
+        }
         present(this);
         Array.Clear(Dirty);
     }
@@ -147,6 +164,7 @@ sealed partial class Grid(Action<Grid> present)
                             if (font != GuiFont)
                             {
                                 GuiFont = font;
+                                foreach (var layer in layers) layer.Viewport.Reset();
                                 Array.Fill(Dirty, true);
                             }
                             n--;
@@ -168,6 +186,14 @@ sealed partial class Grid(Action<Grid> present)
                     case "win_float_pos":
                         Position(ref r, true);
                         n -= 11;
+                        break;
+                    case "win_viewport" when n >= 8:
+                        var viewport = Get(r.ReadInt32());
+                        for (int i = 0; i < 5; i++) r.Skip();
+                        int lines = r.ReadInt32(), delta = r.ReadInt32();
+                        if (delta != 0 || viewport.ScrollOffset != 0) viewport.DamageViewport(Dirty);
+                        viewport.Viewport.Move(lines, delta);
+                        n -= 8;
                         break;
                     case "win_viewport_margins":
                         var window = Get(r.ReadInt32());

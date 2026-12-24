@@ -10,11 +10,22 @@ sealed partial class Grid
     bool layoutChanged;
     public Action<int, int, int>? ResizeGrid;
     public IReadOnlyList<WindowGrid> Layers => layers;
+    public WindowGrid Root => windows[1];
     public ReadOnlySpan<WindowGrid> VisibleLayers => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(layers);
     public int CursorGrid { get; private set; } = 1;
     public int LocalX { get; private set; }
     public int LocalY { get; private set; }
     public double? FontSize(int window) => sizes.TryGetValue(window, out var size) ? size : null;
+
+    public void ResetViewport(int window)
+    {
+        foreach (var layer in layers)
+        {
+            if (layer.Window != window) continue;
+            if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
+            layer.Viewport.Reset(newBuffer: true);
+        }
+    }
 
     // WinClosed precedes grid destruction. Do not resize a closing grid.
     public void ForgetWindow(int window)
@@ -31,7 +42,11 @@ sealed partial class Grid
         if (points.HasValue) sizes[window] = points.Value;
         else sizes.Remove(window);
         foreach (var layer in layers)
-            if (layer.Window == window) layer.Damage(Dirty);
+        {
+            if (layer.Window != window) continue;
+            layer.Viewport.Reset();
+            layer.Damage(Dirty);
+        }
         if (!updating) Flush();
     }
 
@@ -78,6 +93,7 @@ sealed partial class Grid
     {
         var layer = Get(r.ReadInt32());
         layer.Damage(Dirty);
+        var old = (layer.Window, layer.Floating, layer.Left, layer.Top, layer.Columns, layer.Rows);
         layer.Window = ReadWindow(ref r);
         layer.Floating = floating;
         if (floating)
@@ -100,6 +116,8 @@ sealed partial class Grid
             layer.Columns = r.ReadInt32();
             layer.Rows = r.ReadInt32();
         }
+        if (layer.Visible && old != (layer.Window, layer.Floating, layer.Left, layer.Top, layer.Columns, layer.Rows))
+            layer.Viewport.Reset(newBuffer: old.Window != layer.Window);
         Show(layer);
     }
 
@@ -137,6 +155,7 @@ sealed partial class Grid
     {
         if (!windows.TryGetValue(id, out var layer)) return;
         layer.Damage(Dirty);
+        layer.Viewport.Reset();
         layer.Visible = false;
         layers.Remove(layer);
         if (destroy) windows.Remove(id);

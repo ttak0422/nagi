@@ -8,7 +8,8 @@ namespace Nagi;
 static unsafe partial class Program
 {
     [DllImport("MacView")] static extern int openView(delegate* unmanaged<byte*, int, int, void> callback,
-        delegate* unmanaged<int, int, int, double, double, void> mouse, int w, int h, int background, int borderless,
+        delegate* unmanaged<int, int, int, double, double, void> mouse,
+        delegate* unmanaged<double, double, int, double, void> trackpad, int w, int h, int background, int borderless,
         int top, int bottom, int right, int left);
     [DllImport("MacView")] static extern void trackMouseMoves(int enabled);
     [DllImport("MacView")] static extern void setHeadingScales(double h1, double h2, double h3, double h4, double h5, double h6);
@@ -59,6 +60,12 @@ static unsafe partial class Program
     static readonly string[] Actions = ["press", "drag", "release", "up", "down", "left", "right", ""];
     static readonly string[] Modifiers = Enumerable.Range(0, 16).Select(mask =>
         string.Concat("SCAD".Where((_, bit) => (mask & (1 << bit)) != 0))).ToArray();
+
+    [UnmanagedCallersOnly]
+    static void Trackpad(double x, double y, int steps, double remainder)
+    {
+        rpc?.Trackpad(x, y, steps, remainder);
+    }
 
     [UnmanagedCallersOnly]
     static void Mouse(int button, int action, int modifiers, double x, double y)
@@ -127,7 +134,7 @@ static unsafe partial class Program
             var padding = settings.WindowPadding;
             var scale = settings.HeadingScale;
             setHeadingScales(scale.H1, scale.H2, scale.H3, scale.H4, scale.H5, scale.H6);
-            if (openView(&Input, &Mouse, InitialColumns, InitialRows, background ? 1 : 0,
+            if (openView(&Input, &Mouse, &Trackpad, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,
                     padding.Top, padding.Bottom, padding.Right, padding.Left) == 0)
                 throw new IOException("Metal unavailable");

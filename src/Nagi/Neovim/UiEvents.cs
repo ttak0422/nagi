@@ -80,6 +80,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
             case "nagi_window_closed" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
                 grid.ForgetWindow(r.ReadInt32());
                 break;
+            case "nagi_buffer_entered" when count == 1 && r.NextMessagePackType == MessagePackType.Integer:
+                grid.ResetViewport(r.ReadInt32());
+                break;
             case "nagi_set_font_size" when count == 2 && r.NextMessagePackType == MessagePackType.Integer:
                 int window = r.ReadInt32();
                 if (r.TryReadNil()) grid.SetFontSize(window, null);

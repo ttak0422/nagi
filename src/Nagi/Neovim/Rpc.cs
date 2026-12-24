@@ -52,9 +52,29 @@ sealed class Rpc : IDisposable
 
     MouseCell? lastMove;
     int pressedTag;
+    readonly HashSet<string> outgoingPresses = [];
+
+    public void Trackpad(double x, double y, int steps, double remainder)
+    {
+        if (grid.MouseEnabled) grid.Mouse.SampleTrackpad(x, y, steps, remainder);
+    }
+
     public void Mouse(string button, string action, string modifiers, double x, double y)
     {
         var cell = grid.Mouse.Locate(x, y, out var hit);
+        // Wheel events and existing drags can still target this window.
+        // Don't start a click on the unrelated cell now occupying its edge.
+        if (action == "press")
+        {
+            if (cell.Outgoing) { outgoingPresses.Add(button); return; }
+            outgoingPresses.Remove(button);
+        }
+        else if (outgoingPresses.Contains(button))
+        {
+            if (action == "release") outgoingPresses.Remove(button);
+            return;
+        }
+        if (button == "move" && cell.Outgoing) return;
         if (button == "left")
         {
             if (action == "press") pressedTag = modifiers.Length == 0 ? hit.Tag : 0;
@@ -84,6 +104,7 @@ sealed class Rpc : IDisposable
 
     public void Send(string method, string? arg = null, int width = 0, int height = 0)
     {
+        if (method == "nvim_input") grid.Mouse.Trackpad = null;
         lock (writeLock) Write(method, arg, width, height);
     }
 

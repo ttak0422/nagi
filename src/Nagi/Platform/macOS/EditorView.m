@@ -8,6 +8,8 @@
 static void (*input)(const char *, int, int);
 typedef void (*MouseInput)(int, int, int, double, double);
 static MouseInput mouseInput;
+typedef void (*TrackpadInput)(double, double, int, double);
+static TrackpadInput trackpadInput;
 enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move };
 enum { WheelButton = 5, MoveButton = 6 };
 
@@ -172,6 +174,8 @@ static void resizeGrid(void) {
         scrollY += dy / CellH;
         dx = trunc(scrollX); dy = trunc(scrollY);
         scrollX -= dx; scrollY -= dy;
+        if (event.scrollingDeltaY != 0)
+            trackpadInput(p.x, p.y, (int)fmax(-32, fmin(32, -dy)), -scrollY);
     } else {
         dx = copysign(ceil(fabs(dx)), dx);
         dy = copysign(ceil(fabs(dy)), dy);
@@ -244,11 +248,13 @@ static void installMainMenu(void) {
     NSApp.mainMenu = bar;
 }
 
-int openView(void (*callback)(const char *, int, int), MouseInput mouse, int width, int height, int background, int borderless,
+int openView(void (*callback)(const char *, int, int), MouseInput mouse, TrackpadInput trackpad,
+             int width, int height, int background, int borderless,
              int top, int bottom, int right, int left) {
     [NSApplication sharedApplication];
     input = callback;
     mouseInput = mouse;
+    trackpadInput = trackpad;
     surface = createMetalSurface();
     if (!surface) return 0;
     [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
