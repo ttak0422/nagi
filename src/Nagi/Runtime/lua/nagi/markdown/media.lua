@@ -128,7 +128,8 @@ function Media.display(view, editing, added)
   end
   view.displayed = #view.blocks > 0
   for _, item in ipairs(added and { added } or view.blocks) do
-    if visible(item, editing) and not item.table_continuation then
+    if visible(item, editing) and not item.table_continuation
+      and not (view.projected and view.projected.row == item.first) then
       local columns, rows = dimensions(item)
       local function slice(index)
         local key = (item.inline or rows == 1) and tostring(item.id) or ('%d:%d:%d'):format(item.id, index, rows)
@@ -225,7 +226,7 @@ function Media.new(view, state, ready)
   return setmetatable({
     view = view, reuse = reuse, blocks = {}, ready = ready,
     sizes = sizes,
-    dark = state.dark, bg = state.bg, editing = state.editing,
+    dark = state.dark, bg = state.bg, editing = view.editing,
   }, Media)
 end
 

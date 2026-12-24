@@ -4,6 +4,7 @@ local heading = require('nagi.markdown.heading')
 local inline = require('nagi.markdown.inline')
 local render_table = require('nagi.markdown.table')
 local Media = require('nagi.markdown.media')
+local syntax = require('nagi.markdown.syntax')
 local M = {}
 local blocks
 local alerts = {
@@ -44,7 +45,7 @@ end
 -- Collect block ranges, measure inline content, then draw the overlays
 -- whose dimensions depend on that content.
 function M.apply(view, state, root, ready)
-  local buf, editing = view.buf, state.editing
+  local buf, editing = view.buf, view.editing
   local media = Media.new(view, state, ready)
   local tables, headings, table_rows = {}, {}, {}
   blocks = blocks
@@ -117,9 +118,17 @@ function M.apply(view, state, root, ready)
       if kind == 'thematic_break' then
         local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
         view:replace(row, col, #line, ('─'):rep(math.min(80, math.max(3, view.width - col - 1))), 'WinSeparator')
-      elseif kind == 'list_marker_dot' or kind == 'list_marker_parenthesis' then
-        local marker = vim.trim(ts.get_node_text(node, buf))
-        view:decorate(row, col, { end_col = col + #marker, hl_group = '@markup.list' })
+      elseif kind:find('^list_marker') then
+        -- Nested marker nodes can include indentation as well as trailing spaces.
+        local first, final = ts.get_node_text(node, buf):find('%S+')
+        if first then
+          local pos = col + first - 1
+          if kind == 'list_marker_dot' or kind == 'list_marker_parenthesis' then
+            view:decorate(row, pos, { end_col = col + final, hl_group = '@markup.list' })
+          else
+            view:replace(row, pos, col + final, '•', '@markup.list')
+          end
+        end
       elseif kind:find('^task_list') then
         local done = kind == 'task_list_marker_checked'
         view:replace(
@@ -129,16 +138,11 @@ function M.apply(view, state, root, ready)
           done and '☑' or '☐',
           done and '@markup.list.checked' or '@markup.list.unchecked'
         )
-      else
-        view:replace(row, col, col + 1, '•', '@markup.list')
       end
     end
   end
   local hidden, images, styles = inline.apply(view, state, root, headings, table_rows, media)
   for row, h in pairs(headings) do
-    if editing == row then
-      h.hidden = {}
-    end
     heading.draw(view, row, h)
   end
   for _, node in ipairs(tables) do
@@ -148,10 +152,17 @@ function M.apply(view, state, root, ready)
     for pos, span in pairs(spans) do
       if span.text and not span.moved then
         view:replace(row, pos, span.stop, span.text, span.group)
+      elseif not syntax.can_reveal and row ~= editing and not table_rows[row] and span.conceal then
+        view:decorate(row, pos, { end_col = span.stop, conceal = span.conceal })
       end
     end
   end
   fences(view, state, root, media)
+  if syntax.can_reveal and editing and editing >= view.first and editing < view.stop then
+    -- Reveal Tree-sitter punctuation on the cursor line only. Keep the
+    -- rest of a Visual selection in preview.
+    view:decorate(editing, 0, { end_row = editing + 1, end_col = 0, conceal = false })
+  end
   view:finish()
   media:finish()
 end

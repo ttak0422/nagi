@@ -5,55 +5,46 @@ local syntax = require('nagi.markdown.syntax')
 local View = require('nagi.markdown.view')
 local Media = require('nagi.markdown.media')
 local preview = require('nagi.preview')
-local code_view, optimize_scroll
+local code_view
 local buffers = {}
 syntax.register(buffers)
 
-local function editing_row(buf)
-  if api.nvim_get_current_buf() ~= buf or not api.nvim_get_mode().mode:match('^[iR]') then
-    return
+local function editing_row(win)
+  if win == api.nvim_get_current_win() and api.nvim_get_mode().mode:match('^[iRvV\22]') then
+    return api.nvim_win_get_cursor(win)[1] - 1
   end
-  return api.nvim_win_get_cursor(0)[1] - 1
 end
 
-local function current_media(win)
-  if win == 0 then win = api.nvim_get_current_win() end
+local function current_view(win)
   local buf = api.nvim_win_get_buf(win)
   local state = buffers[buf]
   local view = state and state.views[win]
   if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) then return end
+  return view, state
+end
+
+local function current_media(win)
+  if win == 0 then win = api.nvim_get_current_win() end
+  local view, state = current_view(win)
+  if not view then return end
   local row, col = unpack(api.nvim_win_get_cursor(win))
-  return Media.at(view, row - 1, col, editing_row(buf) or state.editing), state
+  return Media.at(view, row - 1, col, editing_row(win) or view.editing), state
 end
 
 nagi.markdown = {}
 
----For a Normal-mode expression mapping. Fall back to the user's motion on nil.
+---Return keys to traverse a wrapped table or scroll past a tall preview.
+---In a Normal-mode expr mapping, use `nagi.markdown.scroll_key('down') or 'gj'`.
 ---@param direction 'down'|'up'
----@return string|nil
-function nagi.markdown.scroll_key(direction)
+---@param screen? boolean Respect ordinary screen wraps near tables (gj/gk). Pass false for j/k.
+---@return string|nil keys Nil leaves the motion to the caller, including for counted motions.
+function nagi.markdown.scroll_key(direction, screen)
   assert(direction == 'down' or direction == 'up', 'expected down or up')
-  if not optimize_scroll or vim.v.count > 0 or api.nvim_get_mode().mode ~= 'n' then return end
-  local buf = api.nvim_get_current_buf()
-  local state = buffers[buf]
-  local view = state and state.views[api.nvim_get_current_win()]
-  if not view or state.tick ~= api.nvim_buf_get_changedtick(buf) then return end
-  return view:scroll_key(direction == 'down')
-end
-
-local function bind_scroll(buf, state)
-  api.nvim_buf_call(buf, function()
-    -- Include global and local mappings, and longer sequences starting with j/k.
-    if vim.fn.mapcheck('j', 'n') ~= '' or vim.fn.mapcheck('k', 'n') ~= '' then return end
-    state.scroll_maps = {}
-    for key, direction in pairs({ j = 'down', k = 'up' }) do
-      local function move() return nagi.markdown.scroll_key(direction) or key end
-      vim.keymap.set('n', key, move, {
-        buffer = buf, expr = true, silent = true, desc = 'Scroll through Markdown previews',
-      })
-      state.scroll_maps[key] = move
-    end
-  end)
+  if vim.v.count > 0 or api.nvim_get_mode().mode ~= 'n' then return end
+  local view = current_view(api.nvim_get_current_win())
+  if not view then return end
+  local down = direction == 'down'
+  return view:table_key(down, screen ~= false) or view:scroll_key(down)
 end
 
 ---Identify the rendered Markdown preview under the cursor in the current window.
@@ -92,7 +83,7 @@ local function ready(item, resized, reflow)
       if reflow then reflow[item.buf] = update else update(item.buf) end
     end
   else
-    Media.display(item.view, editing_row(item.buf), not resized and item or nil)
+    Media.display(item.view, editing_row(item.view.win), not resized and item or nil)
   end
 end
 
@@ -167,10 +158,9 @@ update = function(buf, force)
   end
   local tick = api.nvim_buf_get_changedtick(buf)
   local changed = state.tick ~= tick
-  local editing = editing_row(buf)
   local dark, bg = vim.o.background == 'dark', normal_bg()
   local invalid = changed or state.dark ~= dark or state.bg ~= bg
-  local refresh = force or invalid or state.editing ~= editing
+  local refresh = force or invalid
   local windows, old, count = vim.fn.win_findbuf(buf), state.views, api.nvim_buf_line_count(buf)
   local tab = api.nvim_get_current_tabpage()
   -- Extmarks belong to the buffer. A second window needs its own namespace
@@ -187,7 +177,7 @@ update = function(buf, force)
       old[win], views[win] = nil, view
       if not visible then
         if refresh then view.needs_layout = true end
-      elseif view:prepare(win, metrics, count, refresh, changed) then
+      elseif view:prepare(win, metrics, count, refresh, changed, editing_row(win)) then
         ranges[#ranges + 1] = view
       end
     end
@@ -196,7 +186,7 @@ update = function(buf, force)
     view:clear()
   end
   state.views, state.tick = views, tick
-  state.editing, state.dark, state.bg = editing, dark, bg
+  state.dark, state.bg = dark, bg
   for _, view in ipairs(ranges) do
     local tree = state.parser:parse({ view.first, view.stop })[1]
     layout.apply(view, state, tree:root(), ready)
@@ -205,17 +195,15 @@ update = function(buf, force)
   skip_marker(buf)
 end
 
-local function schedule_view(buf, state, force)
-  state.force = state.force or force
+local function schedule_view(buf, state)
   if state.scheduled then
     return
   end
   state.scheduled = true
   vim.schedule(function()
-    local refresh = state.force
-    state.scheduled, state.force = false, false
+    state.scheduled = false
     if buffers[buf] == state then
-      update(buf, refresh)
+      update(buf)
     end
   end)
 end
@@ -231,7 +219,7 @@ function nagi._cell_metrics(width, height, points)
   nagi._refresh_metrics()
 end
 
--- Keep the source hidden behind inline replacements during Visual selections.
+-- 'v' applies to the whole selection. Layout reveals only the cursor line.
 local preview_concealcursor = 'nvc'
 
 local function conceal(state, win)
@@ -266,14 +254,6 @@ local function disable(buf, unloading)
   if not state then
     return
   end
-  if state.scroll_maps then
-    -- A plugin or the user may have replaced a binding while previewing.
-    for _, map in ipairs(api.nvim_buf_get_keymap(buf, 'n')) do
-      if map.callback and state.scroll_maps[map.lhs] == map.callback then
-        vim.keymap.del('n', map.lhs, { buffer = buf })
-      end
-    end
-  end
   for _, view in pairs(state.views) do
     view:clear()
   end
@@ -304,7 +284,6 @@ local function enable(buf)
   }
   local state = buffers[buf]
   syntax.attach(buf, state)
-  if optimize_scroll then bind_scroll(buf, state) end
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     conceal(state, win)
   end
@@ -340,11 +319,18 @@ local function enable(buf)
       if state.views[win] then schedule_view(buf, state) end
     end,
   })
-  on({ 'InsertEnter', 'InsertLeave' }, function()
-    schedule_view(buf, state, true)
-  end)
-  on('CursorMovedI', function()
-    if state.editing ~= editing_row(buf) then update(buf, true) end
+  -- ModeChanged also covers leaving a selection without moving and Insert CTRL-C.
+  on({ 'ModeChanged', 'CursorMoved', 'CursorMovedI', 'WinEnter' }, function(ev)
+    local win = api.nvim_get_current_win()
+    local view = state.views[win]
+    if view and view.editing ~= editing_row(win) then
+      update(buf)
+    elseif ev.event == 'CursorMoved' or ev.event == 'WinEnter' then
+      if view and state.tick == api.nvim_buf_get_changedtick(buf) and view:move_cursor() then
+        Media.display(view, view.editing)
+      end
+      skip_marker(buf)
+    end
   end)
   on({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, function()
     update(buf)
@@ -353,9 +339,6 @@ local function enable(buf)
     if not state.views[api.nvim_get_current_win()] or state.tick ~= api.nvim_buf_get_changedtick(buf) then
       update(buf)
     end
-  end)
-  on({ 'CursorMoved', 'WinEnter' }, function()
-    skip_marker(buf)
   end)
   -- :bdelete unloads the buffer but can leave its handle valid indefinitely.
   on('BufUnload', function()
@@ -417,12 +400,8 @@ api.nvim_create_autocmd('ColorScheme', {
 })
 
 return {
-  setup = function(overrides, auto, scroll)
-    optimize_scroll = scroll
-    code_view = require('nagi.markdown.code')(overrides)
-    if not auto and not optimize_scroll then
-      return
-    end
+  setup = function(overrides, auto)
+    code_view = require('nagi.markdown.code')(overrides, editing_row)
     api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
       callback = function(ev)
         local buf = ev.buf

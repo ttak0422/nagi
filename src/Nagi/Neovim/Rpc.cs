@@ -29,9 +29,8 @@ sealed class Rpc : IDisposable
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");
         var autoMarkdown = settings.Markdown.Auto ? "true" : "false";
-        var optimizeScroll = settings.Markdown.OptimizeScroll ? "true" : "false";
         start.ArgumentList.Add("lua vim.opt.runtimepath:append(vim.env.NAGI_RUNTIME); "
-            + $"require('nagi.bootstrap')({settings.CodeColors ?? "nil"}, {autoMarkdown}, {optimizeScroll})");
+            + $"require('nagi.bootstrap')({settings.CodeColors ?? "nil"}, {autoMarkdown})");
         foreach (var arg in args) start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new IOException("Could not start nvim");
     }

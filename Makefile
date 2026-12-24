@@ -45,7 +45,7 @@ check: test
 	export NAGI_CASE="$$tmp/日本語 test.txt"
 	printf 'test\n' > "$$NAGI_CASE"
 	mkdir -p "$$tmp/zsh" "$$tmp/.config/nagi"
-	printf '%s\n' '[markdown]' 'optimize_scroll = true' 'optimize_size = true' \
+	printf '%s\n' '[markdown]' 'optimize_size = true' \
 	  '[markdown.mermaid]' 'css = "text.pele-label { font-size: 12.5px; }"' > "$$tmp/.config/nagi/config.toml"
 	printf '%s\n' '#!/bin/sh' 'export NAGI_WRAPPED=1' 'exec "$${NAGI_DEFAULT_NVIM:?}" "$$@"' > "$$tmp/zsh/nvim"
 	chmod +x "$$tmp/zsh/nvim"

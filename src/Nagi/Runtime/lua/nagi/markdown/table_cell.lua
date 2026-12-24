@@ -68,7 +68,6 @@ end
 local function append(data, chunks, glyph)
   local span = glyph.span
   if span and span.media then
-    span.media.table_continuation = true
     chunks[#chunks + 1] = { glyph.text, 'NagiPreview' }
     return
   end
@@ -83,6 +82,27 @@ local function append(data, chunks, glyph)
   else
     chunks[#chunks + 1] = { glyph.text, groups }
   end
+end
+
+-- Keep the source byte for each selectable glyph. A rendered cell can
+-- contain wide text, concealed markup and explicit breaks in any order.
+local function segment(data, chars, from, stop, ink, fallback)
+  local line = { ink = ink, chunks = {}, bytes = {} }
+  local x = 0
+  for i = from, stop - 1 do
+    local glyph = chars[i]
+    append(data, line.chunks, glyph)
+    line.bytes[x] = glyph.col
+    x = x + glyph.columns
+  end
+  if stop == from then line.bytes[0] = chars[from] and chars[from].col or fallback end
+  return line
+end
+
+function M.first(data, cell)
+  if cell.lines then return cell.lines[0] end
+  local chars = glyphs(data, cell)
+  return segment(data, chars, 1, #chars + 1, cell.ink, cell.first)
 end
 
 function M.wrap(view, data, cell, limit)
@@ -103,20 +123,22 @@ function M.wrap(view, data, cell, limit)
     if gap and chars[i] and not chars[i].newline then
       i, used = gap, before
     end
+    local line = segment(data, chars, from, i, used, cell.stop - 1)
     if from == 1 then
+      lines[0] = line
       cell.ink = used
       if chars[i] then
         local cut = chars[i].col
         view:decorate(data.row, cut, { end_col = cell.stop, conceal = '' })
         for _, pos in ipairs(data.positions) do
-          if pos >= cut and pos < cell.stop then data.spans[pos].moved = true end
+          if pos >= cut and pos < cell.stop then
+            local span = data.spans[pos]
+            span.moved = true
+            if span.media then span.media.table_continuation = true end
+          end
         end
       end
     else
-      local line = { ink = used, chunks = {} }
-      for j = from, i - 1 do
-        append(data, line.chunks, chars[j])
-      end
       lines[#lines + 1] = line
     end
     if not chars[i] then break end

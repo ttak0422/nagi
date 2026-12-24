@@ -1,5 +1,6 @@
 local api = vim.api
 local ts = vim.treesitter
+local syntax = require('nagi.markdown.syntax')
 local width = vim.fn.strdisplaywidth
 local M = {}
 local inline
@@ -70,12 +71,13 @@ function M.definition(view, row, editing)
 end
 
 function M.apply(view, state, root, headings, table_rows, media)
-  local buf, editing = view.buf, state.editing
+  local buf, editing = view.buf, view.editing
   inline = inline
     or ts.query.parse(
       'markdown_inline',
       [[
-    [(shortcut_link) (code_span) (image) (latex_block) (strong_emphasis) (emphasis) (strikethrough) (html_tag)] @inline
+    [(shortcut_link) (code_span) (image) (latex_block) (strong_emphasis) (emphasis)
+     (strikethrough) (emphasis_delimiter) (html_tag)] @inline
   ]]
     )
   local references = setmetatable({}, {
@@ -122,7 +124,7 @@ function M.apply(view, state, root, headings, table_rows, media)
     if first >= view.stop or last < view.first then
       return
     end
-    if table_rows[first] == 'preview' or headings[first] then
+    if not syntax.can_reveal or table_rows[first] == 'preview' or headings[first] then
       hidden_widths(buf, tree, hidden, headings, styles)
     end
     for _, node in inline:iter_captures(tree:root(), buf, view.first, view.stop) do
@@ -140,6 +142,12 @@ function M.apply(view, state, root, headings, table_rows, media)
         if table_rows[row] == 'preview' then
           styles[row] = styles[row] or {}
           table.insert(styles[row], { col, stop, style })
+        end
+      elseif node:type() == 'emphasis_delimiter' then
+        -- A host can replace the highlighter without the default conceal rules.
+        -- Headings and tables already account for these in their layout.
+        if syntax.can_reveal and row ~= editing and not headings[row] and not table_rows[row] then
+          view:decorate(row, col, { end_col = stop, conceal = '' })
         end
       elseif node:type() == 'html_tag' then
         if table_rows[row] == 'preview' and ts.get_node_text(node, buf):lower():match('^<br%s*/?>$') then

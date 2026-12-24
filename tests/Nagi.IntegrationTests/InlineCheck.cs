@@ -8,7 +8,7 @@ sealed class InlineCheck
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Preview, Visual, Edit, Back, Faces, Disabled }
+    enum Step { Start, Preview, Visual, Source, Move, Restore, Block, Edit, Back, Faces, Disabled }
     Step step;
     (ulong Top, ulong Bottom) heading;
     static (ulong Top, ulong Bottom) HeadingPixels() =>
@@ -31,7 +31,7 @@ sealed class InlineCheck
                         vim.api.nvim_set_hl(0,'@markup.link.label.markdown_inline',{fg=0x61dbef,underline=true});
                         vim.wo.conceallevel=0;
                         vim.wo.concealcursor='';
-                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','**a** `あ` ~~b~~ *c* [link](https://example.com)!','~~~text','**raw**','~~~','','***両方*** __太字__ _斜体_ `**code**`','','## x **bold** *y* ***z***','','a **b** *c*','---'});
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','**a** `あ` ~~b~~ *c* [link](https://example.com)!','~~~text','**raw**','~~~','','***両方*** __太字__ _斜体_ `**code**`','','## x **bold** *y* ***z***','','a **b** *c*','---','tail'});
                         vim.api.nvim_win_set_cursor(0,{1,0});
                         vim.cmd('NagiMarkdown')
                     """.Replace('\n', ' '));
@@ -68,10 +68,10 @@ sealed class InlineCheck
                             vim.api.nvim_buf_set_extmark(0,ns,row,col,{virt_text={{s,'Visual'}},virt_text_pos='overlay'})
                         end;
                         mark(8,2,'·'); mark(8,13,'·'); mark(11,3,'↲');
-                        vim.cmd('normal! 2GV12G')
+                        vim.cmd('normal! 2GV13G')
                     """.Replace('\n', ' '));
                 break;
-            case Step.Visual when grid.Y == 12:
+            case Step.Visual when grid.Y == 13:
                 int Decoration(int row, int col) => grid.Colors(grid[row][col].Style, false).flags >> 8;
                 if (grid[1][0].Text != "a" || grid[1][15].Text != "!" ||
                     Decoration(8, 2) != 2 || Decoration(8, 13) != 2 || Decoration(12, 3) != 10)
@@ -79,19 +79,39 @@ sealed class InlineCheck
                 var selected = HeadingPixels();
                 if (selected.Top == heading.Top || selected.Bottom == heading.Bottom)
                     throw new IOException("Visual selection did not cover both halves of the heading");
-                step = Step.Edit;
+                step = Step.Source;
                 rpc.Send("nvim_command", "lua vim.api.nvim_buf_clear_namespace(0,vim.api.nvim_create_namespace('selection-marks'),0,-1)");
+                rpc.Send("nvim_input", "<Esc>2G0v");
+                break;
+            case Step.Source when grid.Y == 1 && grid[1][0].Text == "*":
+                if (!string.Concat(grid[1].ToArray().Select(c => c.Text)).StartsWith("**a** `あ` ~~b~~ *c* [link](https://example.com)!"))
+                    throw new IOException("Visual cursor line mixed Markdown source and preview");
+                step = Step.Move;
+                rpc.Send("nvim_input", "j");
+                break;
+            case Step.Move when grid.Y == 2 && grid[2][0].Text == "~":
+                if (grid[1][0].Text != "a" || grid[1][15].Text != "!")
+                    throw new IOException("Previous Visual line did not return to preview");
+                step = Step.Restore;
+                rpc.Send("nvim_input", "<Esc>");
+                break;
+            case Step.Restore when grid.Y == 2 && grid[2][0].Text == "▄":
+                step = Step.Block;
+                rpc.Send("nvim_input", "9G<C-v>");
+                break;
+            case Step.Block when grid.Y == 8 && grid[8][0].Text == "#":
+                step = Step.Edit;
                 rpc.Send("nvim_input", "<Esc>2GI");
                 break;
             case Step.Edit when grid.Y == 1 && grid[1][0].Text == "*":
                 if (HeadingPixels() != heading) throw new IOException("Visual selection left stale heading pixels");
                 step = Step.Back;
-                rpc.Send("nvim_input", "<Esc>k");
+                rpc.Send("nvim_input", "<C-c>");
                 break;
-            case Step.Back when grid.Y == 0 && grid[1][0].Text == "a":
+            case Step.Back when grid.Y == 1 && grid[1][0].Text == "a":
                 step = Step.Faces;
                 rpc.Send("nvim_command", """
-                    lua for _,name in ipairs({'strong','italic'}) do vim.api.nvim_set_hl(0,'@markup.'..name..'.markdown_inline',{}) end; vim.cmd('doautocmd ColorScheme'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'faces','漢','**漢**','*漢*','***漢***'})
+                    lua vim.cmd('normal! gg'); for _,name in ipairs({'strong','italic'}) do vim.api.nvim_set_hl(0,'@markup.'..name..'.markdown_inline',{}) end; vim.cmd('doautocmd ColorScheme'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'faces','漢','**漢**','*漢*','***漢***'})
                     """);
                 break;
             case Step.Faces when grid[0][0].Text == "f" && grid[4][0].Text == "漢":

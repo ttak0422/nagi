@@ -42,7 +42,7 @@ function View:fit_image(image, columns, rows)
     math.max(1, math.ceil(image.height * scale / self.cell_height - 1e-9))
 end
 
-function View:finish()
+local function finish_marks(self)
   for i = #self.marks, self.used + 1, -1 do
     api.nvim_buf_del_extmark(self.buf, self.ns, self.marks[i].id)
     self.marks[i] = nil
@@ -51,7 +51,12 @@ end
 
 function View:decorate(row, col, opts)
   opts.priority = opts.priority or 210
-  self:mark(row, col, opts)
+  local wrap = self.wraps[row]
+  if wrap and opts.virt_text_pos == 'inline' then
+    wrap.inline[#wrap.inline + 1] = { col = col, opts = opts }
+  else
+    self:mark(row, col, opts)
+  end
 end
 
 function View:replace(row, col, stop, text, group)
@@ -63,6 +68,121 @@ function View:replace(row, col, stop, text, group)
   })
 end
 
+-- Neovim cannot put a cursor on virtual lines. When visiting a continuation,
+-- put that slice on the source row, with all earlier slices above it. Keep
+-- the ordinary inline marks for the first slice so mouse and horizontal
+-- movement still use Neovim's source columns there.
+local function draw_wrap(wrap, active)
+  local row = wrap.row
+  wrap.used, wrap.active = 0, active
+  if not active then
+    View.mark(wrap, row, 0, { virt_lines = wrap.lines })
+    for _, mark in ipairs(wrap.inline) do View.mark(wrap, row, mark.col, mark.opts) end
+  else
+    local above, below = { wrap.first }, {}
+    for i = 1, active.index - 1 do above[#above + 1] = wrap.lines[i] end
+    for i = active.index + 1, #wrap.lines do below[#below + 1] = wrap.lines[i] end
+    View.mark(wrap, row, 0, {
+      end_col = wrap.length, conceal = '', priority = 212,
+      virt_text = { { (' '):rep(active.x) } }, virt_text_pos = 'inline',
+      virt_lines = above, virt_lines_above = true,
+    })
+    View.mark(wrap, row, 0, {
+      virt_text = wrap.lines[active.index], virt_text_win_col = 0, priority = 210, virt_lines = below,
+    })
+  end
+  finish_marks(wrap)
+  wrap.changed = false
+end
+
+function View:finish()
+  finish_marks(self)
+  local line, col = unpack(api.nvim_win_get_cursor(self.win))
+  for row, wrap in pairs(self.wraps) do
+    local old = self.old_wraps[row]
+    self.old_wraps[row] = nil
+    wrap.row, wrap.buf, wrap.ns, wrap.changed = row, self.buf, self.ns, self.changed
+    wrap.marks = old and old.marks or {}
+    local active = row == line - 1 and wrap.positions[col] or nil
+    if active then self.projected = wrap end
+    draw_wrap(wrap, active)
+  end
+  for _, old in pairs(self.old_wraps) do
+    old.used = 0
+    finish_marks(old)
+  end
+  self.old_wraps = nil
+end
+
+-- Moving inside a table only changes which slices surround the cursor.
+-- Reuse the measured cells without parsing or laying out the document.
+function View:move_cursor()
+  if not next(self.wraps) then return end
+  local line, col = unpack(api.nvim_win_get_cursor(self.win))
+  local wrap, old = self.wraps[line - 1], self.projected
+  local active = wrap and wrap.positions[col]
+  if active == (old and old.active) then return end
+  local pos = vim.fn.winsaveview()
+  local previous = old and old.active.index or 0
+  if old and (old ~= wrap or not active) then draw_wrap(old) end
+  if active then draw_wrap(wrap, active) end
+  self.projected = active and wrap or nil
+  -- When the first visible row is a continuation, topfill counts the
+  -- virtual lines above topline. Keep that row stable as the anchor moves.
+  if pos.topline == line then
+    local current = active and active.index or 0
+    pos.topfill = math.max(0, math.min(self.height - 1, pos.topfill + current - (old == wrap and previous or 0)))
+  elseif active and pos.topline == line + 1 then
+    pos.topline, pos.topfill = line, math.max(0, pos.topfill - 1)
+  elseif old and pos.topline == old.row + 1 and line == pos.topline + 1 and previous > pos.topfill then
+    pos.topline, pos.topfill = line, math.min(self.height - 1, pos.topfill + 1)
+  end
+  vim.fn.winrestview(pos)
+  return old ~= self.projected and (old and old.has_media or active and wrap.has_media)
+end
+
+-- Use the nearest real character in the next displayed row. A <Cmd>
+-- mapping runs after expression evaluation, when cursor changes persist.
+function View:table_key(down, screen)
+  if not next(self.wraps) or vim.wo.diff then return end
+  local pos = vim.fn.winsaveview()
+  local row = pos.lnum - 1
+  local wrap = self.wraps[row]
+  local active = wrap and wrap.positions[pos.col]
+  local step = down and 1 or -1
+  local index = (active and active.index or 0) + step
+  if not wrap or not wrap[index] then
+    local target = self.wraps[row + step]
+    if not target or vim.fn.foldclosed(pos.lnum) >= 0 or vim.fn.foldclosed(pos.lnum + step) >= 0 then return end
+    if screen and not wrap and vim.wo.wrap then
+      -- gj/gk must finish ordinary wrapped text before entering a table.
+      local col = vim.fn.virtcol('.')
+      local height = api.nvim_win_text_height(self.win, {
+        start_row = row, end_row = row, start_vcol = down and col - 1 or 0, end_vcol = not down and col or nil,
+      })
+      if height.all > 1 then return end
+    end
+    row, wrap, index = row + step, target, down and 0 or #target
+  elseif vim.fn.foldclosed(pos.lnum) >= 0 then
+    return
+  end
+  local goal = pos.curswant
+  -- virtcol includes hidden markup. Start from the displayed cell and
+  -- retain that goal through shorter continuation lines.
+  if not active and goal == vim.fn.virtcol('.') - 1 then
+    goal = math.max(0, vim.fn.wincol() - 1 - self.textoff)
+  end
+  local col, distance
+  for x, byte in pairs(wrap[index]) do
+    local delta = math.abs(x - goal)
+    if not distance or delta < distance or delta == distance and byte < col then
+      col, distance = byte, delta
+    end
+  end
+  if not col then return end
+  return ("<Cmd>call winrestview({'lnum':%d,'col':%d,'curswant':%d})<CR>"):format(row + 1, col, goal)
+end
+
 -- Nagi puts virtual rows below their source line. Only scroll while the
 -- next buffer line in the requested direction is still outside this split.
 function View:scroll_key(down)
@@ -71,7 +191,7 @@ function View:scroll_key(down)
   if vim.wo.diff or vim.fn.foldclosed(line) >= 0 then return end
 
   local anchor = down and line - 1 or line - 2
-  if anchor < 0 then return end
+  if anchor < 0 or self.wraps[anchor] then return end
   local function has_rows(ns)
     return #api.nvim_buf_get_extmarks(self.buf, ns, { anchor, 0 }, { anchor, -1 },
       { type = 'virt_lines', limit = 1 }) > 0
@@ -83,7 +203,7 @@ function View:scroll_key(down)
     local remaining = api.nvim_win_text_height(self.win, { start_row = anchor, start_vcol = 0 })
     if remaining.all <= self.height - vim.fn.winline() + 1 then return end
   end
-  local amount = tonumber(vim.opt.mousescroll:get().ver) or 3
+  local amount = tonumber(vim.o.mousescroll:match('ver:(%d+)')) or 3
   if amount > 0 then return amount .. (down and '<C-e>' or '<C-y>') end
 end
 
@@ -91,6 +211,7 @@ local function clear_marks(self)
   api.nvim_buf_clear_namespace(self.buf, self.ns, 0, -1)
   api.nvim_buf_clear_namespace(self.buf, self.media, 0, -1)
   self.marks, self.displayed, self.needs_layout = {}, false, true
+  self.wraps, self.projected = {}, nil
 end
 
 function View:clear()
@@ -120,7 +241,7 @@ function View.new(buf, win, split)
 end
 
 -- Keep a margin around the viewport so small scrolls can reuse the same marks.
-function View:prepare(win, metrics, count, refresh, changed)
+function View:prepare(win, metrics, count, refresh, changed, editing)
   self.tab, self.last_used = api.nvim_get_current_tabpage(), vim.uv.hrtime()
   local info = vim.fn.getwininfo(win)[1]
   local width = math.max(1, info.width - info.textoff)
@@ -129,18 +250,22 @@ function View:prepare(win, metrics, count, refresh, changed)
   local points = metrics.points * scale
   local top = info.topline - 1
   local bottom = math.min(count, math.max(info.botline, top + info.height))
-  if not refresh and not self.needs_layout and width == self.width and info.height == self.height
+  if not refresh and not self.needs_layout and self.editing == editing
+    and width == self.width and info.height == self.height
     and cw == self.cell_width and ch == self.cell_height and points == self.points
     and top >= self.first and bottom <= self.stop then
     return false
   end
   local margin = math.max(16, info.height)
   self.needs_layout = false
+  self.editing = editing
   self.height, self.cell_width, self.cell_height = info.height, cw, ch
+  self.textoff = info.textoff
   self.points = points
   self.width, self.changed, self.used = width, changed, 0
   self.first, self.stop = math.max(0, top - margin), math.min(count, bottom + margin)
-  self.indents = {}
+  self.indents, self.projected = {}, nil
+  self.old_wraps, self.wraps = self.wraps or {}, {}
   return true
 end
 

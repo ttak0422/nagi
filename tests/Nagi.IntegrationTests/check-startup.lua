@@ -399,7 +399,7 @@ local function check_preview()
     local labels = {}
     local ns = api.nvim_get_namespaces()['nagi.markdown']
     for _, mark in ipairs(api.nvim_buf_get_extmarks(restricted, ns, { 0, 0 }, { 0, -1 }, { details = true })) do
-      labels[mark[4].hl_group] = true
+      if mark[4].hl_group then labels[mark[4].hl_group] = true end
     end
     assert(labels.NagiStrong and labels.NagiEmphasis, 'Missing preview typography')
     assert(ts.get_parser(restricted) == host and not host:children().markdown_inline)
@@ -408,11 +408,13 @@ local function check_preview()
   end
 end
 
--- The packaged test enables optimize_scroll without enabling auto.
+-- Only the user's expression mappings opt into preview navigation.
 local function check_scroll()
   local api, fn = vim.api, vim.fn
   local function key(keys)
     api.nvim_feedkeys(keys, 'mx', false)
+    -- feedkeys runs synchronously inside this startup callback.
+    api.nvim_exec_autocmds('CursorMoved', { buffer = 0 })
     vim.cmd.redraw()
   end
   local function place(row, top)
@@ -424,19 +426,42 @@ local function check_scroll()
   vim.wo.scrolloff = 0
   local lines = vim.tbl_map(tostring, fn.range(1, 40))
   lines[5] = ('x'):rep(api.nvim_win_get_width(0) + 10)
-  lines[15], lines[16], lines[17] = '', '| A | B |', '| --- | --- |'
-  lines[18], lines[19], lines[20] = '| 1 | a<br>b<br>c<br>d<br>e<br>f<br>g |', '| 2 | h |', ''
+  lines[21], lines[22], lines[23] = '', '| A | B |', '| --- | --- |'
+  lines[24] = '| 1 | ' .. ('日'):rep(api.nvim_win_get_width(0)) .. ' |'
+  lines[25] = '| 2 | ' .. table.concat(fn.range(1, 15), '<br>') .. ' |'
+  lines[26], lines[27], lines[28] = '| 3 | next |', '| abcd<br>efgh | x |', '# ' .. lines[5]
   api.nvim_buf_set_lines(0, 0, -1, false, lines)
   vim.bo.filetype = 'markdown'
-  assert(fn.mapcheck('j', 'n') == '' and fn.mapcheck('k', 'n') == '')
+  local motions = { j = 'down', k = 'up', gj = 'down', gk = 'up' }
+  local function unmapped()
+    for lhs in pairs(motions) do
+      assert(fn.mapcheck(lhs, 'n') == '', 'Unexpected mapping for ' .. lhs)
+    end
+  end
+  unmapped()
   vim.cmd.NagiMarkdown()
+  unmapped()
+  local callbacks = {}
+  for lhs, direction in pairs(motions) do
+    callbacks[lhs] = function()
+      return nagi.markdown.scroll_key(direction, #lhs == 2) or lhs
+    end
+    vim.keymap.set('n', lhs, callbacks[lhs], { buffer = 0, expr = true })
+  end
+  -- Image slices have no source characters and retain wheel-step scrolling.
+  local function image()
+    api.nvim_buf_set_extmark(0, api.nvim_get_namespaces()['nagi.preview'], 17, 0, {
+      virt_lines = fn['repeat']({ { { 'slice' } } }, 6),
+    })
+  end
+  image()
   vim.o.mousescroll = 'ver:3,hor:6'
   place(18, 8)
   key('j')
-  assert(fn.line('.') == 18 and fn.line('w0') == 11, 'Expected one wheel step over the table')
+  assert(fn.line('.') == 18 and fn.line('w0') == 11, 'Expected one wheel step over the image')
   key('j')
   key('j')
-  assert(fn.line('.') == 19, 'Did not resume ordinary movement after the table')
+  assert(fn.line('.') == 19, 'Did not resume ordinary movement after the image')
   place(19, 19)
   vim.o.mousescroll = 'ver:2'
   key('k')
@@ -447,6 +472,41 @@ local function check_scroll()
   vim.o.mousescroll = 'ver:0'
   key('j')
   assert(fn.line('.') == 19, 'A disabled wheel blocked normal movement')
+  place(24, 22)
+  local first = fn.winline()
+  key('gj')
+  assert(fn.line('.') == 24 and fn.winline() == first + 1 and fn.col('.') > 7, 'Skipped a soft wrap')
+  local second = fn.col('.')
+  key('j')
+  assert(fn.line('.') == 24 and fn.winline() == first + 2 and fn.col('.') > second)
+  key('gk')
+  assert(fn.line('.') == 24 and fn.col('.') == second, 'Did not return to the same source byte')
+  place(25, 23)
+  for i = 2, 15 do
+    key('j')
+    assert(fn.line('.') == 25 and fn.winline() <= 12 and fn.getline('.'):sub(fn.col('.')):match('^%d+') == tostring(i),
+      'Missing table continuation ' .. i)
+  end
+  key('j')
+  assert(fn.line('.') == 26 and fn.winline() == 12, 'Could not leave the last continuation')
+  key('k')
+  assert(fn.line('.') == 25 and fn.winline() == 11, 'Could not re-enter a tall table from below')
+  place(27, 26)
+  api.nvim_win_set_cursor(0, { 27, 3 })
+  vim.cmd.redraw()
+  local column = fn.wincol()
+  key('j')
+  assert(fn.wincol() == column and fn.getline('.'):sub(fn.col('.'), fn.col('.')) == 'f',
+    'Hidden markup shifted the desired column')
+  key('gk')
+  assert(fn.col('.') == 4 and fn.wincol() == column)
+  api.nvim_win_set_cursor(0, { 28, #lines[28] - 1 })
+  vim.cmd.redraw()
+  assert(not nagi.markdown.scroll_key('up'), 'Default motion skipped ordinary wrapped text')
+  assert(nagi.markdown.scroll_key('up', false), 'Buffer motion missed the preceding table')
+  key('gk')
+  assert(fn.line('.') == 28, 'gk skipped the first screen row after a table')
+  assert(vim.deep_equal(api.nvim_buf_get_lines(0, 0, -1, false), lines), 'Movement modified the document')
   vim.o.mousescroll = 'hor:6'
   place(5, 1)
   key('j')
@@ -456,14 +516,18 @@ local function check_scroll()
   place(32, 21)
   assert(not nagi.markdown.scroll_key('down'), 'Intercepted another plugin’s virtual line')
 
-  local replacement = function() return 'gj' end
-  vim.keymap.set('n', 'j', replacement, { buffer = 0, expr = true })
   vim.cmd.NagiMarkdown()
-  assert(fn.maparg('j', 'n', false, true).callback == replacement and fn.mapcheck('k', 'n') == '')
-  vim.keymap.del('n', 'j', { buffer = 0 })
+  for lhs, callback in pairs(callbacks) do
+    assert(fn.maparg(lhs, 'n', false, true).callback == callback, 'Preview changed user mapping for ' .. lhs)
+    vim.keymap.del('n', lhs, { buffer = 0 })
+  end
+  unmapped()
   vim.keymap.set('n', 'j', 'gj')
   vim.keymap.set('n', 'k', 'gk')
   vim.cmd.NagiMarkdown()
+  assert(fn.mapcheck('gj', 'n') == '' and fn.mapcheck('gk', 'n') == '')
+  assert(fn.maparg('j', 'n', false, true).buffer == 0 and fn.maparg('k', 'n', false, true).buffer == 0)
+  image()
   place(5, 1)
   key('j')
   assert(fn.line('.') == 5 and fn.col('.') > 1, 'Nagi masked a user mapping')
@@ -591,6 +655,13 @@ local function check_diagram_size()
     next_row = next_row + count
   end
   assert(next_row == diagram.rows)
+  -- The last slice is above the tail. The API works without owning any keys.
+  assert(vim.fn.mapcheck('j', 'n') == '' and vim.fn.mapcheck('k', 'n') == '')
+  local pos = vim.fn.winsaveview()
+  vim.fn.winrestview({ lnum = #lines, topline = #lines, topfill = 0 })
+  vim.cmd.redraw()
+  assert(md.scroll_key('up') == '3<C-y>', 'Could not scroll back into the Mermaid diagram')
+  vim.fn.winrestview(pos)
   -- Publish the new split to the GUI before requesting its grid resize.
   vim.cmd.redraw()
   local columns = diagram.view.width

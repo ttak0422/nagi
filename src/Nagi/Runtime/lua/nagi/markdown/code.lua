@@ -11,6 +11,7 @@ local defaults = {
   },
 }
 local palettes = defaults
+local editing_row
 
 local function colors()
   local p = palettes[vim.o.background]
@@ -53,8 +54,7 @@ local function block(win, buf, row, ending, first, stop, width)
   local title = spec:match('^[^:%s]*:%s*(.+)$')
   local language = info:match('^%S+')
   if language == 'mermaid' or language == 'math' then return end
-  local editing = win == api.nvim_get_current_win() and api.nvim_get_mode().mode:match('^[iR]')
-    and api.nvim_win_get_cursor(win)[1]-1
+  local editing = editing_row(win)
   if row >= first then fence(buf, row, width, '▄', title, editing == row) end
   if ending < stop then
     fence(buf, ending, width, '▀', nil, editing == ending)
@@ -93,7 +93,8 @@ api.nvim_create_autocmd('ColorScheme', { callback = function() if next(views) th
 api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = function()
   if next(views) then colors() end
 end })
-return function(overrides)
+return function(overrides, editing)
+  editing_row = editing
   if overrides then
     palettes = {}
     for mode, palette in pairs(defaults) do

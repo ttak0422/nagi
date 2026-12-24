@@ -11,7 +11,8 @@ sealed class MarkdownCheck
 
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
-    enum Step { Start, Table, Rehighlight, Multiline, Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
+    enum Step { Start, Table, Rehighlight, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
+        Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
     public string Status => step.ToString();
@@ -25,7 +26,7 @@ sealed class MarkdownCheck
             case Step.Start:
                 step = Step.Table;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| *日* | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] ok','- [ ] todo','','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| *日* | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] **ok**','- [ ] todo','    *  **太字**','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Table when grid[2][0].Text == "│":
@@ -34,8 +35,8 @@ sealed class MarkdownCheck
                         throw new IOException("Table columns do not align");
                 if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[3][0].Text != "─" ||
                     Decoration(7) != 1 || Decoration(8) != 9 || Decoration(10) != 6 || Decoration(11) != 14 ||
-                    grid[13][0].Text != "▎" || grid[13][2].Text != "T" || grid[16][0].Text != "•" ||
-                    grid[16][2].Text != "☑" || grid[17][2].Text != "☐" || grid[19][0].Text != "─" ||
+                    grid[13][0].Text != "▎" || grid[13][2].Text != "T" || Row(16) != "• ☑ ok" ||
+                    grid[17][2].Text != "☐" || Row(18) != "    •  太字" || grid[19][0].Text != "─" ||
                     grid[21][4].Text != "¹")
                     throw new IOException("Incorrect Markdown block decorations");
                 // A host can restart highlighting without inline conceal rules.
@@ -47,10 +48,22 @@ sealed class MarkdownCheck
             case Step.Rehighlight when grid.Y == 4:
                 if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[5][20].Text != "│")
                     throw new IOException("Table exposed formatting after the host replaced the highlighter");
+                if (Row(16) != "• ☑ ok" || Row(18) != "    •  太字" ||
+                    (grid.Colors(grid[18][7].Style, false).flags & 1) == 0)
+                    throw new IOException("List lost its indentation or bold text after the host replaced the highlighter");
                 step = Step.Multiline;
                 rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| Name<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
-                    """);
+                    lua
+                        vim.cmd('NagiMarkdown')
+                        for lhs, direction in pairs({ j = 'down', k = 'up', gj = 'down', gk = 'up' }) do
+                            vim.keymap.set('n', lhs, function()
+                                return nagi.markdown.scroll_key(direction, #lhs == 2) or lhs
+                            end, { buffer = 0, expr = true })
+                        end
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| Name<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'})
+                        vim.api.nvim_win_set_cursor(0,{1,0})
+                        vim.cmd('NagiMarkdown')
+                    """.Replace('\n', ' '));
                 break;
             case Step.Multiline when grid[0][0].Text == "m" && grid[2][0].Text == "│":
                 var borders = Enumerable.Range(0, grid.Width).Where(x => grid[2][x].Text == "│").ToArray();
@@ -63,8 +76,41 @@ sealed class MarkdownCheck
                     (grid.Colors(grid[3][2].Style, false).flags & 1) == 0 ||
                     (grid.Colors(grid[6][2].Style, false).flags & 1) == 0)
                     throw new IOException("Table continuations lost bold text or shifted adjacent lines");
+                step = Step.Down;
+                rpc.Send("nvim_input", "5G0j");
+                break;
+            case Step.Down when grid.Y == 6:
+                if (grid[grid.Y][grid.X].Text != "本" || Row(5).Replace(" ", "") != "│日│<br>│" ||
+                    (grid.Colors(grid[6][grid.X].Style, false).flags & 1) == 0 || Row(9) != "after")
+                    throw new IOException("Moving down changed the table or missed its first continuation");
+                step = Step.Last;
+                rpc.Send("nvim_input", "gj");
+                break;
+            case Step.Last when grid.Y == 7 && grid[grid.Y][grid.X].Text == "語":
+                step = Step.Next;
+                rpc.Send("nvim_input", "j");
+                break;
+            case Step.Next when grid.Y == 8:
+                step = Step.Up;
+                rpc.Send("nvim_input", "gk");
+                break;
+            case Step.Up when grid.Y == 7 && grid[grid.Y][grid.X].Text == "語":
+                step = Step.Previous;
+                rpc.Send("nvim_input", "k");
+                break;
+            case Step.Previous when grid.Y == 6 && grid[grid.Y][grid.X].Text == "本":
+                step = Step.Visual;
+                rpc.Send("nvim_input", "v");
+                break;
+            case Step.Visual when grid.Y == 4 && grid[4][0].Text == "|":
+                if (grid[4][grid.X].Text != "本" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |")
+                    throw new IOException("Visual mode did not select the continuation's source character");
+                step = Step.Restore;
+                rpc.Send("nvim_input", "<Esc>");
+                break;
+            case Step.Restore when grid.Y == 6 && grid[grid.Y][grid.X].Text == "本":
                 step = Step.Edit;
-                rpc.Send("nvim_input", "5GI");
+                rpc.Send("nvim_input", "I");
                 break;
             case Step.Edit when grid[2][0].Text == "|" && grid[4][0].Text == "|":
                 if (Row(2) != "| Name<br>名前 | Value |" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |" || Row(6) != "after")
@@ -77,8 +123,15 @@ sealed class MarkdownCheck
                     throw new IOException("Missing table continuations after leaving insert mode");
                 step = Step.Media;
                 rpc.Send("nvim_command", """
-                    lua vim.cmd('NagiMarkdown'); vim.api.nvim_buf_set_lines(0,0,-1,false,{'日 $x^2$.','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
-                    """);
+                    lua
+                        vim.cmd('NagiMarkdown')
+                        for _, lhs in ipairs({ 'j', 'k', 'gj', 'gk' }) do
+                            vim.keymap.del('n', lhs, { buffer = 0 })
+                        end
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'日 $x^2$.','$x^2$','','$$y^2$$','','![test]('..vim.env.HOME..'/sample.svg)'})
+                        vim.api.nvim_win_set_cursor(0,{1,0})
+                        vim.cmd('NagiMarkdown')
+                    """.Replace('\n', ' '));
                 break;
             case Step.Media when Decoration(0, 3) == 16 && Decoration(1) == 16 && Decoration(3) == 16 &&
                                  (Decoration(5) == 16 || Decoration(6) == 16):

@@ -1,5 +1,5 @@
 local api = vim.api
-local M = {}
+local M = { can_reveal = vim.fn.has('nvim-0.13') == 1 }
 
 function M.register(buffers)
   -- Scope the extra injection patterns to buffers with preview enabled.
@@ -87,6 +87,16 @@ function M.attach(buf, state)
   local queries = {
     markdown = table.concat(parts, '\n'),
   }
+  if not M.can_reveal then
+    -- Before Neovim 0.13 an extmark cannot undo Tree-sitter conceal.
+    -- Let the per-window layout apply the inline query's conceal ranges.
+    local inline = {}
+    for _, path in ipairs(vim.treesitter.query.get_files('markdown_inline', 'highlights')) do
+      local text = table.concat(vim.fn.readfile(path), '\n')
+      inline[#inline + 1] = text:gsub('%(#set!%s+conceal%s+', '(#set! nagi_conceal ')
+    end
+    queries.markdown_inline = table.concat(inline, '\n')
+  end
   state.highlighted = vim.treesitter.highlighter.active[buf] ~= nil
   vim.treesitter.stop(buf)
   state.highlighter = vim.treesitter.highlighter.new(state.parser, { queries = queries })

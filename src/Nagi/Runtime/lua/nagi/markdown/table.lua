@@ -44,16 +44,28 @@ end
 
 -- All cells share one stack of virtual lines so text and images start together.
 local function continuation(view, data, sizes, alignment, height)
-  local lines = {}
-  for index = 1, height - 1 do
+  local lines, wrap = {}, { positions = {} }
+  local text_rows = 0
+  for _, cell in ipairs(data.cells) do
+    if cell.lines then text_rows = math.max(text_rows, #cell.lines) end
+  end
+  for index = text_rows > 0 and 0 or 1, height - 1 do
     local chunks = { { '│', 'WinSeparator' } }
+    local x = 1
+    if index <= text_rows then wrap[index] = {} end
     for i, cell in ipairs(data.cells) do
       local gap = sizes[i]
       local line = cell.lines and cell.lines[index]
+      if index == 0 and not cell.rows then line = Cell.first(data, cell) end
       if line then
-        local left = align(gap - line.ink, alignment[i])
+        local left = index == 0 and cell.left or align(gap - line.ink, alignment[i])
         chunks[#chunks + 1] = { (' '):rep(left), 'Normal' }
         vim.list_extend(chunks, line.chunks)
+        for offset, col in pairs(line.bytes) do
+          local screen = x + left + offset
+          wrap[index][screen] = col
+          if index > 0 then wrap.positions[col] = { index = index, x = screen } end
+        end
         gap = gap - left - line.ink
       elseif cell.rows and index < cell.rows then
         chunks[#chunks + 1] = { (' '):rep(cell.left), 'Normal' }
@@ -61,10 +73,20 @@ local function continuation(view, data, sizes, alignment, height)
         gap = gap - cell.left - cell.ink
       end
       chunks[#chunks + 1] = { (' '):rep(gap) .. '│', 'WinSeparator' }
+      x = x + sizes[i] + 1
     end
     lines[index] = chunks
   end
-  view:decorate(data.row, 0, { virt_lines = lines })
+  if text_rows == 0 then
+    view:decorate(data.row, 0, { virt_lines = lines })
+  else
+    wrap.first, lines[0] = lines[0], nil
+    wrap.lines, wrap.length, wrap.inline = lines, #data.line, {}
+    for _, span in pairs(data.spans) do
+      if span.media and not span.moved then wrap.has_media = true end
+    end
+    view.wraps[data.row] = wrap
+  end
 end
 
 local function draw(view, data, sizes, alignment, compact)
