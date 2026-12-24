@@ -56,7 +56,7 @@ static unsafe partial class Program
     }
 
     static readonly string[] Buttons = ["left", "right", "middle", "x1", "x2", "wheel", "move"];
-    static readonly string[] Actions = ["press", "drag", "release", "up", "down", "left", "right", "", "double"];
+    static readonly string[] Actions = ["press", "drag", "release", "up", "down", "left", "right", ""];
     static readonly string[] Modifiers = Enumerable.Range(0, 16).Select(mask =>
         string.Concat("SCAD".Where((_, bit) => (mask & (1 << bit)) != 0))).ToArray();
 

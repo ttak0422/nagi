@@ -8,7 +8,7 @@
 static void (*input)(const char *, int, int);
 typedef void (*MouseInput)(int, int, int, double, double);
 static MouseInput mouseInput;
-enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move, DoublePress };
+enum { Press, Drag, Release, WheelUp, WheelDown, WheelLeft, WheelRight, Move };
 enum { WheelButton = 5, MoveButton = 6 };
 
 static int modifiers(NSEvent *event) {
@@ -129,7 +129,6 @@ static void resizeGrid(void) {
     if (action == Press) {
         if (![self insideGrid:p]) return;
         pressed |= bit;
-        if (button == 0 && event.clickCount == 2 && !modifiers(event)) action = DoublePress;
     } else {
         if (!(pressed & bit)) return;
         if (action == Release) pressed &= ~bit;

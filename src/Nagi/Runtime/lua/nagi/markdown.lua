@@ -54,17 +54,29 @@ function nagi.markdown.media_at_cursor()
   return item and (item.kind == 'inline' and 'math' or item.kind)
 end
 
----Open the current preview in a separate overlay.
+---Open the preview under the cursor, or under the pointer from a mouse mapping.
+---@param target? 'mouse'
 ---@return boolean requested
-function nagi.markdown.open_overlay()
+function nagi.markdown.open_overlay(target)
+  if target == 'mouse' then
+    local pos = vim.fn.getmousepos()
+    if pos.winid == 0 or not current_view(pos.winid) then return false end
+    -- Virtual rows and inline previews need the rendered cell, not the buffer position.
+    return vim.rpcrequest(1, 'nagi_preview_zoom_at', pos.winid, pos.winrow - 1, pos.wincol - 1)
+  end
+  assert(target == nil, 'expected mouse or no argument')
   local item = current_media(0)
   if not item then return false end
   vim.rpcnotify(1, 'nagi_preview_zoom', item.id)
   return true
 end
 
-api.nvim_create_user_command('NagiMarkdownOverlay', nagi.markdown.open_overlay,
-  { desc = 'Inspect the Markdown preview in an overlay' })
+api.nvim_create_user_command('NagiMarkdownOverlay', function(opts)
+  nagi.markdown.open_overlay(opts.fargs[1])
+end, {
+  nargs = '?', complete = function() return { 'mouse' } end,
+  desc = 'Inspect the Markdown preview under the cursor or mouse pointer',
+})
 
 -- Initial native grid before the first frame reports the applied font.
 local metrics = { width = 10, height = 21, points = 16 }

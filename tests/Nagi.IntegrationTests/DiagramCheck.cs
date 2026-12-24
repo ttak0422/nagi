@@ -13,6 +13,15 @@ sealed class DiagramCheck(bool customTheme)
     [DllImport("TextureProbe")] static extern int checkPreviewZoom(int token, int exercise);
     [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
 
+    static void Click(double col, double row, bool twice = false)
+    {
+        pointerEvent(0, col, row);
+        pointerEvent(2, col, row);
+        if (!twice) return;
+        pointerEvent(4, col, row);
+        pointerEvent(2, col, row);
+    }
+
     // The first node has a pale explicit fill and inherits the label color.
     static bool HasFill(int rgb)
     {
@@ -29,7 +38,11 @@ sealed class DiagramCheck(bool customTheme)
         if (!HasFill(expected)) throw new IOException($"Missing diagram node fill #{expected:x6}");
     }
 
-    enum Step { Start, Preview, Larger, Smaller, Reset, Zoom, Recolor, PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore }
+    enum Step
+    {
+        Start, Preview, Larger, Smaller, Reset, Zoom, Unmapped, MapClick, TextClick, SingleClick, Recolor, DoubleClick,
+        PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore
+    }
     Step step;
     ulong original;
     int token, originalWidth;
@@ -123,6 +136,8 @@ sealed class DiagramCheck(bool customTheme)
                 step = Step.Zoom;
                 rpc.Send("nvim_command", """
                     lua
+                    vim.o.mouse = 'a'
+                    assert(vim.fn.maparg('<LeftMouse>', 'n') == '' and vim.fn.maparg('<2-LeftMouse>', 'n') == '')
                     assert(nagi.markdown.open_overlay())
                     vim.cmd.NagiMarkdownOverlay()
                     -- WebKit's sharper image arrives independently of grid updates.
@@ -137,12 +152,39 @@ sealed class DiagramCheck(bool customTheme)
                 if (state != 2) break;
                 if (currentToken != token || headingRowHash(currentTexture(), 2) != original)
                     throw new IOException("Zoom changed the inline diagram");
-                pointerEvent(4, 3, 2.5);
-                pointerEvent(2, 3, 2.5);
+                step = Step.Unmapped;
+                rpc.Send("nvim_command", "call timer_stop(g:zoom_timer)");
+                Click(3, 2.5, twice: true);
+                break;
+            case Step.Unmapped when grid.Y == 2 && grid.X == 8: // Neovim selected "flowchart".
+                if (checkPreviewZoom(token, 0) != 0)
+                    throw new IOException("Unmapped double click opened the diagram");
+                step = Step.MapClick;
+                rpc.Send("nvim_input", "<Esc>");
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.keymap.set('n', '<LeftMouse>', function()
+                      return nagi.markdown.open_overlay('mouse') and '' or '<LeftMouse>'
+                    end, { buffer = true, expr = true })
+                    vim.api.nvim_win_set_cursor(0, {4, 0})
+                    """);
+                break;
+            case Step.MapClick when grid.Y == 3 && grid.X == 0:
+                // The cursor is on the diagram, but the click is on ordinary text.
+                step = Step.TextClick;
+                Click(0.5, 0.5);
+                break;
+            case Step.TextClick when grid.Y == 0 && grid.X == 0:
+                if (checkPreviewZoom(token, 0) != 0)
+                    throw new IOException("Clicking text opened the diagram under the cursor");
+                step = Step.SingleClick;
+                Click(4, 2.5);
+                rpc.Send("nvim_input", "l"); // Force a redraw after the mapping without leaving the text.
+                break;
+            case Step.SingleClick when grid.Y == 0 && grid.X == 1:
                 if (checkPreviewZoom(token, 0) != 1)
-                    throw new IOException("Double click did not reopen the diagram");
+                    throw new IOException("Mapped click did not open the clicked diagram");
                 step = Step.Recolor;
-                rpc.Send("nvim_command", "call timer_stop(g:zoom_timer) | normal! gg");
                 rpc.Send("nvim_command", "highlight Normal guibg=#192a3b | doautocmd ColorScheme");
                 break;
             case Step.Recolor when preview && token != currentToken && grid.Background == 0x192a3b:
@@ -150,8 +192,25 @@ sealed class DiagramCheck(bool customTheme)
                 if (cellPixel(currentTexture(), 0, 3) != 0x192a3b || !HasFill(0xe3f2fd))
                     throw new IOException("Diagram did not follow a same-mode color scheme change");
                 token = currentToken;
+                step = Step.DoubleClick;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.keymap.set('n', '<LeftMouse>', '<Nop>', { buffer = true })
+                    vim.keymap.set('n', '<2-LeftMouse>', '<Cmd>NagiMarkdownOverlay mouse<CR>', { buffer = true })
+                    """);
+                Click(5, 2.5, twice: true);
+                rpc.Send("nvim_input", "h");
+                break;
+            case Step.DoubleClick when grid.Y == 0 && grid.X == 0:
+                if (checkPreviewZoom(token, 0) != 1)
+                    throw new IOException("Mapped double click did not open the clicked diagram");
                 step = Step.PaleLight;
-                rpc.Send("nvim_command", "set background=light");
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.keymap.del('n', '<LeftMouse>', { buffer = true })
+                    vim.keymap.del('n', '<2-LeftMouse>', { buffer = true })
+                    vim.cmd('set mouse& background=light')
+                    """);
                 break;
             case Step.PaleLight when preview && token != currentToken:
                 CheckSurface(dark: false);

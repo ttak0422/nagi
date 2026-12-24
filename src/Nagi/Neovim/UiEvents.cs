@@ -8,13 +8,30 @@ namespace Nagi.Neovim;
 // methods and unused arguments can be ignored without consuming the next event.
 sealed partial class UiEvents(Grid grid, bool remoteImages)
 {
-    // null denotes an unsupported request, false a rejected URL.
+    // null denotes an unsupported request, false a rejected action.
     public bool? Request(ref MessagePackReader r)
     {
-        if (r.ReadString() != "nagi_web_open" || r.NextMessagePackType != MessagePackType.Array ||
-            r.ReadArrayHeader() != 2 || r.NextMessagePackType != MessagePackType.Integer) return null;
-        int buffer = r.ReadInt32();
-        return r.NextMessagePackType == MessagePackType.String && grid.Web.TryOpen(buffer, r.ReadString()!);
+        string? method = r.ReadString();
+        if (r.NextMessagePackType != MessagePackType.Array) return null;
+        int count = r.ReadArrayHeader();
+        if (count == 0 || r.NextMessagePackType != MessagePackType.Integer) return null;
+        if (method == "nagi_web_open" && count == 2)
+        {
+            int buffer = r.ReadInt32();
+            return r.NextMessagePackType == MessagePackType.String && grid.Web.TryOpen(buffer, r.ReadString()!);
+        }
+        if (method == "nagi_preview_zoom_at" && count == 3)
+        {
+            int window = r.ReadInt32();
+            if (window <= 0 || r.NextMessagePackType != MessagePackType.Integer) return false;
+            int row = r.ReadInt32();
+            if (r.NextMessagePackType != MessagePackType.Integer) return false;
+            int token = grid.Mouse.PreviewAt(window, row, r.ReadInt32());
+            if (token == 0) return false;
+            ZoomPreview(token);
+            return true;
+        }
+        return null;
     }
 
     public void Notify(ref MessagePackReader r)
@@ -80,7 +97,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
     [LibraryImport("MacView")]
     private static partial void releasePreview(int token);
     [LibraryImport("MacView", EntryPoint = "zoomPreview")]
-    internal static partial void ZoomPreview(int token);
+    private static partial void ZoomPreview(int token);
     [LibraryImport("MacView")]
     private static partial int setPreviewWidth(int token, double width);
 

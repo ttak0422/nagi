@@ -29,7 +29,7 @@ public class MouseTests
     public async Task PreviewSlicesFollowThePresentedGridAndStayDistinctFromTags()
     {
         var layout = new MouseLayout();
-        var split = new WindowGrid(2) { Columns = 30, Rows = 4, Scale = 2 };
+        var split = new WindowGrid(2) { Window = 1001, Columns = 30, Rows = 4, Scale = 2 };
         split.Resize(15, 2);
         var styles = new Dictionary<int, Style>
         {
@@ -54,6 +54,11 @@ public class MouseTests
         await Assert.That(inline.Preview).IsEqualTo(7);
         await Assert.That(svg).IsEqualTo(default(WindowGrid.Hit));
         await Assert.That(tag.Tag).IsEqualTo(5);
+        await Assert.That(layout.PreviewAt(1001, 1, 7)).IsEqualTo(42);
+        await Assert.That(layout.PreviewAt(1001, 1, 8)).IsEqualTo(0);
+        await Assert.That(layout.PreviewAt(1001, 1, 10)).IsEqualTo(7);
+        await Assert.That(layout.PreviewAt(1001, 1, 14)).IsEqualTo(0);
+        await Assert.That(layout.PreviewAt(1002, 1, 7)).IsEqualTo(0);
 
         split.Scroll(0, 2, 0, 15, 1);
         split.UpdateHits(styles);
@@ -64,6 +69,8 @@ public class MouseTests
         await Assert.That(previous).IsEqualTo(slice);
         await Assert.That(cleared).IsEqualTo(default(WindowGrid.Hit));
         await Assert.That(shifted.Preview).IsEqualTo(42);
+        await Assert.That(layout.PreviewAt(1001, 1, 7)).IsEqualTo(0);
+        await Assert.That(layout.PreviewAt(1001, 0, 7)).IsEqualTo(42);
     }
 
     static void WriteLine(WindowGrid split, Dictionary<int, Style> styles, int row, params (string Text, int Style)[] runs)
