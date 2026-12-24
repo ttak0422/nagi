@@ -15,11 +15,16 @@ int hasInk(id<MTLTexture> texture) {
     return 0;
 }
 
-int cellPixel(id<MTLTexture> texture, int x, int y) {
+// Device-pixel offsets from a grid intersection, including just outside a window.
+int edgePixel(id<MTLTexture> texture, int x, int y, int dx, int dy) {
     uint32_t pixel = 0;
     [texture getBytes:&pixel bytesPerRow:4 fromRegion:MTLRegionMake2D(
-        x*probeWidth*Scale+probeWidth*Scale/2, y*probeHeight*Scale+probeHeight*Scale/2, 1, 1) mipmapLevel:0];
+        x*probeWidth*Scale+dx, y*probeHeight*Scale+dy, 1, 1) mipmapLevel:0];
     return pixel & 0xffffff;
+}
+
+int cellPixel(id<MTLTexture> texture, int x, int y) {
+    return edgePixel(texture,x,y,probeWidth*Scale/2,probeHeight*Scale/2);
 }
 
 // Scan through several row boundaries, clear of the image edges and cursor.

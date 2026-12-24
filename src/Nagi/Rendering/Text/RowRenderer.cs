@@ -52,12 +52,26 @@ sealed class RowRenderer
         int count = 0, used = 0;
         DrawCursor cursor = new() { Index = -1 };
         int selected = grid.Cursor.Visible && y == cursorY ? cursorX : -1;
+        var frame = layer?.Frame ?? default;
+        bool shadow = frame.Kind == FrameKind.Shadow;
+        bool edge = y == layer?.Height - 1 || (!shadow && y == 0);
         for (int x = 0; x < line.Length;)
         {
             var cell = line[x];
             ref var dst = ref cells[count++];
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
+            // The native frame replaces only its own glyphs. Keep cell backgrounds,
+            // titles, footers and any box drawing inside the buffer unchanged.
+            if (frame.Kind != FrameKind.Cells && (edge || x == line.Length - 1 || (!shadow && x == 0)) &&
+                (cell.Style == frame.Style || cell.Style == frame.Through))
+            {
+                if (shadow) dst.Background = -1; // Keep the shadow over the grid below.
+                dst.Width = 1;
+                dst.Length = dst.Flags = 0;
+                x++;
+                continue;
+            }
             int decoration = dst.Flags >> 8;
             // Inline code keeps one draw cell per glyph for cursor and wide text.
             if (decoration == 81)

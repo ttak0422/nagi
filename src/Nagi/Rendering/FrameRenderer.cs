@@ -18,8 +18,15 @@ static unsafe class FrameRenderer
     static double baseSize = 16;
     [DllImport("MacView")] static extern void getCellSize(out int width, out int height);
     public static (int Width, int Height, double Points) Metrics { get; private set; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowPaint
+    {
+        public int Width, Height;
+        public FrameKind Kind;
+        public int Foreground, Background, Blend;
+    }
     [DllImport("MacView")] static extern void beginWindow(int left, int top, int columns,
-        double scale, int first, int end, int background);
+        double scale, int first, int end, WindowPaint* paint);
     [DllImport("MacView")] static extern void endWindow();
 
     static void UpdateFont(string value)
@@ -95,12 +102,21 @@ static unsafe class FrameRenderer
                 foreach (var layer in grid.VisibleLayers)
                 {
                     if (!layer.Separate) continue;
-                    int start = Math.Max(first, layer.Top), stop = Math.Min(end, layer.Top + layer.Rows);
+                    int start = Math.Max(first, layer.Top - layer.FrameOutset);
+                    int stop = Math.Min(end, layer.Top + layer.Rows + layer.FrameOutset);
                     if (start >= stop || layer.Columns == 0) continue;
-                    beginWindow(layer.Left, layer.Top, layer.Columns, layer.Scale, start, stop, grid.Background);
+                    var frame = layer.Frame;
+                    WindowPaint paint = new() { Width = layer.Width, Height = layer.Height,
+                        Kind = frame.Kind, Background = grid.Background };
+                    if (frame.Kind != FrameKind.Cells)
+                    {
+                        (paint.Foreground, paint.Background, _) = grid.Colors(frame.Style, false);
+                        if (frame.Kind == FrameKind.Shadow) paint.Blend = grid.Blend(frame.Style);
+                    }
+                    beginWindow(layer.Left, layer.Top, layer.Columns, layer.Scale, start, stop, &paint);
                     try
                     {
-                        int from = (int)Math.Floor((start - layer.Top) / layer.Scale);
+                        int from = Math.Max(0, (int)Math.Floor((start - layer.Top) / layer.Scale));
                         int to = Math.Min(layer.Height, (int)Math.Ceiling((stop - layer.Top) / layer.Scale));
                         for (int y = from; y < to; y++)
                         {

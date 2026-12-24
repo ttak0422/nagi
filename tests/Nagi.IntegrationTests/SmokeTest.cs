@@ -15,12 +15,13 @@ sealed class SmokeTest(string mode)
     readonly InlineCheck inline = new();
     readonly DiagramCheck diagrams = new(customTheme: mode == "none");
     readonly ZoomCheck zoom = new();
+    readonly FloatCheck floats = new();
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, floats {floats.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -66,6 +67,11 @@ sealed class SmokeTest(string mode)
             zoom.Advance(g, rpc);
         }
         else if (frames == -5 && zoom.Advance(g, rpc))
+        {
+            frames = -22;
+            floats.Advance(g, rpc);
+        }
+        else if (frames == -22 && floats.Advance(g, rpc))
         {
             frames = -7;
             rpc.Send("nvim_command", "highlight TestCaret guibg=#28c196 guifg=#000000 | set guicursor=n:block-TestCaret,i:ver25-TestCaret,r:hor30-TestCaret");
@@ -156,6 +162,6 @@ sealed class SmokeTest(string mode)
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, branch symbols, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, float borders, branch symbols, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

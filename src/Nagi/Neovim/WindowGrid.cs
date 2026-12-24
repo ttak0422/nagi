@@ -2,6 +2,10 @@ using MessagePack;
 
 namespace Nagi.Neovim;
 
+// Cells also covers borderless floats and borders drawn by plugins.
+enum FrameKind { Cells, Single, Rounded, Bold, Double, Solid, Shadow }
+readonly record struct FloatFrame(FrameKind Kind, int Style, int Through = -1);
+
 // The outer rectangle uses root cells. Buffer dimensions use this window's cells.
 sealed class WindowGrid(int id)
 {
@@ -11,6 +15,11 @@ sealed class WindowGrid(int id)
     public int Width, Height;
     public double Scale = 1;
     public bool Separate => Floating || Scale != 1;
+    public FloatFrame Frame { get; private set; }
+    // 'shadow' reserves its own column and row. Other frames cast a shadow outside.
+    public int FrameOutset => Frame.Kind is FrameKind.Cells or FrameKind.Shadow ? 0 : 1;
+    enum Margins { Other, Full, RightBottom }
+    Margins margins;
     public (int Width, int Height) Requested;
     Cell[] cells = [];
     public readonly record struct Hit(int Row, int Start, int End, int Tag = 0, int Preview = 0);
@@ -67,6 +76,80 @@ sealed class WindowGrid(int id)
     }
     public Span<Cell> this[int row] => cells.AsSpan(row * Width, Width);
 
+    public void SetMargins(int top, int bottom, int left, int right, bool[] dirty)
+    {
+        // A winbar adds a second row inside the top border.
+        var next = (top, bottom, left, right) switch
+        {
+            (>= 1, 1, 1, 1) => Margins.Full,
+            (0 or 1, 1, 0, 1) => Margins.RightBottom,
+            _ => Margins.Other
+        };
+        if (next == margins) return;
+        margins = next;
+        Damage(dirty);
+    }
+
+    static bool Label(Cell cell, Dictionary<int, Style> styles) =>
+        cell.Style == 0 ? cell.Text != null : styles.TryGetValue(cell.Style, out var s) && s.Float == FloatRole.None;
+
+    FloatFrame ShadowFrame(Dictionary<int, Style> styles)
+    {
+        var bottom = this[Height - 1];
+        var corner = bottom[0];
+        var shadow = bottom[^1];
+        if (corner.Text != " " || shadow.Text != " " || this[0][^1] != corner ||
+            !styles.TryGetValue(corner.Style, out var through) || through.Float != FloatRole.ShadowThrough ||
+            !styles.TryGetValue(shadow.Style, out var shade) || shade.Float != FloatRole.Shadow) return default;
+        for (int y = 1; y < Height - 1; y++)
+            if (this[y][^1] != shadow) return default;
+        for (int x = 1; x < Width - 1; x++)
+            if (bottom[x] != shadow && !Label(bottom[x], styles)) return default;
+        return new(FrameKind.Shadow, shadow.Style, corner.Style);
+    }
+
+    // Resolve the complete perimeter after all grid_line updates in this batch.
+    // Keep partial borders, custom characters and per-side colors as ordinary cells.
+    FloatFrame StandardFrame(Dictionary<int, Style> styles)
+    {
+        if (!Floating || margins == Margins.Other || Width < 2 || Height < 2) return default;
+        if (margins == Margins.RightBottom) return ShadowFrame(styles);
+        if (Width < 3 || Height < 3) return default;
+        var top = this[0];
+        var bottom = this[Height - 1];
+        int id = top[0].Style;
+        if (!styles.TryGetValue(id, out var style) || style.Float != FloatRole.Border) return default;
+        var (kind, right, lowerLeft, lowerRight, horizontal, vertical) = top[0].Text switch
+        {
+            "┌" => (FrameKind.Single,  "┐", "└", "┘", "─", "│"),
+            "╭" => (FrameKind.Rounded, "╮", "╰", "╯", "─", "│"),
+            "┏" => (FrameKind.Bold,    "┓", "┗", "┛", "━", "┃"),
+            "╔" => (FrameKind.Double,  "╗", "╚", "╝", "═", "║"),
+            " " => (FrameKind.Solid,   " ", " ", " ", " ", " "),
+            _ => default
+        };
+        if (kind == FrameKind.Cells || top[^1] != new Cell(right, id) ||
+            bottom[0] != new Cell(lowerLeft, id) || bottom[^1] != new Cell(lowerRight, id)) return default;
+        var side = new Cell(vertical, id);
+        for (int y = 1; y < Height - 1; y++)
+            if (this[y][0] != side || this[y][^1] != side) return default;
+
+        // Title and footer cells have their own highlights, even for a literal '─'.
+        bool Horizontal(Cell cell) => cell.Style == id ? cell.Text == horizontal : Label(cell, styles);
+        for (int x = 1; x < Width - 1; x++)
+            if (!Horizontal(top[x]) || !Horizontal(bottom[x])) return default;
+        return new(kind, id);
+    }
+
+    public void UpdateFrame(Dictionary<int, Style> styles, bool[] dirty)
+    {
+        var frame = StandardFrame(styles);
+        if (frame == Frame) return;
+        Damage(dirty);
+        Frame = frame;
+        Damage(dirty);
+    }
+
     public void Resize(int width, int height)
     {
         if (width == Width && height == Height) return;
@@ -94,8 +177,9 @@ sealed class WindowGrid(int id)
     public void Damage(bool[] dirty, int start = 0, int? end = null)
     {
         if (!Visible) return;
-        int first = Math.Max(0, ScreenRow(start));
-        int last = Math.Min(dirty.Length, Top + (end.HasValue ? (int)Math.Ceiling(end.Value * Scale) : Rows));
+        int outset = end.HasValue ? 0 : FrameOutset;
+        int first = Math.Max(0, ScreenRow(start) - outset);
+        int last = Math.Min(dirty.Length, Top + (end.HasValue ? (int)Math.Ceiling(end.Value * Scale) : Rows + outset));
         if (last > first) dirty.AsSpan(first, last - first).Fill(true);
     }
 

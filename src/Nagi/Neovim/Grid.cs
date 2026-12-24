@@ -4,8 +4,9 @@ using Nagi.Kitty;
 namespace Nagi.Neovim;
 
 readonly record struct Cell(string? Text, int Style);
+enum FloatRole { None, Border, Shadow, ShadowThrough }
 readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline,
-    bool Strikethrough = false, int Decoration = 0, int Selection = -1);
+    bool Strikethrough = false, int Decoration = 0, int Selection = -1, FloatRole Float = FloatRole.None, int Blend = 0);
 
 sealed partial class Grid(Action<Grid> present)
 {
@@ -31,6 +32,8 @@ sealed partial class Grid(Action<Grid> present)
 
     public int HeadingSelection(int id, int level) =>
         styles.TryGetValue(id, out var s) && s.Decoration == level ? s.Selection : -1;
+
+    public int Blend(int id) => styles.TryGetValue(id, out var s) ? s.Blend : 0;
 
     public (int fg, int bg, int flags) Colors(int id, bool cursor)
     {
@@ -166,6 +169,12 @@ sealed partial class Grid(Action<Grid> present)
                         Position(ref r, true);
                         n -= 11;
                         break;
+                    case "win_viewport_margins":
+                        var window = Get(r.ReadInt32());
+                        r.Skip(); // Window handle. Margins can arrive before win_float_pos.
+                        window.SetMargins(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), Dirty);
+                        n -= 6;
+                        break;
                     case "msg_set_pos":
                         MessagePosition(ref r);
                         n -= 6;
@@ -254,17 +263,24 @@ sealed partial class Grid(Action<Grid> present)
         for (int i = count; i > 0; i--)
         {
             int id = -1;
-            bool visual = false, top = false;
+            bool visual = false, top = false, border = false;
+            var role = FloatRole.Border;
             for (int j = r.ReadMapHeader(); j > 0; j--)
             {
                 switch (r.ReadString())
                 {
                     case "id": id = r.ReadInt32(); continue;
-                    case "ui_name": visual = r.ReadString() == "Visual"; continue;
+                    case "ui_name":
+                        var ui = r.ReadString();
+                        visual = ui == "Visual";
+                        border = ui == "FloatBorder";
+                        continue;
                     case "hi_name": break;
                     default: r.Skip(); continue;
                 }
                 var name = r.ReadString().AsSpan();
+                if (name.SequenceEqual("FloatShadow")) role = FloatRole.Shadow;
+                if (name.SequenceEqual("FloatShadowThrough")) role = FloatRole.ShadowThrough;
                 if (name.StartsWith("NagiSvg") && int.TryParse(name[7..], out int slot) && slot is >= 1 and <= 64)
                     heading = 16 + slot;
                 if (name.StartsWith("NagiTag") && int.TryParse(name[7..], out int key) && key is >= 128 and < 0x800000)
@@ -278,6 +294,7 @@ sealed partial class Grid(Action<Grid> present)
                 if (prefix.SequenceEqual("NagiHeadingTop")) { heading = level; top = true; }
                 if (prefix.SequenceEqual("NagiHeadingBottom")) heading = 8 + level;
             }
+            if (border) style = style with { Float = role };
             // A combined overlay includes the source line's background. Keep
             // the title's own colors and paint Visual at the scaled offsets.
             if (count == 1) continue;
@@ -290,7 +307,7 @@ sealed partial class Grid(Action<Grid> present)
 
     static Style ReadStyle(ref MessagePackReader r)
     {
-        int fg = -1, bg = -1;
+        int fg = -1, bg = -1, blend = 0;
         bool reverse = false, bold = false, italic = false, underline = false, strike = false;
         for (int i = r.ReadMapHeader(); i > 0; i--)
         {
@@ -298,6 +315,7 @@ sealed partial class Grid(Action<Grid> present)
             {
                 case "foreground": fg = r.ReadInt32(); break;
                 case "background": bg = r.ReadInt32(); break;
+                case "blend": blend = r.ReadInt32(); break;
                 case "reverse": reverse = r.ReadBoolean(); break;
                 case "bold": bold = r.ReadBoolean(); break;
                 case "italic": italic = r.ReadBoolean(); break;
@@ -306,6 +324,6 @@ sealed partial class Grid(Action<Grid> present)
                 default: r.Skip(); break;
             }
         }
-        return new(fg, bg, reverse, bold, italic, underline, strike);
+        return new(fg, bg, reverse, bold, italic, underline, strike, Blend: blend);
     }
 }

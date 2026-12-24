@@ -165,6 +165,7 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
     for (int i=0, x=0; i<count;) {
         int bg = cells[i].bg, start = x;
         do { x += cells[i++].width; } while (i<count && cells[i].bg == bg);
+        if (bg < 0) continue; // Transparent cells in a shadow margin.
         color(canvas, bg);
         CGContextFillRect(canvas,CGRectMake(start*CellW,band.origin.y,(x-start)*CellW,band.size.height));
     }
@@ -238,18 +239,95 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
     return delay;
 }
 
+static const CGFloat shadowExtent = 10;
+
+// Layout and values match FrameRenderer.WindowPaint and FrameKind.
+typedef struct { int width, height, kind, fg, bg, blend; } WindowPaint;
+enum { Cells, Single, Rounded, Bold, Double, Solid, Shadow };
+
+// Use the same path on every dirty band, including bands that intersect only
+// the shadow. Work in screen points so zoom never changes the stroke width.
+static void beginFloatFrame(CGContextRef ctx, CGRect bounds, const WindowPaint *paint) {
+    CGFloat pixel = 1.0 / Scale;
+    CGFloat radius = paint->kind == Rounded ? MIN(8, MIN(bounds.size.width, bounds.size.height) / 2) : 0;
+    CGFloat inset = pixel;
+    if (paint->kind == Bold) inset = 2*pixel;
+    if (paint->kind == Double) inset = 4*pixel;
+    if (paint->kind == Solid || paint->kind == Shadow) inset = 0;
+    // At extreme zoom-out keep the strokes inside the available border cells.
+    if (inset > MIN(bounds.size.width/paint->width,bounds.size.height/paint->height)) inset = pixel;
+    CGPathRef outer = radius ? CGPathCreateWithRoundedRect(bounds,radius,radius,NULL)
+                             : CGPathCreateWithRect(bounds,NULL);
+    CGContextSaveGState(ctx);
+    BOOL shadowOnly = paint->kind == Shadow;
+    int rgb = shadowOnly ? paint->bg : 0;
+    CGFloat alpha = shadowOnly ? 1 - paint->blend / 100.0 : 0.22;
+    CGColorRef shadow = CGColorCreateSRGB(((rgb>>16)&255)/255.,((rgb>>8)&255)/255.,(rgb&255)/255.,alpha);
+    CGContextSetShadowWithColor(ctx,CGSizeMake(shadowOnly ? 2*Scale : 0,-2*Scale),5*Scale,shadow);
+    CGColorRelease(shadow);
+    color(ctx,inset ? paint->fg : paint->bg);
+    // Quartz blurs the whole clip, even where opaque window content will cover
+    // it. Restrict the shadow to four non-overlapping strips around the rim.
+    CGRect clip = CGContextGetClipBoundingBox(ctx);
+    CGRect remaining = CGRectInset(bounds,-shadowExtent,-shadowExtent);
+    CGFloat rim = shadowExtent + MAX(ceil(radius),MAX(inset,pixel));
+    const CGRectEdge edges[] = { CGRectMinYEdge, CGRectMaxYEdge, CGRectMinXEdge, CGRectMaxXEdge };
+    for (int i=0; i<4; i++) {
+        CGRect strip;
+        CGRectDivide(remaining,&strip,&remaining,rim,edges[i]);
+        if (!CGRectIntersectsRect(strip,clip)) continue;
+        CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx,strip);
+        CGContextAddPath(ctx,outer);
+        CGContextFillPath(ctx);
+        CGContextRestoreGState(ctx);
+    }
+    CGPathRelease(outer);
+    CGContextRestoreGState(ctx);
+
+    if (shadowOnly) return; // The reserved bottom row can also contain a footer.
+    if (paint->kind == Double && inset == 4*pixel) {
+        // Two one-pixel strokes separated by the actual border background.
+        color(ctx,paint->bg);
+        CGContextAddRect(ctx,CGRectInset(bounds,pixel,pixel));
+        CGContextAddRect(ctx,CGRectInset(bounds,3*pixel,3*pixel));
+        CGContextEOFillPath(ctx);
+    }
+    CGRect inside = CGRectInset(bounds,inset,inset);
+    if (radius > inset) {
+        CGPathRef inner = CGPathCreateWithRoundedRect(inside,radius-inset,radius-inset,NULL);
+        CGContextAddPath(ctx,inner);
+        CGContextClip(ctx);
+        CGPathRelease(inner);
+    } else CGContextClipToRect(ctx,inside);
+}
+
 // Transform vector text before rasterization. Keep the global font and window
 // resize increments unchanged. Clip to the dirty band and the split boundary.
 void beginWindow(int left, int top, int columns, double scale,
-                 int first, int end, int background) {
+                 int first, int end, const WindowPaint *paint) {
     Canvas target = currentCanvas();
     CGContextRef ctx = target.context;
     CGContextSaveGState(ctx);
     CGRect clip = CGRectMake(left*CellW, (target.rows-end)*CellH,
                              columns*CellW, (end-first)*CellH);
-    CGContextClipToRect(ctx,clip);
-    color(ctx,background);
-    CGContextFillRect(ctx,clip);
+    if (paint->kind != Cells) {
+        // 'shadow' uses the last column and row for the effect, with no top or left padding.
+        BOOL reserved = paint->kind == Shadow;
+        CGFloat w = round((paint->width-reserved)*CellW*scale*Scale)/Scale;
+        CGFloat h = round((paint->height-reserved)*CellH*scale*Scale)/Scale;
+        if (reserved) {
+            CGFloat width = round(paint->width*CellW*scale*Scale)/Scale;
+            CGFloat height = round(paint->height*CellH*scale*Scale)/Scale;
+            CGRect grid = CGRectMake(left*CellW,(target.rows-top)*CellH-height,width,height);
+            CGContextClipToRect(ctx,CGRectIntersection(clip,grid));
+        } else CGContextClipToRect(ctx,CGRectInset(clip,-shadowExtent,0));
+        beginFloatFrame(ctx,CGRectMake(left*CellW,(target.rows-top)*CellH-h,w,h),paint);
+    } else {
+        CGContextClipToRect(ctx,clip);
+        color(ctx,paint->bg);
+        CGContextFillRect(ctx,clip);
+    }
     CGContextTranslateCTM(ctx,left*CellW,(target.rows-top)*CellH);
     CGContextScaleCTM(ctx,scale,scale);
     CGContextTranslateCTM(ctx,0,-target.rows*CellH);
