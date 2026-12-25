@@ -8,7 +8,13 @@ static unsafe class FrameRenderer
 {
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
     [DllImport("MacView")] static extern int waitForPresentation();
-    [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw);
+    [StructLayout(LayoutKind.Sequential)]
+    struct CursorSmear
+    {
+        public double X, Y, Width;
+        public int TargetX, TargetY, TargetWidth, Shape, Percentage, Background;
+    }
+    [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw, CursorSmear* smear);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
     [DllImport("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
@@ -68,7 +74,19 @@ static unsafe class FrameRenderer
     {
         grid = source;
         failure = null;
-        int submitted = frame(source.Background, &Draw);
+        var motion = source.Motion;
+        CursorSmear smear = default;
+        if (motion.Active)
+        {
+            var style = source.Cursor.Style;
+            smear = new() { X = motion.Tail.X, Y = motion.Tail.Y, Width = motion.Tail.Width,
+                TargetX = motion.Target.X, TargetY = motion.Target.Y, TargetWidth = motion.Target.Width,
+                Shape = (int)style.Shape, Percentage = style.Percentage, Background = source.CursorBackground };
+        }
+        // The base bitmap includes the ordinary cursor and survives a smear
+        // tick unchanged, including the final presentation that clears it.
+        int submitted = frame(source.Background, source.Dirty.Contains(true) ? &Draw : null,
+            motion.Active ? &smear : null);
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         if (submitted == 0 || (waitForCompletion && waitForPresentation() == 0))
             throw new IOException("Metal presentation failed");

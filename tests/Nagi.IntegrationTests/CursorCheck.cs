@@ -1,0 +1,105 @@
+using System.Runtime.InteropServices;
+using Nagi.Configuration;
+using Nagi.Neovim;
+
+namespace Nagi.IntegrationTests;
+
+sealed class CursorCheck
+{
+    [DllImport("MacView")] static extern nint capturePresentation(int enabled);
+    [DllImport("MacView")] static extern nint currentTexture();
+    [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
+    [DllImport("TextureProbe")] static extern int cursorInkMatches(nint image, nint bitmap, int x, int y, int width, int rgb);
+    [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int y);
+
+    const int Color = 0x28c196;
+    enum Step { Start, Ready, Horizontal, Diagonal, Reverse, Disable, Closed }
+    Step step;
+    CursorSettings startup;
+    nint image;
+    bool extended, shortened, diagonal;
+    public string Status => step.ToString();
+
+    void CheckClear()
+    {
+        for (int y = 2; y <= 8; y++)
+            if (headingRowHash(image, y) != headingRowHash(currentTexture(), y))
+                throw new IOException($"Cursor left pixels on row {y} after {step}");
+    }
+
+    public bool Advance(Grid grid, Rpc rpc)
+    {
+        void Lua(string code) => rpc.Send("nvim_command", "lua " + code);
+        bool Filled(int x, int y) => cellPixel(image, x, y) == Color;
+        void CheckInk(int width)
+        {
+            if (cursorInkMatches(image, currentTexture(), grid.X, grid.Y, width, Color) == 0)
+                throw new IOException($"Missing or obscured cursor glyph during {step}");
+        }
+        switch (step)
+        {
+            case Step.Start:
+                startup = grid.CursorSettings;
+                step = Step.Ready;
+                Lua("""
+                    nagi.g.cursor_smear = true
+                    nagi.g.cursor_duration = 0.3
+                    nagi.g.cursor_easing = 'linear'
+                    vim.cmd('tabnew | set showtabline=0 | setlocal bufhidden=wipe nowrap | highlight TestCaret guibg=#28c196 guifg=#000000')
+                    vim.o.guicursor = 'n:block-TestCaret'
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'','','   a           X','','','','','','   日'})
+                    vim.api.nvim_win_set_cursor(0,{3,3})
+                    """.Replace('\n', ' '));
+                break;
+            case Step.Ready when grid.X == 3 && grid.Y == 2 && grid[2][15].Text == "X" && !grid.Motion.Active:
+                if (grid.CursorSettings is not { Smear: true, Duration: 0.3, Easing.Name: "linear" })
+                    throw new IOException($"Wrong live cursor settings: {grid.CursorSettings}");
+                image = capturePresentation(1);
+                if (image == 0) throw new IOException("Could not read back the Metal drawable");
+                step = Step.Horizontal;
+                Lua("vim.api.nvim_win_set_cursor(0,{3,15})");
+                break;
+            case Step.Horizontal when grid.X == 15:
+                CheckInk(1);
+                if (cellPixel(currentTexture(), 9, 2) == Color)
+                    throw new IOException("Cursor motion changed the persistent bitmap");
+                if (grid.Motion.Active)
+                {
+                    extended |= Filled(9, 2) && Filled(13, 2);
+                    shortened |= extended && !Filled(9, 2) && Filled(13, 2);
+                    break;
+                }
+                if (!shortened) throw new IOException("Cursor did not stretch and contract");
+                CheckClear();
+                step = Step.Diagonal;
+                Lua("vim.api.nvim_win_set_cursor(0,{9,3})");
+                break;
+            case Step.Diagonal when grid.Y == 8:
+                CheckInk(2);
+                diagonal |= Filled(9, 5) && !Filled(9, 3) && !Filled(9, 7);
+                if (grid.Motion.Tail.Y < 5) break;
+                if (!diagonal || !grid.Motion.Active) throw new IOException("Missing diagonal cursor smear");
+                step = Step.Reverse;
+                Lua("vim.api.nvim_win_set_cursor(0,{3,15})");
+                break;
+            case Step.Reverse when grid.X == 15:
+                CheckInk(1);
+                if (!grid.Motion.Active || Filled(4, 8) || !Filled(13, 3))
+                    throw new IOException("Cursor did not reverse from the moving tail");
+                step = Step.Disable;
+                Lua("nagi.g.cursor_smear = false");
+                break;
+            case Step.Disable when !grid.CursorSettings.Smear:
+                if (grid.Motion.Active) throw new IOException("Disabled cursor still animating");
+                CheckClear();
+                capturePresentation(0);
+                step = Step.Closed;
+                Lua("nagi.g.cursor_smear = nil; nagi.g.cursor_duration = nil; nagi.g.cursor_easing = nil; vim.cmd('tabclose! | set showtabline& guicursor&')");
+                break;
+            case Step.Closed when grid.X == 0 && grid.Y == 0:
+                if (grid.CursorSettings != startup) throw new IOException("Cursor options did not reset");
+                return true;
+        }
+        return false;
+    }
+}

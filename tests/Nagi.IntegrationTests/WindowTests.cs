@@ -32,6 +32,10 @@ public class WindowTests
             var config = custom.CreateSubdirectory("nagi");
             File.WriteAllText(Path.Combine(fallback.FullName, "config.toml"), """"
                 frame = 'none'
+                [cursor]
+                smear = false
+                duration = 0.18
+                easing = 'linear'
                 [web]
                 persistent = false
                 [pdf]

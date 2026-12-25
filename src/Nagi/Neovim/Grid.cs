@@ -64,6 +64,7 @@ sealed partial class Grid(Action<Grid> present)
     public void SetScroll(ScrollSettings settings)
     {
         if (settings == Scroll) return;
+        if (CursorSettings.Easing == null && settings.Easing != Scroll.Easing) StopSmear();
         Scroll = settings;
         // Finish the old motion on the next presentation. Don't discard
         // uncommitted win_viewport deltas or present a partial redraw here.
@@ -128,7 +129,7 @@ sealed partial class Grid(Action<Grid> present)
             }
         }
         Flush();
-        long dueFrame = Math.Min(nextPreview, nextScroll);
+        long dueFrame = Math.Min(Motion.Next, Math.Min(nextPreview, nextScroll));
         if (dueFrame != long.MaxValue)
         {
             int wait = (int)Math.Max(1, dueFrame - Environment.TickCount64);
@@ -139,16 +140,24 @@ sealed partial class Grid(Action<Grid> present)
 
     void Flush()
     {
-        if (Width == 0 || !Dirty.Contains(true)) return;
+        if (Width == 0) return;
         long now = Environment.TickCount64;
-        foreach (var layer in layers)
+        bool repaint = Dirty.Contains(true);
+        if (repaint)
         {
-            layer.CommitViewport(now, Mouse.Trackpad, Scroll);
-            // Even a single changed row can straddle two rows on screen.
-            if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
+            foreach (var layer in layers)
+            {
+                layer.CommitViewport(now, Mouse.Trackpad, Scroll);
+                // Even a single changed row can straddle two rows on screen.
+                if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
+            }
+            CommitCursor(now);
         }
+        else if (!clearSmear && now < Motion.Next) return;
+        if (now >= Motion.Next) Motion.Advance(now);
         present(this);
-        Array.Clear(Dirty);
+        clearSmear = false;
+        if (repaint) Array.Clear(Dirty);
     }
 
     public void Redraw(ref MessagePackReader r)
@@ -181,6 +190,7 @@ sealed partial class Grid(Action<Grid> present)
                             if (font != GuiFont)
                             {
                                 GuiFont = font;
+                                StopSmear(reset: true);
                                 foreach (var layer in layers) layer.Viewport.Reset();
                                 Array.Fill(Dirty, true);
                             }
@@ -208,6 +218,7 @@ sealed partial class Grid(Action<Grid> present)
                         var viewport = Get(r.ReadInt32());
                         for (int i = 0; i < 5; i++) r.Skip();
                         int lines = r.ReadInt32(), delta = r.ReadInt32();
+                        if (delta != 0) ResetSmear(viewport);
                         if (delta != 0 || viewport.ScrollOffset != 0) viewport.DamageViewport(Dirty);
                         viewport.Viewport.Move(lines, delta);
                         n -= 8;
@@ -215,7 +226,9 @@ sealed partial class Grid(Action<Grid> present)
                     case "win_viewport_margins":
                         var window = Get(r.ReadInt32());
                         r.Skip(); // Window handle. Margins can arrive before win_float_pos.
+                        var margins = window.Viewport.Margins;
                         window.SetMargins(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), Dirty);
+                        if (margins != window.Viewport.Margins) ResetSmear(window);
                         n -= 6;
                         break;
                     case "msg_set_pos":
@@ -250,6 +263,7 @@ sealed partial class Grid(Action<Grid> present)
                         break;
                     case "grid_clear":
                         var cleared = Get(r.ReadInt32());
+                        ResetSmear(cleared);
                         cleared.Clear();
                         cleared.Damage(Dirty);
                         n--;
@@ -260,17 +274,20 @@ sealed partial class Grid(Action<Grid> present)
                         break;
                     case "grid_scroll":
                         var scrolled = Get(r.ReadInt32());
+                        ResetSmear(scrolled);
                         int top = r.ReadInt32(), bottom = r.ReadInt32();
                         scrolled.Scroll(top, bottom, r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                         scrolled.Damage(Dirty, top, bottom);
                         n -= 6;
                         break;
                     case "mode_info_set":
+                        StopSmear(reset: true);
                         Cursor.ReadModes(ref r);
                         RestartCursor();
                         n -= 2;
                         break;
                     case "mode_change":
+                        StopSmear(reset: true);
                         r.Skip();
                         Cursor.Select(r.ReadInt32());
                         RestartCursor();
@@ -278,11 +295,13 @@ sealed partial class Grid(Action<Grid> present)
                         break;
                     case "busy_start":
                     case "busy_stop":
+                        StopSmear(reset: true);
                         Cursor.Busy = name == "busy_start";
                         RestartCursor();
                         break;
                     case "grid_cursor_goto":
                         DamageCursor();
+                        cursorPlaced = true;
                         CursorGrid = r.ReadInt32();
                         LocalY = r.ReadInt32(); LocalX = r.ReadInt32();
                         RestartCursor();

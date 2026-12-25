@@ -5,6 +5,18 @@ enum { Scale = 2 };
 extern int CellW, CellH;
 void updateCellSize(int width, int height, int snapWindow);
 
+// Core Text and the Metal overlay must meet on the same device pixel.
+// Shape values match CursorShape.
+enum { Block = 0, Vertical = 1, Horizontal = 2 };
+static inline CGSize cursorSize(CGSize size, int shape, int percentage) {
+    CGFloat fraction = percentage / 100.;
+    if (shape == Vertical)
+        size.width = MAX(1,round(CellW * Scale * fraction)) / (CGFloat)Scale;
+    if (shape == Horizontal)
+        size.height = MAX(1,round(CellH * Scale * fraction)) / (CGFloat)Scale;
+    return size;
+}
+
 // Snap shared edges so strokes, image slices and background fills agree
 // on which device pixel belongs to the next cell at fractional zoom.
 static inline void alignCellSpan(CGFloat *origin, CGFloat *length, CGFloat scale, CGFloat offset) {

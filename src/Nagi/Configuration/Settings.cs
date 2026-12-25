@@ -19,6 +19,9 @@ sealed class ConfigFile
     [TomlPropertyName("scroll")]
     public ScrollConfig Scroll { get; init; }
 
+    [TomlPropertyName("cursor")]
+    public CursorConfig Cursor { get; init; }
+
     [TomlPropertyName("web")]
     public WebSettings Web { get; init; }
 
@@ -103,6 +106,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
     WebSettings Web, PdfSettings Pdf)
 {
     public ScrollSettings Scroll { get; private init; }
+    public CursorSettings Cursor { get; private init; }
     public string? CodeColors { get; private init; }
     public bool PersistentWeb => Web.Persistent ?? true;
     public bool PdfScrollbars => Pdf.Scrollbars ?? true;
@@ -117,6 +121,8 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
         return FormattableString.Invariant($$"""
             {scroll_easing={{Scroll.Easing.ToLua()}}, scroll_duration={{Scroll.Duration?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
              scroll_max_lines={{Scroll.MaxLines?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
+             cursor_smear={{(Cursor.Smear ? "true" : "false")}}, cursor_duration={{Cursor.Duration}},
+             cursor_easing={{Cursor.Easing?.ToLua() ?? "'scroll'"}},
              window_padding={top={{p.Top}},bottom={{p.Bottom}},right={{p.Right}},left={{p.Left}}},
              markdown_heading_scale={h1={{h.H1}},h2={{h.H2}},h3={{h.H3}},h4={{h.H4}},h5={{h.H5}},h6={{h.H6}}},
              markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}},
@@ -155,6 +161,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
             return new(frame, padding, markdown, config?.Web ?? default, config?.Pdf ?? default)
             {
                 Scroll = (config?.Scroll ?? default).Resolve(),
+                Cursor = (config?.Cursor ?? default).Resolve(),
                 CodeColors = markdown.Code?.ToLua()
             };
         }

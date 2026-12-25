@@ -7,13 +7,27 @@ local options_ready, options_error = pcall(function()
   assert(g.scroll_easing == 'spring')
   g.scroll_easing = 'ease-out'
   assert(g.scroll_easing == 'ease-out')
-  local points = { 0.22, 1, 0.36, 1 }
-  g.scroll_easing = points
-  points[1] = 1
-  g.scroll_easing[2] = 0
-  assert(vim.deep_equal(g.scroll_easing, { 0.22, 1, 0.36, 1 }))
+  local function check_curve(name)
+    local points = { 0.22, 1, 0.36, 1 }
+    g[name] = points
+    points[1] = 1
+    g[name][2] = 0
+    assert(vim.deep_equal(g[name], { 0.22, 1, 0.36, 1 }))
+  end
+  check_curve('scroll_easing')
   g.scroll_easing = nil
   assert(vim.deep_equal(g.scroll_easing, initial))
+  local smear, duration, easing = g.cursor_smear, g.cursor_duration, g.cursor_easing
+  g.cursor_smear = not smear
+  g.cursor_duration = 0
+  g.cursor_easing = 'spring'
+  assert(g.cursor_smear ~= smear and g.cursor_duration == 0 and g.cursor_easing == 'spring')
+  check_curve('cursor_easing')
+  g.cursor_easing = 'scroll'
+  assert(g.cursor_easing == 'scroll' and vim.deep_equal(g.scroll_easing, initial))
+  g.cursor_easing = 'linear'
+  g.cursor_smear, g.cursor_duration, g.cursor_easing = nil, nil, nil
+  assert(g.cursor_smear == smear and g.cursor_duration == duration and vim.deep_equal(g.cursor_easing, easing))
   local function reject(name, value)
     local before = g[name]
     assert(not pcall(function() g[name] = value end))
@@ -24,6 +38,13 @@ local options_ready, options_error = pcall(function()
   reject('scroll_duration', -1)
   reject('scroll_duration', math.huge)
   reject('scroll_max_lines', 1.5)
+  reject('cursor_smear', 0)
+  reject('cursor_duration', 'auto')
+  reject('cursor_duration', 0 / 0)
+  reject('cursor_duration', math.huge)
+  reject('cursor_easing', 'unknown')
+  reject('cursor_easing', { 0, 1, 1 })
+  reject('cursor_easing', { 0, 1, 2, 1 })
   reject('markdown_auto', 1)
   reject('pdf_scrollbars', 0)
   assert(g.pdf_scrollbars == true and not nagi.pdf.zoom())

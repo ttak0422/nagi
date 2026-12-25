@@ -1,5 +1,6 @@
 #import <QuartzCore/CATransaction.h>
 #import "Surface.h"
+#import "Cursor.h"
 #import "Rendering/Canvas.h"
 #import <Metal/Metal.h>
 
@@ -15,6 +16,9 @@ static dispatch_queue_t presenter;
 static NSObject *frameLock;
 static id<MTLTexture> pending;
 static int pendingBackground;
+static CursorSmear pendingSmear;
+static id<MTLRenderPipelineState> cursorPipeline;
+static id<MTLTexture> capture;
 static id<MTLCommandBuffer> reading;
 static BOOL failed;
 
@@ -33,6 +37,13 @@ CAMetalLayer *createMetalSurface(void) {
     surface.magnificationFilter = kCAFilterNearest;
     surface.contentsGravity = kCAGravityTopLeft;
     surface.contentsScale = Scale;
+    // The ordinary cursor stays visible during compilation and on failure.
+    id<MTLDevice> device = surface.device;
+    MTLPixelFormat format = surface.pixelFormat;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        id<MTLRenderPipelineState> pipeline = createCursorPipeline(device,format);
+        dispatch_async(presenter, ^{ cursorPipeline = pipeline; });
+    });
     return surface;
 }
 
@@ -99,12 +110,19 @@ static void submitLatest(void) {
             // A resize or theme change superseded this drawable during acquisition.
             if (source != pending || background != pendingBackground) continue;
             pending = nil;
-            if (!drawable) { failed = YES; return; }
+            if (!drawable || reading.status == MTLCommandBufferStatusError) { failed = YES; return; }
             reading = [queue commandBuffer];
             id<MTLBlitCommandEncoder> encoder = [reading blitCommandEncoder];
             if (!encoder) { failed = YES; return; }
             [encoder copyFromTexture:source toTexture:drawable.texture];
             [encoder endEncoding];
+            if (pendingSmear.width > 0 && cursorPipeline)
+                drawCursorSmear(reading,drawable.texture,cursorPipeline,pendingSmear);
+            if (capture && capture.width == source.width && capture.height == source.height) {
+                encoder = [reading blitCommandEncoder];
+                [encoder copyFromTexture:drawable.texture toTexture:capture];
+                [encoder endEncoding];
+            }
             [reading presentDrawable:drawable];
             [reading commit];
             return;
@@ -121,16 +139,18 @@ static BOOL finishRead(void) {
     return !failed;
 }
 
-// A blit may start only between complete paints. Fence the last GPU read
-// before Core Graphics writes directly into the shared buffer.
-int frame(int background, int (*draw)(void)) {
+// Only Core Graphics writes need a fence. Cursor ticks can share the last
+// bitmap, and the queue orders all reads before the next paint's fence.
+int frame(int background, int (*draw)(void), const CursorSmear *smear) {
     @autoreleasepool {
         @synchronized (frameLock) {
-            if (!finishRead()) return 0;
-            if (!draw()) { failed = YES; return 0; }
+            if (failed || (draw && !finishRead())) return 0;
+            if (draw && !draw()) { failed = YES; return 0; }
+            if (!texture) return 0;
             BOOL schedule = !pending;
             pending = texture;
             pendingBackground = background;
+            pendingSmear = smear ? *smear : (CursorSmear){0};
             if (schedule) dispatch_async(presenter, ^{ submitLatest(); });
             return 1;
         }
@@ -145,3 +165,17 @@ int waitForPresentation(void) {
 
 // Borrowed until the next resize. Read only after presentation completes.
 void *currentTexture(void) { return (__bridge void *)texture; }
+
+// Opt-in readback of the actual drawable for integration probes.
+void *capturePresentation(int enabled) {
+    @synchronized (frameLock) {
+        capture = nil;
+        if (enabled) {
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
+                texture.pixelFormat width:texture.width height:texture.height mipmapped:NO];
+            desc.storageMode = MTLStorageModeShared;
+            capture = [surface.device newTextureWithDescriptor:desc];
+        }
+        return (__bridge void *)capture;
+    }
+}

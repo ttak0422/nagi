@@ -192,6 +192,19 @@ int cursorMatches(id<MTLTexture> texture, int col, int row, int widthPercent, in
     return 1;
 }
 
+// Check the whole destination, including antialiased ink on wide glyphs.
+int cursorInkMatches(id<MTLTexture> image, id<MTLTexture> bitmap, int x, int y, int width, int rgb) {
+    int w = probeWidth*Scale*width, h = probeHeight*Scale;
+    uint32_t actual[w*h], expected[w*h];
+    MTLRegion box = MTLRegionMake2D(x*probeWidth*Scale,y*h,w,h);
+    [image getBytes:actual bytesPerRow:w*4 fromRegion:box mipmapLevel:0];
+    [bitmap getBytes:expected bytesPerRow:w*4 fromRegion:box mipmapLevel:0];
+    if (memcmp(actual,expected,sizeof(actual))) return 0;
+    int fill = 0;
+    for (int i = 0; i < w*h; i++) fill += (actual[i] & 0xffffff) == rgb;
+    return fill > 0 && fill < w*h;
+}
+
 @interface ProbeGesture : NSEvent
 @property NSPoint point;
 @end

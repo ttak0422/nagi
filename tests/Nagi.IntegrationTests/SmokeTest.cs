@@ -17,12 +17,13 @@ sealed class SmokeTest(string mode) : IGuiCheck
     readonly ZoomCheck zoom = new();
     readonly FloatCheck floats = new();
     readonly ScrollCheck scroll = new();
+    readonly CursorCheck cursor = new();
     int frames;
     readonly GraphicsCheck graphicsCheck = new();
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, floats {floats.Status}, scroll {scroll.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, floats {floats.Status}, scroll {scroll.Status}, cursor {cursor.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -33,6 +34,9 @@ sealed class SmokeTest(string mode) : IGuiCheck
                 return; // The initial UI flush can precede --cmd.
             if (checkWindow(mode == "none" ? 1 : 0, currentFont()) == 0)
                 throw new IOException($"Font, window style, focus or resize failed for {mode}");
+            if (mode == "none" ? g.CursorSettings is not { Smear: false, Duration: 0.18, Easing.Name: "linear" }
+                : g.CursorSettings is not { Smear: true, Duration: 0.12, Easing: null })
+                throw new IOException($"Wrong startup cursor settings for {mode}: {g.CursorSettings}");
             frames = -21;
             web.Open(rpc);
         }
@@ -78,6 +82,11 @@ sealed class SmokeTest(string mode) : IGuiCheck
             scroll.Advance(g, rpc);
         }
         else if (frames == -23 && scroll.Advance(g, rpc))
+        {
+            frames = -24;
+            cursor.Advance(g, rpc);
+        }
+        else if (frames == -24 && cursor.Advance(g, rpc))
         {
             frames = -7;
             rpc.Send("nvim_command", "highlight TestCaret guibg=#28c196 guifg=#000000 | set guicursor=n:block-TestCaret,i:ver25-TestCaret,r:hor30-TestCaret");
@@ -168,6 +177,6 @@ sealed class SmokeTest(string mode) : IGuiCheck
     public void Verify()
     {
         if (!graphicsCheck.Done || !editsComplete) throw new IOException("Incomplete smoke test");
-        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, float borders, smooth scroll, branch symbols, cursor shapes, 55 edits, resize, Kitty graphics, RGB)");
+        Console.WriteLine($"GUI passed ({mode}, web, mouse, headings, markdown, diagrams, window zoom, float borders, smooth scroll, branch symbols, cursor shapes and motion, 55 edits, resize, Kitty graphics, RGB)");
     }
 }

@@ -22,6 +22,7 @@ sealed partial class Grid
         foreach (var layer in layers)
         {
             if (layer.Window != window) continue;
+            ResetSmear(layer);
             if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
             layer.Viewport.Reset(newBuffer: true);
         }
@@ -75,6 +76,11 @@ sealed partial class Grid
     void Resize(int id, int width, int height)
     {
         var layer = Get(id);
+        if (layer.Width != width || layer.Height != height)
+        {
+            if (id == 1) StopSmear(reset: true);
+            else ResetSmear(layer);
+        }
         layer.Damage(Dirty);
         layer.Resize(width, height);
         if (id == 1)
@@ -117,7 +123,10 @@ sealed partial class Grid
             layer.Rows = r.ReadInt32();
         }
         if (layer.Visible && old != (layer.Window, layer.Floating, layer.Left, layer.Top, layer.Columns, layer.Rows))
+        {
+            ResetSmear(layer);
             layer.Viewport.Reset(newBuffer: old.Window != layer.Window);
+        }
         Show(layer);
     }
 
@@ -154,6 +163,7 @@ sealed partial class Grid
     void Hide(int id, bool destroy)
     {
         if (!windows.TryGetValue(id, out var layer)) return;
+        ResetSmear(layer);
         layer.Damage(Dirty);
         layer.Viewport.Reset();
         layer.Visible = false;

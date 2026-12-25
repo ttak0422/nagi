@@ -34,7 +34,7 @@ return function(defaults)
         end
         value, wire = merged, {}
         for i, key in ipairs(fields[name]) do wire[i] = value[key] end
-      elseif name == 'scroll_easing' and type(value) == 'table' then
+      elseif (name == 'scroll_easing' or name == 'cursor_easing') and type(value) == 'table' then
         assert(vim.islist(value) and #value == 4, message)
         for i = 1, 4 do assert(type(value[i]) == 'number', message) end
         value = vim.deepcopy(value)

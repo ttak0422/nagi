@@ -11,13 +11,7 @@ readonly record struct ScrollConfig
 
     public ScrollSettings Resolve()
     {
-        var easing = (Easing, Bezier) switch
-        {
-            (null, null) => default,
-            ({ } name, null) => ScrollEasing.Parse(name),
-            (null, [var x1, var y1, var x2, var y2]) => ScrollEasing.Bezier(x1, y1, x2, y2),
-            _ => throw new FormatException("Use either scroll.easing or four scroll.bezier coordinates")
-        };
+        var easing = ScrollEasing.Resolve("scroll", Easing, Bezier) ?? default;
         return new ScrollSettings(easing, Duration, MaxLines).Validate();
     }
 }

@@ -1,4 +1,6 @@
+using MessagePack;
 using Nagi.Configuration;
+using Nagi.Neovim;
 
 namespace Nagi.Tests;
 
@@ -65,6 +67,87 @@ public class SettingsTests
         var (s, errors, path) = Load("[scroll]\n" + text);
         await Assert.That(s.Scroll).IsEqualTo(default(ScrollSettings));
         await Assert.That(errors).Contains(path);
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("[scroll]\neasing = 'spring'\n[cursor]")]
+    [Arguments("[cursor]\nsmear = true\nduration = 0.12\neasing = 'scroll'")]
+    public async Task CursorFollowsScrollByDefault(string? text)
+    {
+        var (settings, errors, _) = Load(text);
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.Cursor).IsEqualTo(default(CursorSettings));
+        await Assert.That(settings.Cursor.Smear).IsTrue();
+        await Assert.That(settings.Cursor.Duration).IsEqualTo(0.12);
+        await Assert.That(settings.Cursor.Easing).IsNull();
+        await Assert.That(settings.OptionsLua()).Contains("cursor_easing='scroll'");
+    }
+
+    [Test]
+    public async Task CursorOverridesUseTheScrollCurvesIndependently()
+    {
+        var (settings, errors, _) = Load("""
+            [scroll]
+            easing = 'linear'
+            [cursor]
+            smear = false
+            easing = 'spring'
+            duration = 0.25
+            """);
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.Scroll.Easing.Name).IsEqualTo("linear");
+        await Assert.That(settings.Cursor.Smear).IsFalse();
+        await Assert.That(settings.Cursor.Duration).IsEqualTo(0.25);
+        await Assert.That(settings.Cursor.Easing).IsEqualTo(ScrollEasing.Parse("spring"));
+        var options = settings.OptionsLua();
+        await Assert.That(options).Contains("cursor_smear=false");
+        await Assert.That(options).Contains("cursor_duration=0.25");
+        await Assert.That(options).Contains("cursor_easing='spring'");
+        var custom = Load("[cursor]\nbezier = [0.22, 1, 0.36, 1]\nduration = 0");
+        await Assert.That(custom.Errors).IsEmpty();
+        await Assert.That(custom.Value.Cursor.Duration).IsZero();
+        await Assert.That(custom.Value.OptionsLua()).Contains("cursor_easing={0.22,1,0.36,1}");
+    }
+
+    [Test]
+    public async Task LiveCursorOptionsValidateBeforeUpdatingTheGrid()
+    {
+        var grid = new Grid(_ => { });
+        using var graphics = grid.Graphics;
+        var events = new UiEvents(grid, false);
+        bool? Set(string name, string value)
+        {
+            var reader = new MessagePackReader(MessagePackSerializer.ConvertFromJson(
+                $$"""["nagi_set_option",["{{name}}",{{value}}]]"""));
+            try
+            {
+                reader.ReadArrayHeader();
+                return events.Request(ref reader);
+            }
+            finally { reader.Dispose(); }
+        }
+
+        await Assert.That(Set("cursor_smear", "false")).IsTrue();
+        await Assert.That(Set("cursor_duration", "10")).IsTrue();
+        await Assert.That(Set("cursor_easing", "[0.22,1,0.36,1]")).IsTrue();
+        var before = grid.CursorSettings;
+        await Assert.That(before.Smear).IsFalse();
+        await Assert.That(before.Duration).IsEqualTo(10d);
+        await Assert.That(before.Easing).IsEqualTo(ScrollEasing.Bezier(0.22, 1, 0.36, 1));
+        await Assert.That(Set("cursor_smear", "1")).IsFalse();
+        await Assert.That(Set("cursor_duration", "-1")).IsFalse();
+        await Assert.That(Set("cursor_duration", "10.1")).IsFalse();
+        await Assert.That(Set("cursor_duration", "\"auto\"")).IsFalse();
+        await Assert.That(Set("cursor_easing", "\"missing\"")).IsFalse();
+        await Assert.That(Set("cursor_easing", "[0,1,2,1]")).IsFalse();
+        await Assert.That(Set("cursor_easing", "[0,1,1]")).IsFalse();
+        await Assert.That(grid.CursorSettings).IsEqualTo(before);
+        await Assert.That(Set("cursor_easing", "\"quad-out\"")).IsTrue();
+        await Assert.That(grid.CursorSettings.Easing).IsEqualTo(ScrollEasing.Parse("quad-out"));
+        await Assert.That(Set("cursor_easing", "\"scroll\"")).IsTrue();
+        await Assert.That(grid.CursorSettings.Easing).IsNull();
+        await Assert.That(grid.Scroll).IsEqualTo(default(ScrollSettings));
     }
 
     [Test]
@@ -177,6 +260,15 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments("[cursor]\nsmear = 'false'")]
+    [Arguments("[cursor]\nduration = -0.1")]
+    [Arguments("[cursor]\nduration = 10.1")]
+    [Arguments("[cursor]\nduration = inf")]
+    [Arguments("[cursor]\nduration = nan")]
+    [Arguments("[cursor]\neasing = 'unknown'")]
+    [Arguments("[cursor]\neasing = 'scroll'\nbezier = [0, 0, 1, 1]")]
+    [Arguments("[cursor]\nbezier = [0, 1, 1]")]
+    [Arguments("[cursor]\nbezier = [0, 1, 2, 1]")]
     [Arguments("[web]\npersistent = 'false'")]
     [Arguments("[pdf]\nscrollbars = 'false'")]
     [Arguments("[markdown]\noptimize_size = 'true'")]

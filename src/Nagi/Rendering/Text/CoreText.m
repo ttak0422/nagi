@@ -10,9 +10,8 @@ static void color(CGContextRef canvas, int rgb) {
 // Layout matches RowRenderer.DrawCell. The UTF-16 data is borrowed for this call only.
 typedef struct { int width, fg, bg, flags, length, iconColumns, fill, selectionStart, selectionEnd; } DrawCell;
 
-// Layout and shape values match RowRenderer.DrawCursor and CursorShape.
+// Layout matches RowRenderer.DrawCursor.
 typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
-enum { Block = 0, Vertical = 1, Horizontal = 2 };
 
 // Initialized before the first frame, then owned by the rendering thread.
 static CGFloat headingScales[7];
@@ -109,15 +108,6 @@ static void drawGlyph(CGContextRef canvas, CGRect box, DrawCell c, const unichar
     CGContextSetTextPosition(canvas,left,originY);
     CTLineDraw((__bridge CTLineRef)line,canvas);
     CGContextRestoreGState(canvas);
-}
-
-static CGRect cursorRect(CGRect box, const DrawCursor *cursor) {
-    CGFloat fraction = cursor->percentage / 100.;
-    if (cursor->shape == Vertical)
-        box.size.width = MAX(1,round(CellW * Scale * fraction)) / (CGFloat)Scale;
-    if (cursor->shape == Horizontal)
-        box.size.height = MAX(1,round(CellH * Scale * fraction)) / (CGFloat)Scale;
-    return box;
 }
 
 static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
@@ -225,7 +215,8 @@ static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell 
         if (selected) {
             // Repaint only the covered part of the glyph in the cursor colors.
             CGContextSaveGState(canvas);
-            CGContextClipToRect(canvas,cursorRect(box,cursor));
+            CGRect caret = {box.origin, cursorSize(box.size,cursor->shape,cursor->percentage)};
+            CGContextClipToRect(canvas,caret);
             color(canvas,cursor->bg);
             CGContextFillRect(canvas,box);
             color(canvas,cursor->fg);

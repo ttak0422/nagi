@@ -65,18 +65,28 @@ readonly record struct ScrollEasing
         return result;
     }
 
+    public static ScrollEasing? Resolve(string section, string? name, double[]? bezier) =>
+        (name, bezier) switch
+        {
+            (null, null) => null,
+            ("scroll", null) when section == "cursor" => null,
+            ({ } preset, null) => Parse(preset),
+            (null, [var x1, var y1, var x2, var y2]) => Bezier(x1, y1, x2, y2),
+            _ => throw new FormatException($"Use either {section}.easing or four {section}.bezier coordinates")
+        };
+
     public static ScrollEasing Parse(string name)
     {
         if (name == "quad-out") return default;
         if (name != null && Presets.TryGetValue(name, out var easing)) return easing;
-        throw new FormatException("Unknown scroll easing");
+        throw new FormatException("Unknown easing preset");
     }
 
     public static ScrollEasing Bezier(double x1, double y1, double x2, double y2)
     {
         static bool Valid(double value) => value is >= 0 and <= 1;
         if (!Valid(x1) || !Valid(y1) || !Valid(x2) || !Valid(y2))
-            throw new FormatException("Scroll Bézier coordinates must be between 0 and 1");
+            throw new FormatException("Bézier coordinates must be between 0 and 1");
         return new(new CubicBezier(x1, y1, x2, y2));
     }
 
