@@ -192,16 +192,17 @@ int cursorMatches(id<MTLTexture> texture, int col, int row, int widthPercent, in
     return 1;
 }
 
-@interface ProbeWheel : NSEvent
+@interface ProbeGesture : NSEvent
 @property NSPoint point;
 @end
-@implementation ProbeWheel
+@implementation ProbeGesture
 - (NSPoint)locationInWindow { return self.point; }
 - (NSEventModifierFlags)modifierFlags { return 0; }
 - (NSEventPhase)phase { return NSEventPhaseNone; }
 - (BOOL)hasPreciseScrollingDeltas { return YES; }
 - (CGFloat)scrollingDeltaX { return 0; }
 - (CGFloat)scrollingDeltaY { return -probeHeight / 2.0; }
+- (CGFloat)magnification { return 0.5; }
 @end
 
 void pointerEvent(int action, double col, double row) {
@@ -213,7 +214,7 @@ void pointerEvent(int action, double col, double row) {
             NSPoint point = NSMakePoint(CGRectGetMinX(frame)+col*probeWidth,
                                         CGRectGetMaxY(frame)-row*probeHeight);
             if (action == 3) {
-                ProbeWheel *event = [ProbeWheel new];
+                ProbeGesture *event = [ProbeGesture new];
                 event.point = point;
                 [view scrollWheel:event];
                 return;
@@ -332,19 +333,99 @@ int writePdfFixture(void) {
 }
 
 static __weak PDFView *pdfView;
+static CGFloat pdfWheelOrigin;
+
+static BOOL pdfBars(PDFView *pdf, BOOL shown) {
+    NSScrollView *scroll = pdf.documentView.enclosingScrollView;
+    if (!scroll) return NO;
+    NSScroller *v = scroll.verticalScroller, *h = scroll.horizontalScroller;
+    if (shown) return scroll.hasVerticalScroller && scroll.hasHorizontalScroller &&
+        NSWidth(v.frame) > 0 && NSHeight(h.frame) > 0;
+    return (!scroll.hasVerticalScroller || v.hidden || !NSWidth(v.frame)) &&
+           (!scroll.hasHorizontalScroller || h.hidden || !NSHeight(h.frame));
+}
+
+int pdfZoomMatches(double zoom, int bars) {
+    __block BOOL ok = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        PDFView *pdf = pdfView;
+        [pdf layoutSubtreeIfNeeded];
+        ok = pdfBars(pdf,bars) && fabs(pdf.scaleFactor / pdf.scaleFactorForSizeToFit - zoom) < 0.1;
+    });
+    return ok;
+}
+
+void pdfWheel(void) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSScrollView *scroll = pdfView.documentView.enclosingScrollView;
+        pdfWheelOrigin = scroll.contentView.bounds.origin.y;
+        CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,-48);
+        [scroll scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+        CFRelease(wheel);
+    });
+}
+
+static NSEvent *pdfMouse(PDFView *pdf, NSEventType type, NSPoint point, int count) {
+    return [NSEvent mouseEventWithType:type location:point modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:pdf.window.windowNumber
+        context:nil eventNumber:1 clickCount:count pressure:1];
+}
+
+static NSPoint pdfSecondLine(PDFView *pdf) {
+    PDFPage *page = [pdf.document pageAtIndex:0];
+    NSRange word = [page.string rangeOfString:@"Beta"];
+    PDFSelection *letter = [page selectionForRange:NSMakeRange(word.location, 1)];
+    NSRect rect = [pdf convertRect:[letter boundsForPage:page] fromPage:page];
+    return [pdf convertPoint:NSMakePoint(NSMidX(rect), NSMidY(rect)) toView:nil];
+}
+
+// The wheel may scroll asynchronously. Exercise the other gestures once it moved.
+int pdfGestures(void) {
+    __block int result = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        PDFView *pdf = pdfView;
+        NSClipView *clip = pdf.documentView.enclosingScrollView.contentView;
+        if (fabs(clip.bounds.origin.y - pdfWheelOrigin) < 1) return;
+        if (!pdfBars(pdf,NO)) { result = -1; return; }
+        NSPoint point = pdfSecondLine(pdf);
+        CGFloat fit = pdf.scaleFactor;
+        void (^twice)(void) = ^{
+            [pdf mouseDown:pdfMouse(pdf,NSEventTypeLeftMouseDown,point,2)];
+            [pdf mouseUp:pdfMouse(pdf,NSEventTypeLeftMouseUp,point,2)];
+            [pdf layoutSubtreeIfNeeded];
+        };
+        twice();
+        if (fabs(pdf.scaleFactor/fit - 2) > 0.1 || !pdfBars(pdf,NO)) { result = -2; return; }
+        NSPoint origin = clip.bounds.origin;
+        NSPoint start = pdfSecondLine(pdf);
+        NSPoint end = NSMakePoint(start.x - 30,start.y + 24);
+        [pdf mouseDown:pdfMouse(pdf,NSEventTypeLeftMouseDown,start,1)];
+        [pdf mouseDragged:pdfMouse(pdf,NSEventTypeLeftMouseDragged,end,1)];
+        [pdf mouseUp:pdfMouse(pdf,NSEventTypeLeftMouseUp,end,1)];
+        if (clip.bounds.origin.x <= origin.x || !pdfBars(pdf,NO)) { result = -3; return; }
+        twice();
+        if (fabs(pdf.scaleFactor/fit - 1) > 0.1 || !pdfBars(pdf,NO)) { result = -4; return; }
+        ProbeGesture *pinch = [ProbeGesture new];
+        NSPoint focus = NSMakePoint(NSWidth(pdf.bounds) * 0.3, NSHeight(pdf.bounds) * 0.65);
+        PDFPage *page = [pdf pageForPoint:focus nearest:YES];
+        NSPoint anchor = [pdf convertPoint:focus toPage:page];
+        pinch.point = [pdf convertPoint:focus toView:nil];
+        [pdf magnifyWithEvent:pinch];
+        [pdf layoutSubtreeIfNeeded];
+        NSPoint after = [pdf convertPoint:anchor fromPage:page];
+        if (fabs(pdf.scaleFactor/fit - 1.5) > 0.01 || !pdfBars(pdf,NO)) { result = -5; return; }
+        if (hypot(after.x - focus.x, after.y - focus.y) > 2) { result = -7; return; }
+        result = pdf.window.firstResponder == pdf.window.contentView ? 1 : -6;
+    });
+    return result;
+}
 
 void pdfClickSecondLine(void) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         PDFView *pdf = pdfView;
-        PDFPage *page = [pdf.document pageAtIndex:0];
-        NSRange word = [page.string rangeOfString:@"Beta"];
-        if (!page || word.location == NSNotFound) return;
-        PDFSelection *letter = [page selectionForRange:NSMakeRange(word.location, 1)];
-        NSRect rect = [pdf convertRect:[letter boundsForPage:page] fromPage:page];
-        NSPoint point = [pdf convertPoint:NSMakePoint(NSMidX(rect), NSMidY(rect)) toView:nil];
-        [pdf mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
-            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:pdf.window.windowNumber
-            context:nil eventNumber:1 clickCount:1 pressure:1]];
+        NSPoint point = pdfSecondLine(pdf);
+        [pdf mouseDown:pdfMouse(pdf,NSEventTypeLeftMouseDown,point,1)];
+        [pdf mouseUp:pdfMouse(pdf,NSEventTypeLeftMouseUp,point,1)];
     });
 }
 

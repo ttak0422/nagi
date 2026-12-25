@@ -22,6 +22,9 @@ sealed class ConfigFile
     [TomlPropertyName("web")]
     public WebSettings Web { get; init; }
 
+    [TomlPropertyName("pdf")]
+    public PdfSettings Pdf { get; init; }
+
     [TomlPropertyName("markdown")]
     public MarkdownSettings Markdown { get; init; }
 }
@@ -29,6 +32,11 @@ sealed class ConfigFile
 readonly record struct WebSettings
 {
     [TomlPropertyName("persistent")] public bool? Persistent { get; init; }
+}
+
+readonly record struct PdfSettings
+{
+    [TomlPropertyName("scrollbars")] public bool? Scrollbars { get; init; }
 }
 
 readonly record struct MarkdownSettings
@@ -91,11 +99,13 @@ readonly record struct WindowPadding
     [TomlPropertyName("left")] public int Left { get; init; }
 }
 
-readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown, WebSettings Web)
+readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown,
+    WebSettings Web, PdfSettings Pdf)
 {
     public ScrollSettings Scroll { get; private init; }
     public string? CodeColors { get; private init; }
     public bool PersistentWeb => Web.Persistent ?? true;
+    public bool PdfScrollbars => Pdf.Scrollbars ?? true;
     public bool RemoteImages => Markdown.RemoteImages ?? true;
     public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
 
@@ -109,7 +119,8 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
              scroll_max_lines={{Scroll.MaxLines?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
              window_padding={top={{p.Top}},bottom={{p.Bottom}},right={{p.Right}},left={{p.Left}}},
              markdown_heading_scale={h1={{h.H1}},h2={{h.H2}},h3={{h.H3}},h4={{h.H4}},h5={{h.H5}},h6={{h.H6}}},
-             markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}}}
+             markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}},
+             pdf_scrollbars={{(PdfScrollbars ? "true" : "false")}}}
             """).ReplaceLineEndings(" ");
     }
 
@@ -141,7 +152,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
                 throw new FormatException("window_padding values must be non-negative pixel counts");
             var markdown = config?.Markdown ?? default;
             markdown.HeadingScale?.Validate();
-            return new(frame, padding, markdown, config?.Web ?? default)
+            return new(frame, padding, markdown, config?.Web ?? default, config?.Pdf ?? default)
             {
                 Scroll = (config?.Scroll ?? default).Resolve(),
                 CodeColors = markdown.Code?.ToLua()

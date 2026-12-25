@@ -34,6 +34,8 @@ public class WindowTests
                 frame = 'none'
                 [web]
                 persistent = false
+                [pdf]
+                scrollbars = false
                 [window_padding]
                 top = 3
                 bottom = 7

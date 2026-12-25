@@ -108,4 +108,22 @@ api.nvim_create_user_command('NagiPdf', function(opts)
   pdf.open(opts.fargs[1])
 end, { nargs = 1, complete = 'file', desc = 'Open a local PDF in a native split' })
 
+---Zoom the current PDF around the center of the window, or restore automatic fit.
+---@param factor? number|'reset' Positive multiplier, defaults to 1.1.
+---@return boolean handled
+function pdf.zoom(factor)
+  if factor == nil then factor = 1.1 end
+  assert(factor == 'reset' or (type(factor) == 'number' and factor > 0 and factor < math.huge),
+    'expected a positive zoom factor or reset')
+  local page = split.get(api.nvim_get_current_buf(), 'pdf')
+  if not page or not page.ready then return false end
+  vim.rpcnotify(1, 'nagi_pdf_zoom', page.token, factor == 'reset' and 0 or factor)
+  return true
+end
+
+api.nvim_create_user_command('NagiPdfZoom', function(opts)
+  local arg = opts.fargs[1]
+  pdf.zoom(tonumber(arg) or arg)
+end, { nargs = '?', desc = 'Zoom the PDF by a factor, or reset to fit' })
+
 return pdf

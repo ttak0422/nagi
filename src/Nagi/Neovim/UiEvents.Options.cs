@@ -61,6 +61,9 @@ sealed partial class UiEvents
                 case "web_persistent" when r.NextMessagePackType == MessagePackType.Boolean:
                     grid.Views.PersistentWeb = r.ReadBoolean();
                     return true;
+                case "pdf_scrollbars" when r.NextMessagePackType == MessagePackType.Boolean:
+                    SplitViews.SetPdfScrollbars(r.ReadBoolean());
+                    return true;
                 case "window_padding":
                     ArrayOf(ref r, 4);
                     setWindowPadding(Count(ref r), Count(ref r), Count(ref r), Count(ref r));

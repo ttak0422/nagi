@@ -8,9 +8,12 @@ sealed class PdfCheck : IGuiCheck
     [DllImport("TextureProbe")] static extern int writePdfFixture();
     [DllImport("TextureProbe")] static extern State pdfState();
     [DllImport("TextureProbe")] static extern void pdfClickSecondLine();
+    [DllImport("TextureProbe")] static extern int pdfZoomMatches(double zoom, int bars);
+    [DllImport("TextureProbe")] static extern void pdfWheel();
+    [DllImport("TextureProbe")] static extern int pdfGestures();
 
     enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected }
-    enum Step { Open, Ready, Down, Up, Click, Search, Next, Visual, Paste, Delete, Invalid, Done }
+    enum Step { Open, Ready, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, Next, Visual, Paste, Delete, Invalid, Done }
     Step step;
     State state;
     public string Status => $"PDF {step}, native view {state}";
@@ -28,6 +31,7 @@ sealed class PdfCheck : IGuiCheck
                     lua local api, path = vim.api, vim.env.NAGI_PDF_FIXTURE
                     local source = api.nvim_get_current_win()
                     local buffers = api.nvim_list_bufs()
+                    assert(nagi.g.pdf_scrollbars == false)
                     assert(not pcall(nagi.pdf.open, path .. '.missing'))
                     assert(vim.deep_equal(buffers, api.nvim_list_bufs()) and #api.nvim_list_wins() == 1)
                     vim.cmd('NagiPdf ' .. vim.fn.fnameescape(path))
@@ -44,6 +48,38 @@ sealed class PdfCheck : IGuiCheck
             // PDFKit may already have a document before its text reaches Neovim.
             case Step.Ready when state == State.FirstLine &&
                 grid.Layers.Any(w => w.Id == grid.CursorGrid && w.Left > 0 && w.Height > 1 && w[1][0].Text == "B"):
+                if (pdfZoomMatches(1, 0) == 0) throw new IOException("PDF did not open fitted with hidden scrollbars");
+                step = Step.Wheel;
+                pdfWheel();
+                break;
+            case Step.Wheel:
+                int gestures = pdfGestures();
+                if (gestures < 0) throw new IOException($"Failed PDF gesture check {gestures}");
+                if (gestures == 0) break;
+                step = Step.Zoom;
+                rpc.Send("nvim_command", """
+                    lua assert(vim.fn.line('.') == 1, 'PDF drag moved the cursor')
+                    vim.cmd('NagiPdfZoom reset')
+                    assert(nagi.pdf.zoom(2))
+                    """);
+                break;
+            case Step.Zoom when pdfZoomMatches(2, 0) != 0:
+                step = Step.Bars;
+                rpc.Send("nvim_command", "lua nagi.g.pdf_scrollbars = true");
+                break;
+            case Step.Bars when pdfZoomMatches(2, 1) != 0:
+                step = Step.HiddenBars;
+                rpc.Send("nvim_command", "lua nagi.g.pdf_scrollbars = nil");
+                break;
+            case Step.HiddenBars when pdfZoomMatches(2, 0) != 0:
+                step = Step.Shrink;
+                rpc.Send("nvim_command", "NagiPdfZoom 0.75");
+                break;
+            case Step.Shrink when pdfZoomMatches(1.5, 0) != 0:
+                step = Step.Fit;
+                rpc.Send("nvim_command", "NagiPdfZoom reset");
+                break;
+            case Step.Fit when pdfZoomMatches(1, 0) != 0:
                 step = Step.Down;
                 rpc.Send("nvim_input", "j");
                 break;
@@ -105,6 +141,6 @@ sealed class PdfCheck : IGuiCheck
     public void Verify()
     {
         if (step != Step.Done) throw new IOException($"Incomplete {Status}");
-        Console.WriteLine("GUI passed (PDF cursor, click, search, Visual selection, yank, paste, close, invalid PDF)");
+        Console.WriteLine("GUI passed (PDF scrollbars, wheel, pan, zoom, cursor, click, search, Visual selection, yank, paste, close, invalid PDF)");
     }
 }

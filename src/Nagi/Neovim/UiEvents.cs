@@ -67,6 +67,12 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
                 grid.Views.SelectPdf(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
                     r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                 break;
+            case "nagi_pdf_zoom" when count == 2 && r.NextMessagePackType == MessagePackType.Integer:
+                int pdf = r.ReadInt32();
+                if (r.NextMessagePackType is not (MessagePackType.Float or MessagePackType.Integer)) break;
+                double factor = r.ReadDouble();
+                if (double.IsFinite(factor) && factor >= 0) grid.Views.ZoomPdf(pdf, factor);
+                break;
             case "nagi_preview" when count == 6:
                 Preview(ref r);
                 break;

@@ -6,6 +6,14 @@
 // original page offsets even though the Neovim buffer uses one LF per break.
 typedef struct { int page, start, length; } PdfLine;
 
+// PDFKit re-enables its scrollers during layout. Keep them installed with
+// zero thickness so neither overlay nor legacy scrollers occupy any space.
+@interface NagiHiddenScroller : NSScroller @end
+@implementation NagiHiddenScroller
++ (BOOL)isCompatibleWithOverlayScrollers { return YES; }
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style { return 0; }
+@end
+
 @interface NagiPDFView : PDFView
 @property int buffer;
 @property PdfClick click;
@@ -17,8 +25,22 @@ typedef struct { int page, start, length; } PdfLine;
 static NSMutableDictionary<NSNumber *, NagiPDFView *> *views;
 static __weak NSView *host;
 static NSRect grid;
+static BOOL hideScrollbars;
 
-@implementation NagiPDFView
+@implementation NagiPDFView {
+    NSPoint _dragPoint;
+    BOOL _pickText;
+}
+- (void)updateScrollbars {
+    NSScrollView *scroll = self.documentView.enclosingScrollView;
+    if (!scroll || [scroll.verticalScroller isKindOfClass:NagiHiddenScroller.class] == hideScrollbars) return;
+    Class type = hideScrollbars ? NagiHiddenScroller.class : NSScroller.class;
+    // NSScroller infers its orientation from the initial aspect ratio.
+    scroll.verticalScroller = [[type alloc] initWithFrame:NSMakeRect(0, 0, 0, 1)];
+    scroll.horizontalScroller = [[type alloc] initWithFrame:NSMakeRect(0, 0, 1, 0)];
+    [scroll tile];
+}
+
 - (void)layoutPage {
     if (NSIsEmptyRect(self.cells)) {
         [self removeFromSuperview];
@@ -38,15 +60,55 @@ static NSRect grid;
     if (!hit || [hit isKindOfClass:NSScroller.class]) return hit;
     return NSApp.currentEvent.type == NSEventTypeScrollWheel ? hit : self;
 }
+
+- (void)panFrom:(NSPoint)from to:(NSPoint)to {
+    NSScrollView *scroll = self.documentView.enclosingScrollView;
+    NSClipView *clip = scroll.contentView;
+    NSPoint a = [clip convertPoint:from fromView:self], b = [clip convertPoint:to fromView:self];
+    NSRect bounds = NSOffsetRect(clip.bounds, a.x - b.x, a.y - b.y);
+    [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+    [scroll reflectScrolledClipView:clip];
+}
+
+- (void)zoomBy:(CGFloat)factor at:(NSPoint)point {
+    if (self.autoScales && factor <= 1) return;
+    PDFPage *page = [self pageForPoint:point nearest:YES];
+    CGFloat fit = self.scaleFactorForSizeToFit;
+    if (!page || !(fit > 0)) return;
+    // Preserve the page position under the pointer across PDFKit's relayout.
+    NSPoint anchor = [self convertPoint:point toPage:page];
+    CGFloat scale = MIN(16 * fit, self.scaleFactor * factor);
+    self.autoScales = scale <= fit;
+    if (!self.autoScales) self.scaleFactor = scale;
+    [self panFrom:[self convertPoint:anchor fromPage:page] to:point];
+}
+
+- (void)magnifyWithEvent:(NSEvent *)event {
+    [self zoomBy:1 + event.magnification at:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeFirstResponder:host];
+    _dragPoint = [self convertPoint:event.locationInWindow fromView:nil];
+    _pickText = event.clickCount == 1;
+    if (event.clickCount == 2) [self zoomBy:self.autoScales ? 2 : 0 at:_dragPoint];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    PDFPage *page = [self pageForPoint:point nearest:NO];
+    _pickText = NO;
+    [self panFrom:_dragPoint to:point];
+    _dragPoint = point;
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    // Dragging across text should only pan, without moving the Neovim cursor.
+    PDFPage *page = _pickText ? [self pageForPoint:_dragPoint nearest:NO] : nil;
     int row = -1, column = -1;
     if (page && self.document.allowsCopying) {
         // characterIndexAtPoint omits synthesized newlines in some PDFs.
         // A selection reports its index in the same string we extracted.
-        NSPoint p = [self convertPoint:point toPage:page];
+        NSPoint p = [self convertPoint:_dragPoint toPage:page];
         PDFSelection *glyph = [page selectionForRect:NSMakeRect(p.x - .1, p.y - .1, .2, .2)];
         NSRange hit = [glyph rangeAtIndex:0 onPage:page];
         int index = (int)[self.document indexForPage:page];
@@ -63,8 +125,6 @@ static NSRect grid;
     }
     self.click(self.buffer, row, column);
 }
-- (void)mouseDragged:(NSEvent *)event {}
-- (void)mouseUp:(NSEvent *)event {}
 
 - (void)moveToRow:(int)row column:(int)column
             first:(int)first start:(int)start last:(int)last end:(int)end matchEnd:(int)matchEnd {
@@ -111,6 +171,20 @@ void layoutPdfViews(NSView *editor, NSRect surface) {
     host = editor;
     grid = surface;
     for (NagiPDFView *view in views.objectEnumerator) [view layoutPage];
+}
+
+void setPdfScrollbars(int visible) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        hideScrollbars = !visible;
+        for (NagiPDFView *view in views.objectEnumerator) [view updateScrollbars];
+    });
+}
+
+void zoomPdf(int buffer, double factor) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NagiPDFView *view = views[@(buffer)];
+        [view zoomBy:factor at:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds))];
+    });
 }
 
 // Extract off the AppKit and RPC threads, then transfer ownership of the
@@ -168,6 +242,7 @@ void openPdf(int buffer, const char *path, PdfReady ready, PdfClick click) {
                 if (text) {
                     target.lines = lines;
                     target.document = doc;
+                    [target updateScrollbars];
                     [target moveToRow:0 column:0 first:-1 start:0 last:0 end:0 matchEnd:0];
                 }
                 dispatch_async(queue, ^{

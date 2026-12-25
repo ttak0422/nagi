@@ -215,6 +215,7 @@ public class ViewportTests : IDisposable
     [Arguments("scroll_duration", "\"0.1\"")]
     [Arguments("scroll_max_lines", "0.25")]
     [Arguments("scroll_max_lines", "3000000000")]
+    [Arguments("pdf_scrollbars", "1")]
     [Arguments("markdown_heading_scale", "[1,1,0,1,1,1]")]
     [Arguments("window_padding", "[2,3,4,-1]")]
     [Arguments("missing", "true")]

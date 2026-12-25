@@ -117,6 +117,18 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments(null, true)]
+    [Arguments("[pdf]", true)]
+    [Arguments("[pdf]\nscrollbars = true", true)]
+    [Arguments("[pdf]\nscrollbars = false", false)]
+    public async Task PdfScrollbars(string? text, bool visible)
+    {
+        var (settings, errors, _) = Load(text);
+        await Assert.That(settings.PdfScrollbars).IsEqualTo(visible);
+        await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
     public async Task RemoteImagesDefaultToAutomatic()
     {
         await Assert.That(Load(null).Value.RemoteImages).IsTrue();
@@ -166,6 +178,7 @@ public class SettingsTests
 
     [Test]
     [Arguments("[web]\npersistent = 'false'")]
+    [Arguments("[pdf]\nscrollbars = 'false'")]
     [Arguments("[markdown]\noptimize_size = 'true'")]
     [Arguments("[markdown.code]\nbackground = 'red'")]
     [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]
