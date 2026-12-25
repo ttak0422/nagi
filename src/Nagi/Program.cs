@@ -123,12 +123,13 @@ static unsafe partial class Program
     static int Main(string[] args) => Run(args);
 
     // AppKit owns a single application loop. Run once on the process main thread.
-    internal static int Run(string[] args, Action<Grid, Rpc>? afterPresent = null, bool background = false)
+    internal static int Run(string[] args, Action<Grid, Rpc>? afterPresent = null, bool background = false,
+        bool waitForCompletion = true)
     {
         (int Width, int Height, double Points) lastMetrics = default;
         var grid = new Grid(g =>
         {
-            FrameRenderer.Present(g, waitForCompletion: afterPresent != null);
+            FrameRenderer.Present(g, waitForCompletion: afterPresent != null && waitForCompletion);
             g.Views.Layout(g.VisibleLayers);
             var metrics = FrameRenderer.Metrics;
             if (metrics != lastMetrics)

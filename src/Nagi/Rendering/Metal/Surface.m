@@ -2,7 +2,6 @@
 #import "Surface.h"
 #import "Rendering/Canvas.h"
 #import <Metal/Metal.h>
-#include <stdbool.h>
 
 static CAMetalLayer *surface;
 static id<MTLCommandQueue> queue;
@@ -10,8 +9,8 @@ static id<MTLTexture> texture;
 static CGContextRef canvas;
 static int cols, rows;
 
-// The reader updates a single persistent texture. While the layer is waiting
-// for a drawable, new frames replace the pending presentation in place.
+// Core Graphics and Metal share one persistent bitmap. While the layer is
+// waiting for a drawable, new frames replace the pending presentation in place.
 static dispatch_queue_t presenter;
 static NSObject *frameLock;
 static id<MTLTexture> pending;
@@ -26,6 +25,9 @@ CAMetalLayer *createMetalSurface(void) {
     if (!queue) return nil;
     presenter = dispatch_queue_create("nagi.presentation", DISPATCH_QUEUE_SERIAL);
     frameLock = [NSObject new];
+    // Coalesce into the pending bitmap instead of queuing an extra frame
+    // of old scroll positions ahead of the display.
+    surface.maximumDrawableCount = 2;
     surface.framebufferOnly = NO;
     surface.pixelFormat = MTLPixelFormatBGRA8Unorm;
     surface.magnificationFilter = kCAFilterNearest;
@@ -41,32 +43,25 @@ int beginFrame(int width, int height) {
     NSUInteger w = (NSUInteger)width*CellW*Scale, h = (NSUInteger)height*CellH*Scale;
     if (canvas && texture && cols == width && rows == height &&
         texture.width == w && texture.height == h) return 1;
-    if (canvas) CGContextRelease(canvas);
-    cols = width; rows = height;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    canvas = CGBitmapContextCreate(NULL,w,h,8,w*4,cs,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(cs);
-    if (!canvas) return 0;
-    CGContextScaleCTM(canvas,Scale,Scale);
     MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
         MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
-    texture = [surface.device newTextureWithDescriptor:desc];
-    return texture != nil;
-}
-
-static void upload(const bool *dirty) {
-    size_t stride = CGBitmapContextGetBytesPerRow(canvas);
-    const char *bytes = CGBitmapContextGetData(canvas);
-    int pixels = CellH*Scale;
-    for (int row = 0; row < rows;) {
-        if (!dirty[row]) { row++; continue; }
-        int first = row++;
-        while (row < rows && dirty[row]) row++;
-        int y = first*pixels;
-        [texture replaceRegion:MTLRegionMake2D(0,y,texture.width,(row-first)*pixels) mipmapLevel:0
-            withBytes:bytes+stride*y bytesPerRow:stride];
-    }
+    NSUInteger alignment = [surface.device minimumLinearTextureAlignmentForPixelFormat:desc.pixelFormat];
+    NSUInteger stride = (w*4 + alignment-1) / alignment * alignment;
+    id<MTLBuffer> buffer = [surface.device newBufferWithLength:stride*h options:MTLResourceStorageModeShared];
+    id<MTLTexture> next = [buffer newTextureWithDescriptor:desc offset:0 bytesPerRow:stride];
+    if (!next) return 0;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(buffer.contents,w,h,8,stride,cs,
+        kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(cs);
+    if (!bitmap) return 0;
+    CGContextScaleCTM(bitmap,Scale,Scale);
+    if (canvas) CGContextRelease(canvas);
+    canvas = bitmap;
+    texture = next;
+    cols = width; rows = height;
+    return 1;
 }
 
 static void configureLayer(CGSize size, int background) {
@@ -92,13 +87,15 @@ static void submitLatest(void) {
         id<MTLTexture> source;
         int background;
         @synchronized (frameLock) {
+            if (failed) return;
             source = pending;
             background = pendingBackground;
         }
-        // Never block the input loop or hold the upload lock across nextDrawable.
+        // Never block the input loop or hold the frame lock across nextDrawable.
         configureLayer(CGSizeMake(source.width,source.height),background);
         id<CAMetalDrawable> drawable = [surface nextDrawable];
         @synchronized (frameLock) {
+            if (failed) return;
             // A resize or theme change superseded this drawable during acquisition.
             if (source != pending || background != pendingBackground) continue;
             pending = nil;
@@ -115,8 +112,6 @@ static void submitLatest(void) {
     }
 }
 
-// Allow CPU painting to overlap the GPU blit. Only the next write into the
-// shared texture (or a synchronous frame observer) needs to fence that read.
 static BOOL finishRead(void) {
     if (failed) return NO;
     if (!reading) return YES;
@@ -126,16 +121,20 @@ static BOOL finishRead(void) {
     return !failed;
 }
 
-int present(int background, const bool *dirty) {
-    @synchronized (frameLock) {
-        if (!finishRead()) return 0;
-        upload(dirty);
-        BOOL schedule = !pending;
-        pending = texture;
-        pendingBackground = background;
-        if (schedule) dispatch_async(presenter, ^{ submitLatest(); });
+// A blit may start only between complete paints. Fence the last GPU read
+// before Core Graphics writes directly into the shared buffer.
+int frame(int background, int (*draw)(void)) {
+    @autoreleasepool {
+        @synchronized (frameLock) {
+            if (!finishRead()) return 0;
+            if (!draw()) { failed = YES; return 0; }
+            BOOL schedule = !pending;
+            pending = texture;
+            pendingBackground = background;
+            if (schedule) dispatch_async(presenter, ^{ submitLatest(); });
+            return 1;
+        }
     }
-    return 1;
 }
 
 // Integration probes read pixels and benchmarks time GPU completion.
@@ -143,7 +142,6 @@ int waitForPresentation(void) {
     dispatch_sync(presenter, ^{});
     @synchronized (frameLock) { return finishRead(); }
 }
-void frame(void (*draw)(void)) { @autoreleasepool { draw(); } }
 
 // Borrowed until the next resize. Read only after presentation completes.
 void *currentTexture(void) { return (__bridge void *)texture; }

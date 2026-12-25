@@ -7,9 +7,8 @@ namespace Nagi.Rendering;
 static unsafe class FrameRenderer
 {
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
-    [DllImport("MacView")] static extern int present(int background, bool* dirty);
     [DllImport("MacView")] static extern int waitForPresentation();
-    [DllImport("MacView")] static extern void frame(delegate* unmanaged<void> draw);
+    [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
     [DllImport("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
@@ -69,9 +68,9 @@ static unsafe class FrameRenderer
     {
         grid = source;
         failure = null;
-        frame(&Draw);
+        int submitted = frame(source.Background, &Draw);
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
-        if (waitForCompletion && waitForPresentation() == 0)
+        if (submitted == 0 || (waitForCompletion && waitForPresentation() == 0))
             throw new IOException("Metal presentation failed");
     }
 
@@ -110,7 +109,7 @@ static unsafe class FrameRenderer
     }
 
     [UnmanagedCallersOnly]
-    static void Draw()
+    static int Draw()
     {
         try
         {
@@ -127,10 +126,21 @@ static unsafe class FrameRenderer
             // Retain the fast, merged root rows at rest. During split motion
             // paint each window at its own offset, below all floating windows.
             WindowGrid? root = null;
+            int coveredTop = 0, coveredBottom = 0;
             bool rootCursor = true;
             foreach (var layer in grid.VisibleLayers)
             {
-                if (!layer.Separate && layer.ScrollOffset != 0) root = grid.Root;
+                if (!layer.Separate && layer.ScrollOffset != 0)
+                {
+                    root = grid.Root;
+                    // A full-width split paints every pixel, including the
+                    // exposed portion of the incoming row at either edge.
+                    if (layer.Left == 0 && layer.Columns == grid.Width && layer.Width == grid.Width)
+                    {
+                        coveredTop = layer.Top;
+                        coveredBottom = layer.Top + Math.Min(layer.Height, layer.Rows);
+                    }
+                }
                 if (layer.Id == grid.CursorGrid) rootCursor = !layer.Separate;
             }
             if (root != null) rootCursor = grid.CursorGrid == 1;
@@ -140,7 +150,8 @@ static unsafe class FrameRenderer
                 int end = first + 1;
                 while (end < grid.Height && grid.Dirty[end]) end++;
                 for (int y = first; y < end; y++)
-                    grid.SchedulePreview(y, stamp, renderer.Draw(now, grid, y, rootCursor ? grid.X : -1, grid.Y, root));
+                    grid.SchedulePreview(y, stamp, y >= coveredTop && y < coveredBottom
+                        ? 0 : renderer.Draw(now, grid, y, rootCursor ? grid.X : -1, grid.Y, root));
                 foreach (var layer in grid.VisibleLayers)
                 {
                     if (root == null && !layer.Separate) continue;
@@ -163,10 +174,8 @@ static unsafe class FrameRenderer
                     grid.Graphics.Paint(grid, y, root == null ? grid[y] : root[y]);
                 first = end;
             }
-            fixed (bool* dirty = grid.Dirty)
-                if (present(grid.Background, dirty) == 0)
-                    throw new IOException("Metal presentation failed");
+            return 1;
         }
-        catch (Exception ex) { failure = ex; }
+        catch (Exception ex) { failure = ex; return 0; }
     }
 }

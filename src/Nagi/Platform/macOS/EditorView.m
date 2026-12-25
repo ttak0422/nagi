@@ -319,7 +319,12 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, Trackpa
     window.delegate = view;
     NSApp.delegate = view;
     installMainMenu();
-    if (background) [window orderBack:nil];
+    if (background) {
+        // Background probes inject their own events. Don't intercept the
+        // user's clicks or momentum scrolling during a measurement.
+        window.ignoresMouseEvents = YES;
+        [window orderBack:nil];
+    }
     else { [window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
     return 1;
 }

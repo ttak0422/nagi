@@ -154,12 +154,10 @@ static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *
 
 void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int, double, int *);
 
-int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell *cells, int count,
+                    const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
     int delay = 0;
     const unichar *base = text;
-    Canvas target = currentCanvas();
-    CGContextRef canvas = target.context;
-    int bottom = (target.rows-y-1)*CellH;
     CGRect band = pixelAlignedRow(canvas, CGRectMake(0,bottom,0,CellH));
     // Fill each contiguous background in one operation before drawing the glyphs.
     for (int i=0, x=0; i<count;) {
@@ -237,6 +235,77 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
         text += c.length;
     }
     return delay;
+}
+
+// Reuse the ink at any integral pixel offset, before drawing images and
+// overlays. The key owns a copy of the resolved cells and their UTF-16 text.
+static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, int count,
+                      const unichar *text, int length, const DrawCursor *cursor) {
+    NSCache *cache = rowCache(canvas);
+    // Only the rendering thread uses this scratch key. Copy it on insertion.
+    static NSMutableData *key;
+    if (!key) key = [NSMutableData new];
+    key.length = 0;
+    [key appendBytes:&count length:sizeof(count)];
+    [key appendBytes:text length:length*sizeof(*text)];
+    [key appendBytes:cells length:count*sizeof(*cells)];
+    id image = [cache objectForKey:key];
+    if (!image) {
+        size_t w = rect.size.width*Scale, h = CellH*Scale;
+        CGContextRef buffer = CGBitmapContextCreate(NULL,w,h,8,w*4,CGBitmapContextGetColorSpace(canvas),
+            kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
+        if (!buffer) return NO;
+        CGContextScaleCTM(buffer,Scale,Scale);
+        paintRow(buffer,0,0,cells,count,text,NULL,cursor);
+        image = CFBridgingRelease(CGBitmapContextCreateImage(buffer));
+        CGContextRelease(buffer);
+        if (!image) return NO;
+        [cache setObject:image forKey:[key copy] cost:w*h*4 + key.length];
+    }
+    CGContextDrawImage(canvas,rect,(__bridge CGImageRef)image);
+    return YES;
+}
+
+static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells, int count,
+                          const unichar *text, const DrawCursor *cursor) {
+    if (!count || cursor->index >= 0 || CGContextGetCTM(canvas).a != Scale) return NO;
+    int columns = 0;
+    for (int i = 0; i < count; i++) {
+        if (cells[i].bg < 0 || cells[i].flags >> 8) return NO;
+        columns += cells[i].width;
+    }
+    // Keep the uniform empty tail out of the bitmap, especially on wide screens.
+    int bg = cells[count-1].bg;
+    while (count && cells[count-1].bg == bg && !cells[count-1].length &&
+           !(cells[count-1].flags & (4 | 8)) && (count == 1 || cells[count-2].iconColumns != 2))
+        count--;
+
+    // A changing line number should invalidate only the first strip. Keep
+    // wide glyphs and icons that borrow an adjacent space in one piece.
+    int x = 0;
+    for (int i = 0; i < count;) {
+        int start = i, width = 0, length = 0;
+        do {
+            width += cells[i].width;
+            length += cells[i++].length;
+        } while (i < count && (width < 32 || cells[i-1].iconColumns == 2));
+        CGRect rect = CGRectMake(x*CellW,bottom,width*CellW,CellH);
+        if (!drawStrip(canvas,rect,cells+start,i-start,text,length,cursor)) return NO;
+        text += length;
+        x += width;
+    }
+    if (columns > x) {
+        color(canvas,bg);
+        CGContextFillRect(canvas,CGRectMake(x*CellW,bottom,(columns-x)*CellW,CellH));
+    }
+    return YES;
+}
+
+int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+    Canvas target = currentCanvas();
+    int bottom = (target.rows-y-1)*CellH;
+    if (drawCachedRow(target.context,bottom,cells,count,text,cursor)) return 0;
+    return paintRow(target.context,bottom,now,cells,count,text,styles,cursor);
 }
 
 static const CGFloat shadowExtent = 10;
@@ -325,8 +394,11 @@ void beginWindow(int left, int top, int columns, double scale,
         beginFloatFrame(ctx,CGRectMake(left*CellW,(target.rows-top)*CellH-h,w,h),paint);
     } else {
         CGContextClipToRect(ctx,clip);
-        color(ctx,paint->bg);
-        CGContextFillRect(ctx,clip);
+        // Ordinary rows already fill the entire clip with opaque backgrounds.
+        if (scale != 1 || columns > paint->width || end > top + paint->height) {
+            color(ctx,paint->bg);
+            CGContextFillRect(ctx,clip);
+        }
     }
     CGContextTranslateCTM(ctx,left*CellW,(target.rows-top)*CellH);
     CGContextScaleCTM(ctx,scale,scale);

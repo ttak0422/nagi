@@ -60,6 +60,8 @@ sealed class RowRenderer
         {
             var cell = line[x];
             ref var dst = ref cells[count++];
+            // The native raster cache compares all fields of the resolved cell.
+            dst = default;
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
             (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
             // The native frame replaces only its own glyphs. Keep cell backgrounds,
@@ -69,7 +71,7 @@ sealed class RowRenderer
             {
                 if (shadow) dst.Background = -1; // Keep the shadow over the grid below.
                 dst.Width = 1;
-                dst.Length = dst.Flags = 0;
+                dst.Flags = 0;
                 x++;
                 continue;
             }
@@ -89,7 +91,6 @@ sealed class RowRenderer
                 ReadOnlySpan<Cell> source = line;
                 if (decoration is >= 9 and <= 14 && (scrolling || y > 0))
                     source = scrolling ? layer!.Viewport.Row(y - 1) : layer == null ? grid[y - 1] : layer[y - 1];
-                dst.SelectionStart = dst.SelectionEnd = 0;
                 if (decoration >= 128)
                 {
                     dst.Fill = dst.Background;
@@ -132,7 +133,6 @@ sealed class RowRenderer
                     x++;
                 }
                 dst.Width = x - start;
-                dst.IconColumns = 0;
                 dst.Length = text.AsSpan(offset, used - offset).TrimEnd(' ').Length;
                 used = offset + dst.Length;
                 if (target < start || target >= x) continue;

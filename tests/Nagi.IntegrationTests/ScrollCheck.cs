@@ -27,6 +27,13 @@ sealed class ScrollCheck
             edgePixel(texture, x, y + last, 0, 0) != Color(upper) ||
             edgePixel(texture, x, y + last + 1, 0, -1) != Color(lower))
             throw new IOException($"Wrong scroll pixels in grid {w.Id} at offset {w.ScrollOffset}");
+        // Identical text with alternating foreground colors crosses the
+        // boundary between two cached strips. Check both sides of the seam.
+        if (!w.Floating)
+            for (int dx = -1; dx <= 0; dx++)
+                if (edgePixel(texture, w.Left + 32, y, dx, 0) != upper ||
+                    edgePixel(texture, w.Left + 32, y + 1, dx, -1) != lower)
+                    throw new IOException($"Wrong scroll glyphs in grid {w.Id} at offset {w.ScrollOffset}");
         if (w.Floating && (edgePixel(texture, x, w.Top, 0, 0) != Edge ||
             edgePixel(texture, x, w.Top + w.Height, 0, -1) != Edge))
             throw new IOException("Scrolling displaced the float border");
@@ -42,20 +49,24 @@ sealed class ScrollCheck
                     nagi.g.scroll_easing = 'spring'
                     nagi.g.scroll_duration = 0.125
                     local a = vim.api
-                    vim.cmd('tabnew | setlocal bufhidden=wipe | set mouse=a mousescroll=ver:1,hor:1')
+                    vim.cmd('tabnew | setlocal bufhidden=wipe nowrap | set mouse=a mousescroll=ver:1,hor:1')
                     local ns = a.nvim_create_namespace('test.scroll')
                     a.nvim_set_hl(0, 'ScrollOdd', {bg=0xe05c74})
                     a.nvim_set_hl(0, 'ScrollEven', {bg=0x43a0d4})
                     a.nvim_set_hl(0, 'ScrollEdge', {fg=0xf7c830})
-                    local lines = vim.tbl_map(function(i) return string.format('%02d        x', i) end, vim.fn.range(1, 80))
+                    a.nvim_set_hl(0, 'InkOdd', {fg=0xe05c74})
+                    a.nvim_set_hl(0, 'InkEven', {fg=0x43a0d4})
+                    local lines = vim.tbl_map(function(i) return string.format('%02d%29s██', i, 'x') end, vim.fn.range(1, 80))
                     a.nvim_buf_set_lines(0,0,-1,false,lines)
                     for i=1,#lines do
                         a.nvim_buf_set_extmark(0,ns,i-1,0,{end_col=10,hl_group=i%2==1 and 'ScrollOdd' or 'ScrollEven'})
+                        a.nvim_buf_set_extmark(0,ns,i-1,31,{end_col=#lines[i],hl_group=i%2==1 and 'InkOdd' or 'InkEven'})
                     end
                     vim.cmd('vsplit')
                     local win = a.nvim_open_win(0,false,{relative='editor',row=5,col=12,width=16,height=5,
                         style='minimal',border='single'})
                     vim.wo[win].winhighlight = 'FloatBorder:ScrollEdge'
+                    vim.wo[win].wrap = false
                 """.Replace('\n', ' '));
             return false;
         }

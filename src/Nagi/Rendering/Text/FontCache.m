@@ -10,6 +10,7 @@ void getCellSize(int *width, int *height) {
 }
 static CGFloat baseline = 5;
 static NSCache<NSString *, id> *lines;
+static NSCache<NSData *, id> *rows;
 static id ascii[4][128];
 static NSFont *fonts[4];
 
@@ -37,6 +38,7 @@ int setGuiFont(const char *family, double size, int snapWindow) {
         applied = YES;
     });
     if (applied) {
+        [rows removeAllObjects];
         [lines removeAllObjects];
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 128; j++) ascii[i][j] = nil;
@@ -45,6 +47,20 @@ int setGuiFont(const char *family, double size, int snapWindow) {
 }
 
 CGFloat fontBaseline(void) { return baseline; }
+
+NSCache<NSData *, id> *rowCache(CGContextRef canvas) {
+    static size_t lastSize;
+    size_t size = CGBitmapContextGetBytesPerRow(canvas)*CGBitmapContextGetHeight(canvas);
+    if (size != lastSize) {
+        lastSize = size;
+        if (!rows) rows = [NSCache new];
+        // Leave room for incoming and outgoing rows. A smaller cache can
+        // evict the entire visible area on every pass through a dense file.
+        rows.totalCostLimit = MIN(2*size,192*1024*1024);
+        rows.countLimit = 4096;
+    }
+    return rows;
+}
 
 static NSFont *fontForStyle(int style) {
     return fonts[style] ?: [NSFont fontWithName:
