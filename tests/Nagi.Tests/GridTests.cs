@@ -200,6 +200,23 @@ public class GridTests : IDisposable
     }
 
     [Test]
+    public async Task GridLinesReuseAsciiAndPreserveGraphemesAndStyleRuns()
+    {
+        Redraw("grid_resize", 1, 9, 1);
+        var reader = new MessagePackReader(MessagePackSerializer.ConvertFromJson("""
+            [["grid_line", [1,0,0,[["a",1],["日"],[""],["é",2],["a"],["👩‍💻"],[""],[" ",3,2]],false]],["flush",[]]]
+            """));
+        try { grid.Redraw(ref reader); }
+        finally { reader.Dispose(); }
+        Cell[] expected = [
+            new("a", 1), new("日", 1), new("", 1), new("é", 2), new("a", 2),
+            new("👩‍💻", 2), new("", 2), new(" ", 3), new(" ", 3)
+        ];
+        for (int i = 0; i < expected.Length; i++) await Assert.That(grid[0][i]).IsEqualTo(expected[i]);
+        await Assert.That(ReferenceEquals(grid[0][0].Text, grid[0][4].Text)).IsTrue();
+    }
+
+    [Test]
     public async Task ScrollRespectsBoundsAndClearsExposedCells()
     {
         var buffer = new WindowGrid(2);

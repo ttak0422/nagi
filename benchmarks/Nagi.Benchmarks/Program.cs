@@ -49,7 +49,7 @@ static int Scroll(int columns, int rows)
 {
     const int Warmup = 3, Count = 15, Lines = 8;
     int moves = -1;
-    long previous = 0;
+    long previous = 0, allocated = 0;
     double lastOffset = -1;
     List<double> gaps = [];
 
@@ -86,6 +86,9 @@ static int Scroll(int columns, int rows)
         lastOffset = window.ScrollOffset;
         if (lastOffset != 0) return;
         lastOffset = -1;
+        // The reader processes all redraws and invokes this callback on the same thread.
+        if (moves == Warmup) allocated = GC.GetAllocatedBytesForCurrentThread();
+        if (moves == Warmup + Count) allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         if (++moves > Warmup + Count) rpc.Send("nvim_command", "qa!");
         else rpc.Send("nvim_input", $"{Lines}<C-e>");
     }
@@ -99,6 +102,7 @@ static int Scroll(int columns, int rows)
     if (status != 0 || moves != Warmup + Count + 1 || gaps.Count <= Count) return 1;
     gaps.Sort();
     Console.WriteLine($"{columns}x{rows}, {Count} scrolls, {gaps.Count} submitted frames, " +
-        $"gaps p50 {gaps[gaps.Count / 2]:F2} ms, p95 {gaps[gaps.Count * 95 / 100]:F2} ms");
+        $"gaps p50 {gaps[gaps.Count / 2]:F2} ms, p95 {gaps[gaps.Count * 95 / 100]:F2} ms, " +
+        $"reader allocated {allocated / Count:N0} bytes/scroll");
     return 0;
 }

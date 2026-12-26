@@ -192,6 +192,18 @@ sealed class WindowGrid(int id)
         if (last > first) dirty.AsSpan(first, last - first).Fill(true);
     }
 
+    // Neovim encodes single ASCII glyphs as one-byte fixstrs. Share just this
+    // bounded alphabet; larger graphemes and wide-cell tails use the usual reader.
+    static readonly string[] Ascii = Enumerable.Range(0, 128).Select(i => ((char)i).ToString()).ToArray();
+
+    static string? ReadCellText(ref MessagePackReader r)
+    {
+        if (!r.TryPeek(out byte code) || code != MessagePackCode.MinFixStr + 1) return r.ReadString();
+        Span<byte> token = stackalloc byte[2];
+        r.ReadRaw(token);
+        return token[1] < Ascii.Length ? Ascii[token[1]] : System.Text.Encoding.UTF8.GetString(token[1..]);
+    }
+
     public void Line(ref MessagePackReader r, bool[] dirty, Dictionary<int, Style> styles)
     {
         int row = r.ReadInt32(), col = r.ReadInt32(), style = 0;
@@ -204,7 +216,7 @@ sealed class WindowGrid(int id)
         for (int count = r.ReadArrayHeader(); count > 0; count--)
         {
             int n = r.ReadArrayHeader();
-            var text = r.ReadString();
+            var text = ReadCellText(ref r);
             if (n >= 2)
             {
                 style = r.ReadInt32();
