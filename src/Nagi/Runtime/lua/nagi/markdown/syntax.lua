@@ -39,6 +39,9 @@ function M.highlights()
   local shade = vim.o.background == 'dark' and 0x303846 or 0xe9edf2
   api.nvim_set_hl(0, 'NagiInlineCode', { bg = raw.bg or shade })
   api.nvim_set_hl(0, 'NagiTableHeader', { bold = true })
+  -- A separator background would mask CursorLine on virtual text overlays.
+  local separator = api.nvim_get_hl(0, { name = 'WinSeparator', link = false })
+  api.nvim_set_hl(0, 'NagiTableBorder', { fg = separator.fg })
   api.nvim_set_hl(0, 'NagiMetadata', { bg = shade })
   for level = 1, 6 do
     -- A link loses the distinct top/bottom names in the UI highlight metadata.

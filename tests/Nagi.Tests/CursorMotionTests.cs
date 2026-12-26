@@ -35,6 +35,27 @@ public class CursorMotionTests : IDisposable
 
     const string Jump = """["grid_cursor_goto",[2,5,11]],["flush",[]]""";
 
+    [Test]
+    public async Task WrappedTableMovesAnimateVerticallyWithoutCrossingEmptyCells()
+    {
+        Open();
+        grid.ShiftTableAnchor(1001, 0, 1);
+        Redraw("""
+            ["win_viewport",[2,1001,0,10,0,6,50,-1]],
+            ["grid_cursor_goto",[2,2,1]],["flush",[]]
+            """);
+        await Assert.That(grid.Motion.Active).IsTrue();
+        grid.ShiftTableAnchor(1001, 0, 1);
+        Redraw("""
+            ["win_viewport",[2,1001,0,10,0,16,50,-1]],
+            ["grid_cursor_goto",[2,3,18]],["flush",[]]
+            """);
+        await Assert.That(grid.Motion.Active).IsFalse();
+        await Assert.That(grid.LocalX).IsEqualTo(18);
+        Redraw(Jump);
+        await Assert.That(grid.Motion.Active).IsTrue();
+    }
+
     void OpenSplits() => Redraw("""
         ["grid_resize",[1,40,15],[2,19,14],[3,20,14]],
         ["win_pos",[2,1001,0,0,19,14],[3,1002,0,20,20,14]],

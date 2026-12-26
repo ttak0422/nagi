@@ -13,7 +13,18 @@ sealed partial class Grid
     public int CursorBackground { get; private set; }
     (int Grid, int Row, int Column) position;
     (int Grid, int Row, int Column)? pendingCursor;
+    int tableGrid;
     bool clearSmear, resetLocalSmear;
+
+    public void ShiftTableAnchor(int window, int row, int shift)
+    {
+        foreach (var layer in layers)
+        {
+            if (layer.Window != window) continue;
+            layer.Viewport.ShiftAnchor(row, shift);
+            if (layer.Id == CursorGrid) tableGrid = layer.Id;
+        }
+    }
 
     void RestartCursor()
     {
@@ -30,6 +41,10 @@ sealed partial class Grid
         bool visible = Cursor.Visible;
         Cursor.Restart(now);
         if (position == next && visible == Cursor.Visible) return;
+        // A continuation may only have text in another column. Keep vertical
+        // motion smooth without stretching the cursor across empty cells.
+        if (tableGrid == CursorGrid && next.Grid == CursorGrid && next.Column != LocalX)
+            StopSmear(reset: true);
         DamageCursor();
         position = next;
         DamageCursor();

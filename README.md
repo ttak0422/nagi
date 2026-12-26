@@ -7,11 +7,3 @@
 </p>
 
 [![Nagi showing images and inline tags on the left and Mermaid diagrams on the right](assets/demo.png)](demo.md)
-
-## Try the demo
-
-Run this command from the repository root to open the [Markdown demo](demo.md).
-
-```sh
-nix run . -- --clean -S scripts/demo.lua
-```

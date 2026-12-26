@@ -97,6 +97,28 @@ public class ViewportTests : IDisposable
     }
 
     [Test]
+    public async Task TableAnchorChangesPreserveRealScrollingAtTheWindowEdge()
+    {
+        var w = Open();
+        // At the bottom of a tall cell the topfill stays constant while the
+        // source row moves down one slice. Leaving it restores all 14 slices.
+        w.Viewport.ShiftAnchor(0, 1);
+        Redraw("""
+            ["grid_line",[2,1,0,[["B"]],false]],
+            ["win_viewport",[2,1001,0,1,0,81,20,0]],["flush",[]]
+            """);
+        await Assert.That(w.ScrollOffset is > 0 and < 1).IsTrue();
+        w.Viewport.Advance(Environment.TickCount64 + 500, null);
+        w.Viewport.ShiftAnchor(0, -14);
+        w.Viewport.ShiftAnchor(1, 2);
+        Redraw("""["win_viewport",[2,1001,1,2,1,0,20,15]],["flush",[]]""");
+        await Assert.That(w.ScrollOffset is > 0 and < 1).IsTrue();
+        w.Viewport.Advance(Environment.TickCount64 + 500, null);
+        Redraw("""["win_viewport",[2,1001,1,2,1,1,20,0]],["flush",[]]""");
+        await Assert.That(w.ScrollOffset).IsZero();
+    }
+
+    [Test]
     [Arguments("""["win_viewport",[2,1001,10,14,10,0,20,9]]""")]
     [Arguments("""["win_viewport",[2,1001,2,6,2,0,21,1]]""")]
     [Arguments("""["win_viewport_margins",[2,1001,0,0,0,0]]""")]
