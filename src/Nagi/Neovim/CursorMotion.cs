@@ -36,7 +36,7 @@ sealed class CursorMotion
         var previous = Target;
         Target = (grid, x, y, width);
         int dx = x - previous.X, dy = y - previous.Y;
-        // Ordinary splits share screen coordinates. Grid 1 is the root UI
+        // Splits and floats share screen coordinates. Grid 1 is the root UI
         // (including the command line), and 0 means no previous cursor.
         bool sameCanvas = grid == previous.Grid || (grid > 1 && previous.Grid > 1);
         if (!sameCanvas || (dx == 0 && dy == 0) || !settings.Smear || settings.Duration == 0 ||

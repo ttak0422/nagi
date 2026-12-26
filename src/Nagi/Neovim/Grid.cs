@@ -228,7 +228,8 @@ sealed partial class Grid(Action<Grid> present)
                         r.Skip(); // Window handle. Margins can arrive before win_float_pos.
                         var margins = window.Viewport.Margins;
                         window.SetMargins(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), Dirty);
-                        if (margins != window.Viewport.Margins) ResetSmear(window);
+                        if (margins != window.Viewport.Margins && window.Id == Motion.Target.Grid)
+                            resetLocalSmear = true;
                         n -= 6;
                         break;
                     case "msg_set_pos":
@@ -238,7 +239,7 @@ sealed partial class Grid(Action<Grid> present)
                     case "win_hide":
                     case "win_close":
                     case "grid_destroy":
-                        Hide(r.ReadInt32(), name == "grid_destroy");
+                        Hide(r.ReadInt32(), name);
                         n--;
                         break;
                     case "default_colors_set":
@@ -287,7 +288,7 @@ sealed partial class Grid(Action<Grid> present)
                         n -= 2;
                         break;
                     case "mode_change":
-                        StopSmear(reset: true);
+                        resetLocalSmear = true;
                         r.Skip();
                         Cursor.Select(r.ReadInt32());
                         RestartCursor();

@@ -160,15 +160,17 @@ sealed partial class Grid
         layoutChanged = true;
     }
 
-    void Hide(int id, bool destroy)
+    void Hide(int id, string reason)
     {
         if (!windows.TryGetValue(id, out var layer)) return;
-        ResetSmear(layer);
+        // A closing float sends win_close and grid_destroy before the return
+        // cursor in the same redraw. A tab switch sends win_hide instead.
+        if (!layer.Floating || reason == "win_hide") ResetSmear(layer);
         layer.Damage(Dirty);
         layer.Viewport.Reset();
         layer.Visible = false;
         layers.Remove(layer);
-        if (destroy) windows.Remove(id);
+        if (reason == "grid_destroy") windows.Remove(id);
     }
 
     void DamageCursor()

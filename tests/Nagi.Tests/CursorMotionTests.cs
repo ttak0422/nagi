@@ -69,6 +69,51 @@ public class CursorMotionTests : IDisposable
         await Assert.That(grid.Motion.Active).IsFalse();
     }
 
+    const string Prompt = """
+        ["grid_resize",[3,16,5],[4,14,3]],
+        ["win_float_pos",[3,1002,"NW",1,3,10,false,50,1,3,10],[4,1003,"NW",1,4,11,false,51,2,4,11]],
+        ["grid_cursor_goto",[4,0,1]]
+        """;
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task FloatingPromptKeepsMotionAcrossInsertAndClose(bool separateModeRedraw)
+    {
+        Open();
+        // A winbar appears on the old window as the picker opens a separate
+        // border behind the prompt, then starts Insert.
+        Redraw("""["win_viewport_margins",[2,1001,1,0,0,0]]""");
+        Redraw(Prompt);
+        if (separateModeRedraw) Redraw("""["flush",[]]""");
+        Redraw("""
+            ["grid_cursor_goto",[4,0,2]],["mode_change",["insert",1]],["flush",[]]
+            """);
+        await Assert.That(grid.Motion.Active).IsTrue();
+        await Assert.That(grid.Motion.Target).IsEqualTo((4, 13, 4, 1));
+        grid.Motion.Stop();
+        Redraw("""
+            ["win_close",[3],[4]],["grid_destroy",[3],[4]],
+            ["grid_cursor_goto",[2,1,1]],["mode_change",["normal",0]],["flush",[]]
+            """);
+        await Assert.That(grid.Motion.Active).IsTrue();
+        await Assert.That(grid.Motion.Tail).IsEqualTo(new CursorMotion.Position(13, 4, 1));
+    }
+
+    [Test]
+    [Arguments("""["win_hide",[3],[4]],["grid_cursor_goto",[2,7,2]]""")]
+    [Arguments("""["win_close",[3],[4]],["grid_destroy",[3],[4]],["flush",[]],["grid_cursor_goto",[2,7,2]]""")]
+    [Arguments("""["win_close",[3]],["grid_cursor_goto",[2,4,13]]""")]
+    [Arguments("""["grid_resize",[5,4,3]],["win_float_pos",[5,1004,"NW",1,3,9,true,52,3,3,9]]""")]
+    public async Task HiddenWindowsAndObscuredCaretsStopFloatMotion(string change)
+    {
+        Open();
+        Redraw(Prompt + """,["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsTrue();
+        Redraw(change + """,["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsFalse();
+    }
+
     [Test]
     public async Task OnlyFinalPositionsStartMotionAndLogicalCursorMovesImmediately()
     {
@@ -211,6 +256,7 @@ public class CursorMotionTests : IDisposable
 
     [Test]
     [Arguments("""["grid_cursor_goto",[1,12,1]]""")]
+    [Arguments("""["grid_resize",[5,40,1]],["msg_set_pos",[5,14,false," ",0,3]],["grid_cursor_goto",[5,0,4]]""")]
     [Arguments("""["grid_resize",[1,41,15]]""")]
     [Arguments("""["win_pos",[2,1001,2,2,24,10]]""")]
     [Arguments("""["win_viewport_margins",[2,1001,1,0,0,0]]""")]

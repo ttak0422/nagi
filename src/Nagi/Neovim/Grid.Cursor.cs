@@ -7,7 +7,7 @@ sealed partial class Grid
     public CursorSettings CursorSettings { get; private set; }
     public readonly CursorMotion Motion = new();
     public int CursorBackground { get; private set; }
-    bool cursorPlaced, clearSmear;
+    bool cursorPlaced, clearSmear, resetLocalSmear;
 
     public void SetCursorSettings(CursorSettings settings)
     {
@@ -28,24 +28,35 @@ sealed partial class Grid
         else if (Motion.Active && layer.Id == Motion.OriginGrid) StopSmear();
     }
 
-    bool UsesRootCells(WindowGrid layer) =>
-        !layer.Separate && layer.ScrollOffset == 0 && FontSize(layer.Window) == null;
+    // An unscaled float uses the same screen cells as a split, even though
+    // its text is painted separately. Message grids have no window handle.
+    bool UsesScreenCells(WindowGrid layer) =>
+        (!layer.Floating || layer.Window > 0) && layer.Scale == 1 &&
+        layer.ScrollOffset == 0 && FontSize(layer.Window) == null;
 
     // Resolve once per committed redraw. Intermediate grid_cursor_goto events
     // can refer to windows that have moved or disappeared by the final flush.
     void CommitCursor(long now)
     {
+        if (resetLocalSmear)
+        {
+            resetLocalSmear = false;
+            // Opening a picker can change the old window's winbar and then
+            // enter Insert in the next redraw. Keep the focus transition.
+            if (Motion.Target.Grid == CursorGrid && (!Motion.Active || Motion.OriginGrid == CursorGrid))
+                StopSmear(reset: true);
+        }
+        if (!cursorPlaced || !windows.TryGetValue(CursorGrid, out var layer) ||
+            !layer.Visible || !UsesScreenCells(layer) ||
+            (uint)LocalX >= layer.Width || (uint)LocalY >= layer.Height)
+        {
+            StopSmear(reset: true);
+            return;
+        }
         if (!Cursor.Visible)
         {
             // A blink hides the shape but retains the last known position.
             StopSmear(reset: Cursor.Busy);
-            return;
-        }
-        if (!cursorPlaced || !windows.TryGetValue(CursorGrid, out var layer) ||
-            !layer.Visible || !UsesRootCells(layer) ||
-            (uint)LocalX >= layer.Width || (uint)LocalY >= layer.Height)
-        {
-            StopSmear(reset: true);
             return;
         }
         var row = layer[LocalY];
@@ -62,19 +73,24 @@ sealed partial class Grid
         }
         Motion.Move(layer.Id, x, y, width, now, CursorSettings, Scroll.Easing);
         CursorBackground = Colors(cell.Style, true).bg;
-        // Ordinary splits share the bitmap, so a trail may cross their
-        // separators. Keep it off floats, scaled grids and moving viewports.
-        var tail = Motion.Tail;
+        if (!Motion.Active) return;
         foreach (var other in layers)
         {
-            if (other == layer || (layer.Id != 1 && UsesRootCells(other))) continue;
-            int outset = other.Floating ? 1 : 0;
+            // A floating prompt may have its own border or backdrop underneath.
+            if (other == layer || (layer.Floating && other.Order < layer.Order) ||
+                (layer.Id != 1 && !other.Floating && UsesScreenCells(other))) continue;
+
+            // The trail can leave its own float, but the destination caret
+            // must still be visible if that float stays open.
+            bool leaving = other.Floating && other.Id == Motion.OriginGrid;
+            var tail = leaving ? new CursorMotion.Position(x, y, width) : Motion.Tail;
+            int outset = other.Floating && !leaving ? 1 : 0;
             if (other.Left - outset < Math.Max(x + width, tail.X + tail.Width) &&
                 other.Left + other.Columns + outset > Math.Min(x, tail.X) &&
                 other.Top - outset < Math.Max(y, tail.Y) + 1 &&
                 other.Top + other.Rows + outset > Math.Min(y, tail.Y))
             {
-                StopSmear(reset: true);
+                StopSmear();
                 return;
             }
         }

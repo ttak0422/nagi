@@ -13,10 +13,15 @@ sealed class CursorCheck
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int y);
 
     const int Color = 0x28c196;
-    enum Step { Start, Ready, Horizontal, Diagonal, Reverse, Disable, SideBySide, Right, Stacked, Down, Closed }
+    enum Step
+    {
+        Start, Ready, Horizontal, Diagonal, Reverse, Disable, SideBySide, Right, Stacked, Down,
+        Single, EnterFloat, FloatReady, InsideFloat, FloatMoved, LeaveFloat, Returned, ReenterFloat, CloseFloat, Closed
+    }
     Step step;
     CursorSettings startup;
     nint image;
+    int floatWindow;
     bool extended, shortened, diagonal;
     public string Status => step.ToString();
 
@@ -36,11 +41,11 @@ sealed class CursorCheck
             if (cursorInkMatches(image, currentTexture(), grid.X, grid.Y, width, Color) == 0)
                 throw new IOException($"Missing or obscured cursor glyph during {step}");
         }
-        void CheckSplit(int x, int y)
+        void CheckTrail(int x, int y)
         {
             CheckInk(1);
             if (!grid.Motion.Active || !Filled(x, y) || cellPixel(currentTexture(), x, y) == Color)
-                throw new IOException($"Cursor smear did not cross the split separator moving {step}");
+                throw new IOException($"Missing cursor trail at ({x}, {y}) during {step}");
         }
         switch (step)
         {
@@ -107,7 +112,7 @@ sealed class CursorCheck
                 rpc.Send("nvim_input", "<C-w>l");
                 break;
             case Step.Right when grid.X > 15:
-                CheckSplit(grid.X - grid.LocalX - 1, grid.Y);
+                CheckTrail(grid.X - grid.LocalX - 1, grid.Y);
                 step = Step.Stacked;
                 Lua("vim.cmd('wincmd K')");
                 break;
@@ -116,7 +121,54 @@ sealed class CursorCheck
                 rpc.Send("nvim_input", "<C-w>j");
                 break;
             case Step.Down when grid.Y > 2:
-                CheckSplit(grid.X, grid.Y - grid.LocalY - 1);
+                CheckTrail(grid.X, grid.Y - grid.LocalY - 1);
+                step = Step.Single;
+                Lua("vim.cmd('only')");
+                break;
+            case Step.Single when grid.X == 15 && grid.Y == 2 && !grid.Motion.Active:
+                // Align the float's first content row with the cursor, including the border.
+                step = Step.EnterFloat;
+                Lua("""
+                    local a = vim.api
+                    local buf = a.nvim_create_buf(false, true)
+                    vim.bo[buf].bufhidden = 'wipe'
+                    a.nvim_buf_set_lines(buf,0,-1,false,{'A           B'})
+                    a.nvim_open_win(buf,true,{relative='editor',row=1,col=23,width=16,height=3,border='rounded',style='minimal'})
+                    """.Replace('\n', ' '));
+                break;
+            case Step.EnterFloat when grid.X == 24 && grid.Y == 2:
+                CheckTrail(20, 2);
+                step = Step.FloatReady;
+                break;
+            case Step.FloatReady when !grid.Motion.Active:
+                CheckClear();
+                step = Step.InsideFloat;
+                Lua("vim.api.nvim_win_set_cursor(0,{1,12})");
+                break;
+            case Step.InsideFloat when grid.X == 36 && grid.Y == 2:
+                CheckTrail(30, 2);
+                step = Step.FloatMoved;
+                break;
+            case Step.FloatMoved when !grid.Motion.Active:
+                floatWindow = grid.Layers.Single(w => w.Id == grid.CursorGrid).Window;
+                step = Step.LeaveFloat;
+                Lua($"vim.api.nvim_set_current_win({grid.Layers.Single(w => !w.Floating).Window})");
+                break;
+            case Step.LeaveFloat when grid.X == 15 && grid.Y == 2:
+                CheckTrail(23, 2);
+                step = Step.Returned;
+                break;
+            case Step.Returned when !grid.Motion.Active:
+                CheckClear();
+                step = Step.ReenterFloat;
+                Lua($"vim.api.nvim_set_current_win({floatWindow})");
+                break;
+            case Step.ReenterFloat when grid.X == 36 && grid.Y == 2 && !grid.Motion.Active:
+                step = Step.CloseFloat;
+                Lua("vim.api.nvim_win_close(0,true)");
+                break;
+            case Step.CloseFloat when grid.X == 15 && grid.Y == 2:
+                CheckTrail(23, 2);
                 capturePresentation(0);
                 step = Step.Closed;
                 Lua("nagi.g.cursor_smear = nil; nagi.g.cursor_duration = nil; nagi.g.cursor_easing = nil; vim.cmd('tabclose! | set showtabline& guicursor&')");
