@@ -1,21 +1,13 @@
 { pkgs, core, neovim, previewEnv }:
 let
   nvim = "${neovim}/bin/nvim";
-  # Launch Services starts outside the terminal. Let zsh read its login files
-  # before Nagi resolves XDG_CONFIG_HOME and the Neovim executable.
-  launch = pkgs.writeShellScript "nagi-launch" ''
-    shell="''${SHELL:-/bin/zsh}"
-    if [[ "''${shell##*/}" == zsh ]]; then
-      [[ "$shell" == /* && -x "$shell" ]] || shell=/bin/zsh
-      export SHELL="$shell"
-      # Launch Services starts in /. Resolve relative ZDOTDIR and profile
-      # paths from home, as in a fresh terminal login.
-      if [[ "$PWD" == / && -d "$HOME" ]]; then
-        cd -- "$HOME"
-      fi
-      exec "$shell" -lc 'exec "$0" "$@"' "$@"
-    fi
-    exec "$@"
+  # macOS records the ad-hoc code hash of the app's entry point for file
+  # permissions. Keep version-specific store paths out of the launcher.
+  launcher = pkgs.runCommandCC "nagi-launch" {
+    allowedReferences = [ ];
+  } ''
+    mkdir -p "$out/bin"
+    $CC -Os -Wall -Werror ${./launch.c} -o "$out/bin/nagi-launch"
   '';
   icon = pkgs.runCommand "Nagi.icns" {
     nativeBuildInputs = [ pkgs.librsvg pkgs.icnsify ];
@@ -55,7 +47,7 @@ pkgs.runCommand "nagi-${core.version}" {
   cp ${info} "$app/Info.plist"
   cp ${icon} "$app/Resources/Nagi.icns"
 
-  makeBinaryWrapper ${launch} "$app/MacOS/nagi-launch" --add-flag "$app/MacOS/nagi"
+  cp ${launcher}/bin/nagi-launch "$app/MacOS/nagi-launch"
   makeBinaryWrapper "$app/MacOS/nagi" "$out/bin/nagi" \
     --set NAGI_PELE_JS "${previewEnv.NAGI_PELE_JS}" \
     --set NAGI_MATHJAX_JS "${previewEnv.NAGI_MATHJAX_JS}" \

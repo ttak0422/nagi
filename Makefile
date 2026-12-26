@@ -66,13 +66,20 @@ check: test
 	test "$$(<"$$tmp/zsh/log")" = login
 	test "$$(<"$$tmp/wrapped")" = 1
 
-	# Spotlight starts in / without a terminal's ZDOTDIR or PATH.
+	# nix-darwin copies the app out of the store. Its launcher must find
+	# the bundled executable even when Spotlight starts it from /.
+	app="$$tmp/Nix Apps/Nagi.app"
+	mkdir -p "$${app:h}"
+	cp -R "$$pkg/Applications/Nagi.app" "$$app"
+	chmod -R u+w "$$app"
 	printf '%s\n' 'export ZDOTDIR=zsh' > "$$tmp/.zshenv"
 	printf '%s\n' 'export PATH="$$HOME/$$ZDOTDIR:$$PATH"' 'export NAGI_NVIM=nvim' \
 	  'export NAGI_PROFILE=loaded' > "$$tmp/zsh/.zprofile"
 	/usr/bin/env -i /usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" \
-	  "$$pkg/Applications/Nagi.app" --args --clean -n -i NONE \
+	  "$$app" --args --clean -n -i NONE \
+	  -c 'call writefile([$$NAGI_RUNTIME], $$HOME .. "/runtime")' \
 	  -c 'call writefile([$$NAGI_PROFILE, $$NAGI_WRAPPED, expand("%:t")], $$HOME .. "/profile")' \
 	  -c 'lua vim.defer_fn(function() vim.cmd("qa!") end, 100)' "$$NAGI_CASE"
 	test "$$(<"$$tmp/profile")" = "$$(printf '%s\n' loaded 1 "$${NAGI_CASE:t}")"
+	[[ "$$(<"$$tmp/runtime")" -ef "$$app/Contents/MacOS/Runtime" ]]
 endif
