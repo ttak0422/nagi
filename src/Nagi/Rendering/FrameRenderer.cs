@@ -14,7 +14,14 @@ static unsafe class FrameRenderer
         public double X, Y, Width;
         public int TargetX, TargetY, TargetWidth, Shape, Percentage, Background;
     }
-    [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw, CursorSmear* smear);
+    [StructLayout(LayoutKind.Sequential)]
+    struct CrtOptions
+    {
+        public int Color, Background, FadeMs;
+        public float Bloom, BurnIn, Curvature, Scanlines, Noise, Flickering, Jitter, Vignette, RgbShift;
+    }
+    [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw,
+        CursorSmear* smear, CrtOptions* crt);
 
     [DllImport("MacView")] static extern int setGuiFont([MarshalAs(UnmanagedType.LPUTF8Str)] string family, double size, int snapWindow);
     [DllImport("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
@@ -85,7 +92,17 @@ static unsafe class FrameRenderer
         }
         // The base bitmap includes the ordinary cursor and survives a smear
         // tick unchanged, including the final presentation that clears it.
-        int submitted = frame(source.Background, repaint ? &Draw : null, motion.Active ? &smear : null);
+        var crt = source.Crt;
+        CrtOptions options = default;
+        if (crt.Enabled)
+            options = new() { Color = crt.Color, Background = crt.Background, FadeMs = source.CrtFadeMs,
+                Bloom = (float)crt.Bloom, BurnIn = (float)crt.BurnIn, Curvature = (float)crt.Curvature,
+                Scanlines = (float)crt.Scanlines, Noise = (float)crt.Noise,
+                Flickering = (float)crt.Flickering, Jitter = (float)crt.Jitter,
+                Vignette = (float)crt.Vignette, RgbShift = (float)crt.RgbShift };
+        int submitted = frame(source.Background, repaint ? &Draw : null, motion.Active ? &smear : null,
+            crt.Enabled ? &options : null);
+        if (submitted < 0) source.SuspendCrtAnimation();
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         if (submitted == 0 || (waitForCompletion && waitForPresentation() == 0))
             throw new IOException("Metal presentation failed");

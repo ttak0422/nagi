@@ -4,8 +4,8 @@
     <AssemblyName>nagi</AssemblyName>
     <Product>Nagi</Product>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <MacViewFlags>-O2</MacViewFlags>
-    <MacViewFlags Condition="'$(Configuration)' == 'Release'">-O3 -flto=full</MacViewFlags>
+    <MacViewFlags>-std=gnu23 -O2</MacViewFlags>
+    <MacViewFlags Condition="'$(Configuration)' == 'Release'">-std=gnu23 -O3 -flto=full</MacViewFlags>
     <NuGetLockFilePath Condition="'$(PublishAot)' == 'true'">$(MSBuildProjectDirectory)/packages.aot.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
@@ -18,11 +18,11 @@
     <EmbeddedResource Include="Rendering/Images/Mermaid.css" LogicalName="Mermaid.css" />
     <EmbeddedResource Include="Rendering/Images/Mermaid.js" LogicalName="Mermaid.js" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />
-    <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h" />
+    <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h;Rendering/**/*.metal" />
     <Content Include="$(IntermediateOutputPath)libMacView.dylib" Link="libMacView.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="MacView" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectFullPath);@(NativeSource);@(NativeHeader)" Outputs="$(IntermediateOutputPath)libMacView.dylib">
-    <Exec Command="clang $(MacViewFlags) -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework ImageIO -framework WebKit -framework PDFKit -framework QuartzCore -framework CoreText -framework Metal -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
+    <Exec Command="clang $(MacViewFlags) -fobjc-arc -dynamiclib -install_name @rpath/libMacView.dylib -framework AppKit -framework ImageIO -framework WebKit -framework PDFKit -framework QuartzCore -framework CoreText -framework Metal -framework MetalPerformanceShaders -I. @(NativeSource->'&quot;%(Identity)&quot;', ' ') -o &quot;$(IntermediateOutputPath)libMacView.dylib&quot;" />
   </Target>
   <!-- Nix already selects arm64-apple-darwin. Keep the SDK's deployment minimum. -->
   <Target Name="UseNativeClangTarget" BeforeTargets="LinkNative" Condition="'$(UseNixClangTarget)' == 'true' and '$(RuntimeIdentifier)' == 'osx-arm64'">

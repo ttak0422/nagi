@@ -7,6 +7,7 @@ public class WindowTests
     [Test]
     [Arguments("full")]
     [Arguments("none")]
+    [Arguments("crt")]
     [Arguments("pdf")]
     [Arguments("media")]
     [NotInParallel]
@@ -69,7 +70,8 @@ public class WindowTests
                 [markdown.mermaid.light]
                 css = ".pele { --node: #afe1cb; }"
                 """");
-            File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "frame = 'full'");
+            File.WriteAllText(Path.Combine(config.FullName, "config.toml"),
+                mode == "crt" ? "[effects.crt]\nenabled = true" : "frame = 'full'");
             var pdfFile = Path.Combine(temp.FullName, "資料 test.pdf");
             if (mode == "media")
                 File.WriteAllBytes(pdfFile + ".PNG", Convert.FromBase64String(
@@ -86,7 +88,7 @@ public class WindowTests
                     ["NAGI_PDF_FIXTURE"] = pdfFile
                 }
             };
-            if (mode == "full") start.Environment["XDG_CONFIG_HOME"] = custom.FullName;
+            if (mode is "full" or "crt") start.Environment["XDG_CONFIG_HOME"] = custom.FullName;
             else start.Environment.Remove("XDG_CONFIG_HOME");
             using var child = Process.Start(start) ?? throw new IOException("Could not start GUI test");
             await child.WaitForExitAsync();

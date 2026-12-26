@@ -18,6 +18,7 @@ sealed class Rpc : IDisposable
         events = new(grid, settings.RemoteImages);
         grid.SetScroll(settings.Scroll);
         grid.SetCursorSettings(settings.Cursor);
+        grid.SetCrt(settings.Crt);
         grid.Views.PersistentWeb = settings.PersistentWeb;
         SplitViews.SetPdfCursor(settings.PdfCursor);
         SplitViews.SetPdfScrollbars(settings.PdfScrollbars);

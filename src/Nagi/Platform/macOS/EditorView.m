@@ -152,8 +152,9 @@ void setWindowPadding(int top, int bottom, int right, int left) {
 // Preserve fractional cells until the target window's zoom is known.
 - (NSPoint)gridPoint:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    return NSMakePoint((p.x - CGRectGetMinX(surface.frame)) / CellW,
-                       (CGRectGetMaxY(surface.frame) - p.y) / CellH);
+    NSPoint cell = NSMakePoint((p.x - CGRectGetMinX(surface.frame)) / CellW,
+                               (CGRectGetMaxY(surface.frame) - p.y) / CellH);
+    return gridPointForSurface(cell);
 }
 - (BOOL)insideGrid:(NSPoint)p {
     return p.x >= 0 && p.y >= 0 && p.x < floor(surface.bounds.size.width / CellW)

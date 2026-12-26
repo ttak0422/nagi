@@ -53,6 +53,39 @@ sealed partial class Grid(Action<Grid, bool> present)
 
     public readonly MouseLayout Mouse = new();
     public ScrollSettings Scroll { get; private set; }
+    public CrtSettings Crt { get; private set; } = CrtSettings.Default;
+    public int CrtFadeMs { get; private set; }
+    long nextCrt = long.MaxValue, fadeUntil;
+
+    public void SetCrt(CrtSettings settings)
+    {
+        if (settings == Crt) return;
+        if (Width > 0 && (settings.Enabled || Crt.Enabled)) nextCrt = 0;
+        Crt = settings;
+        fadeUntil = 0;
+    }
+
+    // A failed optional Metal pass should not keep an idle editor awake.
+    // A later edit or settings change can retry with a new drawable.
+    public void SuspendCrtAnimation() => nextCrt = long.MaxValue;
+
+    // Only changed content excites the phosphor. Reusing the bitmap to
+    // present its afterglow must not start another fade.
+    void ScheduleCrt(long now, bool changed)
+    {
+        nextCrt = long.MaxValue;
+        CrtFadeMs = 0;
+        if (!Crt.Enabled) return;
+        int duration = (int)Math.Ceiling(Crt.BurnIn * 400);
+        if (changed) fadeUntil = now + duration;
+        if (fadeUntil > now)
+        {
+            CrtFadeMs = duration;
+            nextCrt = Math.Min(now + 16, fadeUntil);
+        }
+        else if (Crt.Noise > 0 || Crt.Flickering > 0 || Crt.Jitter > 0)
+            nextCrt = now + 33;
+    }
 
     public void SetScroll(ScrollSettings settings)
     {
@@ -122,7 +155,7 @@ sealed partial class Grid(Action<Grid, bool> present)
             }
         }
         Flush();
-        long dueFrame = Math.Min(Motion.Next, Math.Min(nextPreview, nextScroll));
+        long dueFrame = Math.Min(Math.Min(Motion.Next, nextCrt), Math.Min(nextPreview, nextScroll));
         if (dueFrame != long.MaxValue)
         {
             int wait = (int)Math.Max(1, dueFrame - Environment.TickCount64);
@@ -147,7 +180,9 @@ sealed partial class Grid(Action<Grid, bool> present)
             }
             UpdateSmear(now);
         }
-        else if (!clearSmear && now < Motion.Next) return;
+        else if (!clearSmear && now < Motion.Next && now < nextCrt) return;
+        if (Crt.Enabled || nextCrt != long.MaxValue)
+            ScheduleCrt(now, repaint || clearSmear || Motion.Active);
         if (now >= Motion.Next) Motion.Advance(now);
         present(this, repaint);
         clearSmear = false;
