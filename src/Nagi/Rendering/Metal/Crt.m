@@ -2,44 +2,52 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <QuartzCore/CABase.h>
 
-static id<MTLComputePipelineState> pipeline, lightPipeline;
+static id<MTLComputePipelineState> pipelines[2], lightPipelines[2];
 static MPSImageGaussianBlur *blur;
-static id<MTLTexture> composite, highlights, glow;
+static id<MTLTexture> composite, highlights, glow, history;
 static uint64_t glowVersion;
-static id<MTLBuffer> history;
 static CFTimeInterval lastFade;
 
-static void createPipelines(id<MTLDevice> device) {
+// Specialize on whether RGB is needed, never on the blend amount.
+static void createPipelines(id<MTLDevice> device, bool colored) {
     static const unsigned char shader[] = {
 #embed "Crt.metal"
     };
-    NSString *source = [[NSString alloc] initWithBytes:shader length:sizeof(shader)
-                                             encoding:NSUTF8StringEncoding];
+    static id<MTLLibrary> library;
     NSError *error = nil;
-    id<MTLLibrary> library = [device newLibraryWithSource:source options:nil error:&error];
-    id<MTLFunction> kernel = [library newFunctionWithName:@"crt"];
-    if (kernel) pipeline = [device newComputePipelineStateWithFunction:kernel error:&error];
-    if (!pipeline) { NSLog(@"Nagi: CRT unavailable: %@",error); return; }
-    kernel = [library newFunctionWithName:@"highlights"];
-    if (kernel) lightPipeline = [device newComputePipelineStateWithFunction:kernel error:&error];
-    if (!lightPipeline) NSLog(@"Nagi: diffuse CRT glow unavailable: %@",error);
+    if (!library) {
+        NSString *source = [[NSString alloc] initWithBytes:shader length:sizeof(shader)
+                                                 encoding:NSUTF8StringEncoding];
+        library = [device newLibraryWithSource:source options:nil error:&error];
+    }
+    MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
+    [values setConstantValue:&colored type:MTLDataTypeBool atIndex:0];
+    id<MTLFunction> kernel = [library newFunctionWithName:@"crt" constantValues:values error:&error];
+    if (kernel) pipelines[colored] = [device newComputePipelineStateWithFunction:kernel error:&error];
+    if (!pipelines[colored]) { NSLog(@"Nagi: CRT unavailable: %@",error); return; }
+    kernel = [library newFunctionWithName:@"highlights" constantValues:values error:&error];
+    if (kernel) lightPipelines[colored] = [device newComputePipelineStateWithFunction:kernel error:&error];
+    if (!lightPipelines[colored]) NSLog(@"Nagi: diffuse CRT glow unavailable: %@",error);
 }
 
-// Blur in source coordinates at quarter resolution. The same two textures
-// serve every frame until the grid changes size or bloom is turned off.
-static void prepareGlow(id<MTLDevice> device, NSUInteger width, NSUInteger height) {
-    if (!lightPipeline || glow) return;
+static id<MTLTexture> lightTexture(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height) {
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
+        format width:width height:height mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    return [device newTextureWithDescriptor:desc];
+}
+
+// Blur in source coordinates at quarter resolution.
+static void prepareGlow(id<MTLDevice> device, MTLPixelFormat format, NSUInteger width, NSUInteger height) {
+    if (glow) return;
     if (!blur) {
         blur = [[MPSImageGaussianBlur alloc] initWithDevice:device sigma:2.5f];
         if (!blur) return;
         blur.edgeMode = MPSImageEdgeModeClamp;
     }
-    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
-        MTLPixelFormatR16Float width:(width+3)/4 height:(height+3)/4 mipmapped:NO];
-    desc.storageMode = MTLStorageModePrivate;
-    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    highlights = [device newTextureWithDescriptor:desc];
-    if (highlights) glow = [device newTextureWithDescriptor:desc];
+    highlights = lightTexture(device,format,(width+3)/4,(height+3)/4);
+    if (highlights) glow = lightTexture(device,format,(width+3)/4,(height+3)/4);
     if (!glow) highlights = nil;
     glowVersion = 0;
 }
@@ -58,21 +66,23 @@ id<MTLTexture> prepareCrt(id<MTLTexture> source, CrtOptions options, BOOL smear)
         width = source.width;
         height = source.height;
     }
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ createPipelines(source.device); });
-    if (!pipeline) return nil;
-    if (options.bloom) prepareGlow(source.device,width,height);
-    else if (glow) {
+    static dispatch_once_t once[2];
+    bool colored = options.chroma > 0;
+    dispatch_once(&once[colored], ^{ createPipelines(source.device,colored); });
+    if (!pipelines[colored]) return nil;
+    // The first channel is the monochrome beam. Only color needs three more.
+    MTLPixelFormat format = colored ? MTLPixelFormatRGBA16Float : MTLPixelFormatR16Float;
+    if (!options.bloom || glow.pixelFormat != format) {
         highlights = nil;
         glow = nil;
     }
+    if (options.bloom && lightPipelines[colored]) prepareGlow(source.device,format,width,height);
     if (curvature != options.curvature) lastFade = -1;
     curvature = options.curvature;
-    // Metal requires a writable buffer binding even when the shader skips
-    // persistence. Keep just one element bound in that case.
-    NSUInteger length = (options.burnIn ? width*height : 1) * sizeof(__fp16);
-    if (history.length != length) {
-        history = [source.device newBufferWithLength:length options:MTLResourceStorageModePrivate];
+    // Metal still requires a binding when the shader skips persistence.
+    NSUInteger w = options.burnIn ? width : 1, h = options.burnIn ? height : 1;
+    if (history.width != w || history.height != h || history.pixelFormat != format) {
+        history = lightTexture(source.device,format,w,h);
         if (!history) return nil;
         lastFade = -1;
     }
@@ -93,9 +103,12 @@ static vector_float4 rgb(int value) {
 
 BOOL drawCrt(id<MTLCommandBuffer> command, id<MTLTexture> source, id<MTLTexture> output,
              CrtOptions options, vector_float2 warp, int background, uint64_t bitmapVersion) {
+    bool colored = options.chroma > 0;
+    id<MTLComputePipelineState> pipeline = pipelines[colored];
     // Afterglow and noise ticks reuse the last blur. Cursor smears change
     // the composite independently of the bitmap, including when they end.
     if (glow && (source == composite || glowVersion != bitmapVersion)) {
+        id<MTLComputePipelineState> lightPipeline = lightPipelines[colored];
         id<MTLComputeCommandEncoder> extract = [command computeCommandEncoder];
         if (!extract) return NO;
         vector_float4 bg = rgb(background);
@@ -124,17 +137,18 @@ BOOL drawCrt(id<MTLCommandBuffer> command, id<MTLTexture> source, id<MTLTexture>
         vector_float2 warp;
         float scanlines, noise, flickering, jitter, decay, vignette, rgbShift, diffuse;
         uint32_t frame;
+        float chroma;
     } screen = {rgb(options.color), rgb(options.background), rgb(background),
         options.bloom, options.burnIn, warp,
         options.scanlines, options.noise, options.flickering, options.jitter,
         decay, options.vignette, options.rgbShift, glow ? 1.f : 0.f,
-        (uint32_t)(uint64_t)(now * 1000) * 2654435761u};
+        (uint32_t)(uint64_t)(now * 1000) * 2654435761u, options.chroma};
     [encoder setComputePipelineState:pipeline];
     [encoder setTexture:source atIndex:0];
     [encoder setTexture:output atIndex:1];
     [encoder setTexture:glow ?: source atIndex:2];
+    [encoder setTexture:history atIndex:3];
     [encoder setBytes:&screen length:sizeof(screen) atIndex:0];
-    [encoder setBuffer:history offset:0 atIndex:1];
     [encoder dispatchThreads:MTLSizeMake(output.width,output.height,1)
        threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 4, 1)];
     [encoder endEncoding];

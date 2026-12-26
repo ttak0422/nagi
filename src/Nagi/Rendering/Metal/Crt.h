@@ -5,7 +5,7 @@
 // Layout matches FrameRenderer.CrtOptions. Color -1 selects the normal blit.
 typedef struct {
     int color, background, fadeMs;
-    float bloom, burnIn, curvature, scanlines, noise, flickering, jitter, vignette, rgbShift;
+    float bloom, burnIn, curvature, scanlines, noise, flickering, jitter, vignette, rgbShift, chroma;
 } CrtOptions;
 
 // Only the serial presenter accesses the pipeline and its working images.

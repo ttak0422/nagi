@@ -21,6 +21,7 @@ sealed record CrtSettings
     [TomlPropertyName("jitter")] public double Jitter { get; init; }
     [TomlPropertyName("vignette")] public double Vignette { get; init; }
     [TomlPropertyName("rgb_shift")] public double RgbShift { get; init; }
+    [TomlPropertyName("chroma")] public double Chroma { get; init; }
 
     [TomlIgnore] public int Color { get; init; } = 0x0ccc68;
     [TomlPropertyName("color")]
@@ -62,5 +63,6 @@ sealed record CrtSettings
         Check("jitter", Jitter);
         Check("vignette", Vignette);
         Check("rgb_shift", RgbShift);
+        Check("chroma", Chroma);
     }
 }

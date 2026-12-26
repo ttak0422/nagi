@@ -18,11 +18,13 @@ sealed class CrtCheck : IGuiCheck
     // With 10x21 point cells these are 4:3, 1:3 and 16:3 respectively.
     static readonly (int Width, int Height)[] Sizes = [(56, 20), (42, 60), (168, 15)];
     int size;
-    enum Step { Start, Green, Afterglow, Settled, Black, Corners, Click, Bloom, Amber, Vignette, Shift,
+    enum Step { Start, Green, Afterglow, Settled, Black, Mixed, FullColor, RedAfterglow, LightTheme,
+        Corners, Click, Bloom, Amber, Vignette, Shift,
         Plain, Disabled, Restored, Trail, ClearTrail, Resize, Marker, Hit, Done }
     Step step;
     nint image;
     ulong original;
+    int monochrome;
     public string Status => $"CRT {step}";
 
     public void Advance(Grid grid, Rpc rpc)
@@ -48,7 +50,11 @@ sealed class CrtCheck : IGuiCheck
                     lines[5] = string.rep(' ', 3) .. '████' .. string.rep(' ', 38) .. '████'
                     lines[12] = string.rep(' ', 40) .. '████████'
                     lines[16] = lines[12]
+                    lines[20] = lines[12]
                     vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+                    vim.cmd('highlight CrtRed guifg=#ff0000')
+                    vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace('crt'), 19, 40,
+                        {end_col=#lines[20], hl_group='CrtRed'})
                     vim.api.nvim_win_set_cursor(0, {10, 0})
                     """);
                 break;
@@ -76,10 +82,46 @@ sealed class CrtCheck : IGuiCheck
                 break;
             case Step.Black when grid.Crt.Background == 0:
                 if (cellPixel(image, 44, 11) != 0) throw new IOException("CRT did not switch to a black background");
-                step = Step.Corners;
-                Lua("nagi.g.crt_burn_in = 0; nagi.g.crt_bloom = 0");
+                monochrome = cellPixel(image, 44, 19);
+                if (cellPixel(currentTexture(), 44, 19) != 0xff0000 || (monochrome >> 8 & 255) <= monochrome >> 16)
+                    throw new IOException($"Expected a red block to glow green, got #{monochrome:x6}");
+                step = Step.Mixed;
+                Lua("nagi.g.crt_chroma = 0.5");
                 break;
-            case Step.Corners when grid.Crt.BurnIn == 0 && grid.Crt.Bloom == 0:
+            case Step.Mixed when grid.Crt.Chroma == 0.5:
+                int mixed = cellPixel(image, 44, 19);
+                for (int shift = 0; shift <= 16; shift += 8)
+                {
+                    int expected = ((monochrome >> shift & 255) + (0xff0000 >> shift & 255)) / 2;
+                    if (Math.Abs((mixed >> shift & 255) - expected) > 1)
+                        throw new IOException($"Expected halfway between #{monochrome:x6} and red, got #{mixed:x6}");
+                }
+                step = Step.FullColor;
+                Lua("nagi.g.crt_chroma = 1");
+                break;
+            case Step.FullColor when grid.Crt.Chroma == 1:
+                int halo = edgePixel(image, 40, 19, -8, 20);
+                if (cellPixel(image, 44, 19) != 0xff0000 || halo >> 16 == 0 || (halo & 0xffff) != 0)
+                    throw new IOException($"Expected a red block and red diffuse glow, got halo #{halo:x6}");
+                step = Step.RedAfterglow;
+                Lua("vim.api.nvim_buf_set_lines(0, 19, 20, false, {''})");
+                break;
+            case Step.RedAfterglow when cellPixel(currentTexture(), 44, 19) == 0:
+                int trail = cellPixel(image, 44, 19);
+                if ((trail >> 16) is 0 or 255 || (trail & 0xffff) != 0)
+                    throw new IOException($"Expected a fading red afterimage, got #{trail:x6}");
+                step = Step.LightTheme;
+                Lua("nagi.g.crt_burn_in = 0; nagi.g.crt_bloom = 0; vim.cmd('highlight Normal guifg=#ff0000 guibg=#ffffff')");
+                break;
+            case Step.LightTheme when grid.Background == 0xffffff && grid.Crt.BurnIn == 0 && grid.Crt.Bloom == 0:
+                if (cellPixel(image, 44, 15) != 0xff0000 || cellPixel(image, 20, 15) != 0)
+                    throw new IOException("A light theme inverted the text hue or illuminated the glass");
+                step = Step.Corners;
+                Lua("nagi.g.crt_chroma = nil; vim.cmd('highlight Normal guifg=#ffffff guibg=#000000')");
+                break;
+            case Step.Corners when grid.Background == 0:
+                if (grid.Crt.Chroma != 0 || cellPixel(image, 44, 15) != grid.Crt.Color)
+                    throw new IOException("Reset did not restore the monochrome CRT");
                 // Two identical strokes near the left edge and the split at center.
                 // Measure their spread independently of where curvature moved them.
                 double outer = BeamVariance(3), center = BeamVariance(45);
@@ -220,6 +262,6 @@ sealed class CrtCheck : IGuiCheck
     public void Verify()
     {
         if (step != Step.Done) throw new IOException($"Incomplete {Status}");
-        Console.WriteLine("GUI passed (CRT color, background, beam width, afterglow, corners, mouse, bloom, vignette, RGB shift, disable, reset and aspect ratios)");
+        Console.WriteLine("GUI passed (CRT color, chroma, background, beam width, afterglow, corners, mouse, bloom, vignette, RGB shift, disable, reset and aspect ratios)");
     }
 }

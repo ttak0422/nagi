@@ -58,6 +58,7 @@ sealed partial class UiEvents
             "crt_jitter" => crt with { Jitter = Number(ref r) },
             "crt_vignette" => crt with { Vignette = Number(ref r) },
             "crt_rgb_shift" => crt with { RgbShift = Number(ref r) },
+            "crt_chroma" => crt with { Chroma = Number(ref r) },
             _ => null
         };
         if (next == null) return false;

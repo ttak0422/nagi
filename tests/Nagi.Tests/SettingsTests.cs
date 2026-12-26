@@ -165,11 +165,12 @@ public class SettingsTests
         await Assert.That(crt.Background).IsEqualTo(0x08150e);
         await Assert.That((crt.Bloom, crt.BurnIn, crt.Curvature)).IsEqualTo((0.48, 0.6, 0.2));
         await Assert.That((crt.Scanlines, crt.Noise, crt.Flickering, crt.Jitter)).IsEqualTo((0d, 0d, 0d, 0d));
-        await Assert.That((crt.Vignette, crt.RgbShift)).IsEqualTo((0d, 0d));
+        await Assert.That((crt.Vignette, crt.RgbShift, crt.Chroma)).IsEqualTo((0d, 0d, 0d));
         var options = settings.OptionsLua();
         await Assert.That(options).Contains("crt_color='#0ccc68'");
         await Assert.That(options).Contains("crt_background='#08150e'");
         await Assert.That(options).Contains("crt_bloom=0.48");
+        await Assert.That(options).Contains("crt_chroma=0,");
     }
 
     [Test]
@@ -185,12 +186,13 @@ public class SettingsTests
             scanlines = 0.35
             vignette = 0.45
             rgb_shift = 1
+            chroma = 0.75
             """);
         await Assert.That(errors).IsEmpty();
         await Assert.That(settings.Crt).IsEqualTo(CrtSettings.Default with
         {
             Enabled = true, Color = 0xff8100, Background = 0x1a0c00, Bloom = 0, BurnIn = 1,
-            Scanlines = 0.35, Vignette = 0.45, RgbShift = 1
+            Scanlines = 0.35, Vignette = 0.45, RgbShift = 1, Chroma = 0.75
         });
         var options = settings.OptionsLua();
         await Assert.That(options).Contains("crt_enabled=true");
@@ -200,6 +202,7 @@ public class SettingsTests
         await Assert.That(options).Contains("crt_scanlines=0.35");
         await Assert.That(options).Contains("crt_vignette=0.45");
         await Assert.That(options).Contains("crt_rgb_shift=1");
+        await Assert.That(options).Contains("crt_chroma=0.75");
     }
 
     [Test]
@@ -219,11 +222,12 @@ public class SettingsTests
         await Assert.That(Set("crt_jitter", "1")).IsTrue();
         await Assert.That(Set("crt_vignette", "1")).IsTrue();
         await Assert.That(Set("crt_rgb_shift", "0.125")).IsTrue();
+        await Assert.That(Set("crt_chroma", "1")).IsTrue();
         var before = grid.Crt;
         await Assert.That(before).IsEqualTo(CrtSettings.Default with
         {
             Enabled = true, Color = 0x0ad8cc, Background = 0, Curvature = 0, Noise = 0.25, Flickering = 0.5, Jitter = 1,
-            Vignette = 1, RgbShift = 0.125
+            Vignette = 1, RgbShift = 0.125, Chroma = 1
         });
         await Assert.That(Set("crt_enabled", "1")).IsFalse();
         await Assert.That(Set("crt_color", "\"#abcd\"")).IsFalse();
@@ -235,7 +239,12 @@ public class SettingsTests
         await Assert.That(Set("crt_scanlines", "\"0.2\"")).IsFalse();
         await Assert.That(Set("crt_vignette", "-0.1")).IsFalse();
         await Assert.That(Set("crt_rgb_shift", "1.1")).IsFalse();
+        await Assert.That(Set("crt_chroma", "-0.01")).IsFalse();
+        await Assert.That(Set("crt_chroma", "1.01")).IsFalse();
+        await Assert.That(Set("crt_chroma", "\"0.5\"")).IsFalse();
         await Assert.That(grid.Crt).IsEqualTo(before);
+        await Assert.That(Set("crt_chroma", "0")).IsTrue();
+        await Assert.That(grid.Crt).IsEqualTo(before with { Chroma = 0 });
     }
 
     [Test]
@@ -368,6 +377,8 @@ public class SettingsTests
     [Arguments("[effects.crt]\njitter = '0.3'")]
     [Arguments("[effects.crt]\nvignette = 1.01")]
     [Arguments("[effects.crt]\nrgb_shift = -0.01")]
+    [Arguments("[effects.crt]\nchroma = 1.01")]
+    [Arguments("[effects.crt]\nchroma = nan")]
     [Arguments("[cursor]\nsmear = 'false'")]
     [Arguments("[cursor]\nduration = -0.1")]
     [Arguments("[cursor]\nduration = 10.1")]

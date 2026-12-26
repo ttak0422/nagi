@@ -18,7 +18,7 @@ static unsafe class FrameRenderer
     struct CrtOptions
     {
         public int Color, Background, FadeMs;
-        public float Bloom, BurnIn, Curvature, Scanlines, Noise, Flickering, Jitter, Vignette, RgbShift;
+        public float Bloom, BurnIn, Curvature, Scanlines, Noise, Flickering, Jitter, Vignette, RgbShift, Chroma;
     }
     [DllImport("MacView")] static extern int frame(int background, delegate* unmanaged<int> draw,
         CursorSmear* smear, CrtOptions* crt);
@@ -99,7 +99,7 @@ static unsafe class FrameRenderer
                 Bloom = (float)crt.Bloom, BurnIn = (float)crt.BurnIn, Curvature = (float)crt.Curvature,
                 Scanlines = (float)crt.Scanlines, Noise = (float)crt.Noise,
                 Flickering = (float)crt.Flickering, Jitter = (float)crt.Jitter,
-                Vignette = (float)crt.Vignette, RgbShift = (float)crt.RgbShift };
+                Vignette = (float)crt.Vignette, RgbShift = (float)crt.RgbShift, Chroma = (float)crt.Chroma };
         int submitted = frame(source.Background, repaint ? &Draw : null, motion.Active ? &smear : null,
             crt.Enabled ? &options : null);
         if (submitted < 0) source.SuspendCrtAnimation();
