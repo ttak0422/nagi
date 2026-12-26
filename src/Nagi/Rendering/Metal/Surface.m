@@ -187,6 +187,10 @@ int frame(int background, int (*draw)(void), const CursorSmear *smear, const Crt
     @autoreleasepool {
         @synchronized (frameLock) {
             if (failed || (draw && !finishRead())) return 0;
+            // Stop retrying only an unchanged timer tick after a failed pass.
+            // New content, settings or a cursor transition get a fresh attempt.
+            if (crtUnavailable && crt && !pending && !draw && !smear && !pendingSmear.width &&
+                !memcmp(crt,&pendingCrt,sizeof(*crt))) return -1;
             if (draw && !draw()) { failed = YES; return 0; }
             if (draw) bitmapVersion++;
             if (!texture) return 0;
@@ -196,9 +200,7 @@ int frame(int background, int (*draw)(void), const CursorSmear *smear, const Crt
             pendingSmear = smear ? *smear : (CursorSmear){0};
             pendingCrt = crt ? *crt : (CrtOptions){.color = -1};
             if (schedule) dispatch_async(presenter, ^{ submitLatest(); });
-            // Report the previous presentation's fallback on the next tick
-            // without waiting for the GPU or compiler on the reader thread.
-            return crt && crtUnavailable ? -1 : 1;
+            return 1;
         }
     }
 }

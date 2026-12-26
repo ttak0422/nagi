@@ -19,7 +19,7 @@ sealed class CrtCheck : IGuiCheck
     static readonly (int Width, int Height)[] Sizes = [(56, 20), (42, 60), (168, 15)];
     int size;
     enum Step { Start, Green, Afterglow, Settled, Black, Corners, Click, Bloom, Amber, Vignette, Shift,
-        Plain, Disabled, Restored, Resize, Marker, Hit, Done }
+        Plain, Disabled, Restored, Trail, ClearTrail, Resize, Marker, Hit, Done }
     Step step;
     nint image;
     ulong original;
@@ -143,7 +143,26 @@ sealed class CrtCheck : IGuiCheck
             case Step.Restored when grid.Crt.Enabled:
                 if (cellPixel(image, 44, 15) != 0x0ccc68 || cellPixel(image, 20, 15) != 0x08150e)
                     throw new IOException("CRT did not restore startup colors");
-                Lua("nagi.g.crt_background = '#000000'; nagi.g.crt_curvature = 0.6");
+                step = Step.Trail;
+                Lua("""
+                    nagi.g.crt_bloom = nil
+                    nagi.g.cursor_duration = 0.3
+                    nagi.g.cursor_smear = true
+                    vim.api.nvim_buf_set_lines(0, 9, 10, false, {string.rep(' ', 28) .. 'X'})
+                    vim.api.nvim_win_set_cursor(0, {10, 28})
+                    """);
+                break;
+            case Step.Trail when grid.X == 28 && grid.Y == 9:
+                if (!grid.Motion.Active || cellPixel(currentTexture(), 14, 9) != 0 ||
+                    cellPixel(image, 14, 9) == grid.Crt.Background)
+                    throw new IOException("Missing composited CRT cursor trail");
+                step = Step.ClearTrail;
+                Lua("nagi.g.cursor_smear = false");
+                break;
+            case Step.ClearTrail when !grid.CursorSettings.Smear:
+                if (cellPixel(image, 14, 9) != grid.Crt.Background)
+                    throw new IOException("Cached CRT glow survived the cursor trail");
+                Lua("nagi.g.crt_bloom = 0; nagi.g.crt_background = '#000000'; nagi.g.crt_curvature = 0.6");
                 Resize();
                 break;
             case Step.Resize when (grid.Width, grid.Height) == Sizes[size]:

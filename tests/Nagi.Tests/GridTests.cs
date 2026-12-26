@@ -35,6 +35,25 @@ public class GridTests : IDisposable
     }
 
     [Test]
+    public async Task CrtFadesChangesOnlyWhenThereIsAnEarlierFrame()
+    {
+        grid.SetCrt(grid.Crt with { Enabled = true });
+        InitializeGrid();
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(grid.CrtFadeMs).IsZero();
+
+        grid.Dirty[0] = true;
+        int delay = grid.Tick();
+        await Assert.That(delay).IsGreaterThan(0);
+        await Assert.That(grid.CrtFadeMs).IsEqualTo(240);
+
+        Redraw("grid_resize", 1, 5, 4);
+        Redraw("flush");
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(grid.CrtFadeMs).IsZero();
+    }
+
+    [Test]
     public async Task StaticCrtSettingsPresentOnceWithoutRedrawingText()
     {
         InitializeGrid();
