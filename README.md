@@ -36,3 +36,17 @@ or `"spring"`, or replace `easing` with `bezier = [0.22, 1, 0.36, 1]`.
 In Lua, set `nagi.g.cursor_smear`, `nagi.g.cursor_duration` or
 `nagi.g.cursor_easing` while Nagi is running. The easing accepts a preset,
 `"scroll"` or a four-number table. Assign `nil` to restore a startup value.
+
+## PDF cursor
+
+To hide the orange cursor in PDF views, add this to `~/.config/nagi/config.toml`.
+
+```toml
+[pdf]
+cursor = false
+```
+
+The cursor is visible by default. Navigation still follows the current character,
+and search matches and Visual selections remain highlighted. Set
+`nagi.g.pdf_cursor` to `false` or `true` to update open PDFs immediately, or
+assign `nil` to restore the startup setting.

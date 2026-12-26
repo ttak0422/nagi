@@ -39,6 +39,7 @@ readonly record struct WebSettings
 
 readonly record struct PdfSettings
 {
+    [TomlPropertyName("cursor")] public bool? Cursor { get; init; }
     [TomlPropertyName("scrollbars")] public bool? Scrollbars { get; init; }
 }
 
@@ -109,6 +110,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
     public CursorSettings Cursor { get; private init; }
     public string? CodeColors { get; private init; }
     public bool PersistentWeb => Web.Persistent ?? true;
+    public bool PdfCursor => Pdf.Cursor ?? true;
     public bool PdfScrollbars => Pdf.Scrollbars ?? true;
     public bool RemoteImages => Markdown.RemoteImages ?? true;
     public HeadingScale HeadingScale => Markdown.HeadingScale ?? HeadingScale.Default;
@@ -126,7 +128,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
              window_padding={top={{p.Top}},bottom={{p.Bottom}},right={{p.Right}},left={{p.Left}}},
              markdown_heading_scale={h1={{h.H1}},h2={{h.H2}},h3={{h.H3}},h4={{h.H4}},h5={{h.H5}},h6={{h.H6}}},
              markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}},
-             pdf_scrollbars={{(PdfScrollbars ? "true" : "false")}}}
+             pdf_cursor={{(PdfCursor ? "true" : "false")}}, pdf_scrollbars={{(PdfScrollbars ? "true" : "false")}}}
             """).ReplaceLineEndings(" ");
     }
 

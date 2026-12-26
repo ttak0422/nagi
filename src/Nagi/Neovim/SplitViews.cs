@@ -22,6 +22,8 @@ sealed unsafe partial class SplitViews
     private static partial void closePdf(int token);
     [LibraryImport("MacView")]
     private static partial void placePdf(int token, int left, int top, int width, int height);
+    [LibraryImport("MacView", EntryPoint = "setPdfCursor")]
+    public static partial void SetPdfCursor([MarshalAs(UnmanagedType.Bool)] bool visible);
     [LibraryImport("MacView", EntryPoint = "setPdfScrollbars")]
     public static partial void SetPdfScrollbars([MarshalAs(UnmanagedType.Bool)] bool visible);
     [LibraryImport("MacView")]

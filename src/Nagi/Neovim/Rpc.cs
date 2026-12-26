@@ -19,6 +19,7 @@ sealed class Rpc : IDisposable
         grid.SetScroll(settings.Scroll);
         grid.SetCursorSettings(settings.Cursor);
         grid.Views.PersistentWeb = settings.PersistentWeb;
+        SplitViews.SetPdfCursor(settings.PdfCursor);
         SplitViews.SetPdfScrollbars(settings.PdfScrollbars);
         var executable = Environment.GetEnvironmentVariable("NAGI_NVIM")
             ?? Environment.GetEnvironmentVariable("CLIENT_NVIM")

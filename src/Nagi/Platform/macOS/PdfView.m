@@ -25,11 +25,12 @@ typedef struct { int page, start, length; } PdfLine;
 static NSMutableDictionary<NSNumber *, NagiPDFView *> *views;
 static __weak NSView *host;
 static NSRect grid;
-static BOOL hideScrollbars;
+static BOOL hideCursor, hideScrollbars;
 
 @implementation NagiPDFView {
     NSPoint _dragPoint;
     BOOL _pickText;
+    PDFSelection *_caret, *_match;
 }
 - (void)updateScrollbars {
     NSScrollView *scroll = self.documentView.enclosingScrollView;
@@ -126,6 +127,12 @@ static BOOL hideScrollbars;
     self.click(self.buffer, row, column);
 }
 
+// Changing visibility must not scroll a manually panned document or clear a match.
+- (void)updateHighlights {
+    if (_caret && !hideCursor) self.highlightedSelections = _match ? @[_caret, _match] : @[_caret];
+    else self.highlightedSelections = _match ? @[_match] : nil;
+}
+
 - (void)moveToRow:(int)row column:(int)column
             first:(int)first start:(int)start last:(int)last end:(int)end matchEnd:(int)matchEnd {
     const PdfLine *lines = self.lines.bytes;
@@ -147,21 +154,21 @@ static BOOL hideScrollbars;
     self.currentSelection = selection;
     PdfLine line = lines[row];
     PDFPage *page = [doc pageAtIndex:line.page];
-    PDFSelection *caret = nil;
+    _caret = nil;
     if (line.length) {
         NSUInteger pos = line.start + MIN(column, line.length - 1);
         NSRange glyph = [page.string rangeOfComposedCharacterSequenceAtIndex:pos];
-        caret = [page selectionForRange:glyph];
-        caret.color = [NSColor.systemOrangeColor colorWithAlphaComponent:0.7];
+        _caret = [page selectionForRange:glyph];
+        _caret.color = [NSColor.systemOrangeColor colorWithAlphaComponent:0.7];
     }
-    PDFSelection *match = nil;
+    _match = nil;
     if (matchEnd > column && matchEnd <= line.length) {
-        match = [page selectionForRange:NSMakeRange(line.start + column, matchEnd - column)];
-        match.color = [NSColor.systemYellowColor colorWithAlphaComponent:0.4];
+        _match = [page selectionForRange:NSMakeRange(line.start + column, matchEnd - column)];
+        _match.color = [NSColor.systemYellowColor colorWithAlphaComponent:0.4];
     }
-    self.highlightedSelections = !caret ? nil : match ? @[caret, match] : @[caret];
-    if (caret) {
-        NSRect rect = [caret boundsForPage:page];
+    [self updateHighlights];
+    if (_caret) {
+        NSRect rect = [_caret boundsForPage:page];
         [self goToRect:NSInsetRect(rect, -2, -4) onPage:page];
     } else if (![self.visiblePages containsObject:page]) [self goToPage:page];
 }
@@ -171,6 +178,13 @@ void layoutPdfViews(NSView *editor, NSRect surface) {
     host = editor;
     grid = surface;
     for (NagiPDFView *view in views.objectEnumerator) [view layoutPage];
+}
+
+void setPdfCursor(int visible) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        hideCursor = !visible;
+        for (NagiPDFView *view in views.objectEnumerator) [view updateHighlights];
+    });
 }
 
 void setPdfScrollbars(int visible) {

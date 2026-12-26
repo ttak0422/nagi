@@ -71,6 +71,9 @@ sealed partial class UiEvents
                 case "web_persistent" when r.NextMessagePackType == MessagePackType.Boolean:
                     grid.Views.PersistentWeb = r.ReadBoolean();
                     return true;
+                case "pdf_cursor" when r.NextMessagePackType == MessagePackType.Boolean:
+                    SplitViews.SetPdfCursor(r.ReadBoolean());
+                    return true;
                 case "pdf_scrollbars" when r.NextMessagePackType == MessagePackType.Boolean:
                     SplitViews.SetPdfScrollbars(r.ReadBoolean());
                     return true;

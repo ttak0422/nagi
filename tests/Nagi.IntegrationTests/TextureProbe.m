@@ -458,6 +458,7 @@ int pdfState(void) {
                 PDFSelection *selection = pdf.currentSelection;
                 BOOL visual = selection.string.length > 0;
                 if (!visual) selection = pdf.highlightedSelections.firstObject;
+                if (pdf.document && !selection) { state = 7; return; }
                 PDFPage *page = selection.pages.firstObject;
                 if (!page) return;
                 NSRect rect = [pdf convertRect:[selection boundsForPage:page] fromPage:page];
@@ -465,7 +466,10 @@ int pdfState(void) {
                 NSUInteger index = [pdf.document indexForPage:page];
                 NSString *text = selection.string;
                 if (visual) {
-                    if (index == 1 && [text isEqual:@"検索語"]) state = 6;
+                    if (index == 1 && [text isEqual:@"検索語"] && !pdf.highlightedSelections.count) state = 6;
+                } else if ([text isEqual:@"検索語"] && pdf.highlightedSelections.count == 1) {
+                    // With the caret hidden, only the complete search match remains.
+                    state = index == 0 ? 8 : 9;
                 } else if ([text isEqual:@"検"]) {
                     // The focused PDF highlights the whole search match as well as the caret.
                     if (index == 0 && ![pdf.highlightedSelections.lastObject.string isEqual:@"検索語"]) return;

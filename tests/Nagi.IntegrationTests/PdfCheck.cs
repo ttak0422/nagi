@@ -12,8 +12,8 @@ sealed class PdfCheck : IGuiCheck
     [DllImport("TextureProbe")] static extern void pdfWheel();
     [DllImport("TextureProbe")] static extern int pdfGestures();
 
-    enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected }
-    enum Step { Open, Ready, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, Next, Visual, Paste, Delete, Invalid, Done }
+    enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected, NoCursor, FirstMatchOnly, SecondMatchOnly }
+    enum Step { Open, Ready, ShowCursor, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, HideCursor, Next, Visual, Paste, Delete, Invalid, Done }
     Step step;
     State state;
     public string Status => $"PDF {step}, native view {state}";
@@ -31,7 +31,7 @@ sealed class PdfCheck : IGuiCheck
                     lua local api, path = vim.api, vim.env.NAGI_PDF_FIXTURE
                     local source = api.nvim_get_current_win()
                     local buffers = api.nvim_list_bufs()
-                    assert(nagi.g.pdf_scrollbars == false)
+                    assert(nagi.g.pdf_scrollbars == false and nagi.g.pdf_cursor == false)
                     assert(not pcall(nagi.pdf.open, path .. '.missing'))
                     assert(vim.deep_equal(buffers, api.nvim_list_bufs()) and #api.nvim_list_wins() == 1)
                     vim.cmd('NagiPdf ' .. vim.fn.fnameescape(path))
@@ -46,9 +46,13 @@ sealed class PdfCheck : IGuiCheck
                     """);
                 break;
             // PDFKit may already have a document before its text reaches Neovim.
-            case Step.Ready when state == State.FirstLine &&
+            case Step.Ready when state == State.NoCursor &&
                 grid.Layers.Any(w => w.Id == grid.CursorGrid && w.Left > 0 && w.Height > 1 && w[1][0].Text == "B"):
                 if (pdfZoomMatches(1, 0) == 0) throw new IOException("PDF did not open fitted with hidden scrollbars");
+                step = Step.ShowCursor;
+                rpc.Send("nvim_command", "lua nagi.g.pdf_cursor = true");
+                break;
+            case Step.ShowCursor when state == State.FirstLine:
                 step = Step.Wheel;
                 pdfWheel();
                 break;
@@ -96,16 +100,21 @@ sealed class PdfCheck : IGuiCheck
                 rpc.Send("nvim_input", "/検索語<CR>");
                 break;
             case Step.Search when state == State.FirstMatch:
+                step = Step.HideCursor;
+                rpc.Send("nvim_command", "lua nagi.g.pdf_cursor = nil");
+                break;
+            case Step.HideCursor when state == State.FirstMatchOnly:
                 step = Step.Next;
                 rpc.Send("nvim_input", "n");
                 break;
-            case Step.Next when state == State.SecondMatch:
+            case Step.Next when state == State.SecondMatchOnly:
                 step = Step.Visual;
                 // From the final character, iw changes only the Visual anchor.
                 rpc.Send("nvim_input", "2lviw");
                 break;
             case Step.Visual when state == State.Selected:
                 step = Step.Paste;
+                rpc.Send("nvim_command", "lua nagi.g.pdf_cursor = true");
                 rpc.Send("nvim_input", "y<C-w>hp");
                 break;
             case Step.Paste when state == State.SecondMatch &&

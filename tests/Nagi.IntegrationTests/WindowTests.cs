@@ -40,6 +40,7 @@ public class WindowTests
                 persistent = false
                 [pdf]
                 scrollbars = false
+                cursor = false
                 [window_padding]
                 top = 3
                 bottom = 7

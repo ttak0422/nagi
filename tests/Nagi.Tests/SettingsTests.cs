@@ -200,14 +200,18 @@ public class SettingsTests
     }
 
     [Test]
-    [Arguments(null, true)]
-    [Arguments("[pdf]", true)]
-    [Arguments("[pdf]\nscrollbars = true", true)]
-    [Arguments("[pdf]\nscrollbars = false", false)]
-    public async Task PdfScrollbars(string? text, bool visible)
+    [Arguments(null, true, true)]
+    [Arguments("[pdf]", true, true)]
+    [Arguments("[pdf]\nscrollbars = true\ncursor = true", true, true)]
+    [Arguments("[pdf]\nscrollbars = false", false, true)]
+    [Arguments("[pdf]\ncursor = false", true, false)]
+    [Arguments("[pdf]\nscrollbars = false\ncursor = false", false, false)]
+    public async Task PdfScrollbarsAndCursorAreIndependent(string? text, bool scrollbars, bool cursor)
     {
         var (settings, errors, _) = Load(text);
-        await Assert.That(settings.PdfScrollbars).IsEqualTo(visible);
+        await Assert.That(settings.PdfScrollbars).IsEqualTo(scrollbars);
+        await Assert.That(settings.PdfCursor).IsEqualTo(cursor);
+        await Assert.That(settings.OptionsLua()).Contains(cursor ? "pdf_cursor=true" : "pdf_cursor=false");
         await Assert.That(errors).IsEmpty();
     }
 
@@ -271,6 +275,7 @@ public class SettingsTests
     [Arguments("[cursor]\nbezier = [0, 1, 2, 1]")]
     [Arguments("[web]\npersistent = 'false'")]
     [Arguments("[pdf]\nscrollbars = 'false'")]
+    [Arguments("[pdf]\ncursor = 'false'")]
     [Arguments("[markdown]\noptimize_size = 'true'")]
     [Arguments("[markdown.code]\nbackground = 'red'")]
     [Arguments("[markdown.code.dark]\ntab_background = '#abc'")]

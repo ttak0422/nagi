@@ -6,6 +6,7 @@ typedef void (*PdfClick)(int buffer, int row, int column);
 void layoutPdfViews(NSView *editor, NSRect surface);
 void openPdf(int buffer, const char *path, PdfReady ready, PdfClick click);
 void placePdf(int buffer, int left, int top, int width, int height);
+void setPdfCursor(int visible);
 void setPdfScrollbars(int visible);
 void zoomPdf(int buffer, double factor);
 void closePdf(int buffer);
