@@ -3,6 +3,8 @@ local split = require('nagi.split')
 local pdf = {}
 local ns = api.nvim_create_namespace('nagi.pdf')
 local watching = 0
+-- Map Visual and Select modes to Neovim's region types.
+local region = { v = 'v', s = 'v', V = 'V', S = 'V', ['\22'] = '\22', ['\19'] = '\22' }
 
 -- Neovim uses byte columns. PDFKit indexes NSString in UTF-16 code units.
 local function column(buf, row, byte)
@@ -25,15 +27,17 @@ local function sync(win, buf)
   local cursor = api.nvim_win_get_cursor(win)
   local row = cursor[1] - 1
   local mode = win == api.nvim_get_current_win() and api.nvim_get_mode().mode
+  local kind = region[mode]
   local first, start, last, finish = -1, 0, -1, 0
-  if mode == 'v' or mode == 'V' or mode == 's' or mode == 'S' then
+  if kind then
     local anchor = vim.fn.getpos('v')
-    if mode == 'V' or mode == 'S' then
+    if kind == 'V' then
       first, last = math.min(anchor[2], row + 1) - 1, math.max(anchor[2], row + 1) - 1
       finish = 2147483647
-    else
+    elseif kind == 'v' or anchor[2] == row + 1 then
+      -- Only single-line blocks fit the continuous span sent to the PDF view.
       -- getregionpos accounts for reversed selections and 'selection'=exclusive.
-      local segment = vim.fn.getregionpos(anchor, vim.fn.getpos('.'), { type = 'v' })
+      local segment = vim.fn.getregionpos(anchor, vim.fn.getpos('.'), { type = kind })
       if #segment > 0 then
         local a, b = segment[1][1], segment[#segment][2]
         first, start, last, finish = a[2] - 1, a[3] - 1, b[2] - 1, b[3]

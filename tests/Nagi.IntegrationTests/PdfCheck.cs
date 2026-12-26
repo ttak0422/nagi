@@ -12,8 +12,9 @@ sealed class PdfCheck : IGuiCheck
     [DllImport("TextureProbe")] static extern void pdfWheel();
     [DllImport("TextureProbe")] static extern int pdfGestures();
 
-    enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected, NoCursor, FirstMatchOnly, SecondMatchOnly }
-    enum Step { Open, Ready, ShowCursor, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, HideCursor, Next, Visual, Paste, Delete, Invalid, Done }
+    enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected, NoCursor, FirstMatchOnly, SecondMatchOnly, PrefixSelected }
+    enum Step { Open, Ready, ShowCursor, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, HideCursor, Next,
+        BlockRight, BlockLeft, BlockYank, Visual, Paste, Delete, Invalid, Done }
     Step step;
     State state;
     public string Status => $"PDF {step}, native view {state}";
@@ -108,9 +109,24 @@ sealed class PdfCheck : IGuiCheck
                 rpc.Send("nvim_input", "n");
                 break;
             case Step.Next when state == State.SecondMatchOnly:
+                step = Step.BlockRight;
+                rpc.Send("nvim_input", "<C-v>l");
+                break;
+            case Step.BlockRight when state == State.PrefixSelected:
+                step = Step.BlockLeft;
+                rpc.Send("nvim_input", "<Esc>l<C-v>2h");
+                break;
+            case Step.BlockLeft when state == State.Selected:
+                step = Step.BlockYank;
+                rpc.Send("nvim_input", "y");
+                break;
+            case Step.BlockYank when state == State.SecondMatchOnly:
                 step = Step.Visual;
-                // From the final character, iw changes only the Visual anchor.
-                rpc.Send("nvim_input", "2lviw");
+                rpc.Send("nvim_command", """
+                    lua assert(vim.fn.getreg('"') == '検索語' and vim.fn.getregtype('"'):byte() == 22)
+                    -- From the final character, iw changes only the Visual anchor.
+                    vim.cmd('normal! 2lviw')
+                    """);
                 break;
             case Step.Visual when state == State.Selected:
                 step = Step.Paste;
@@ -150,6 +166,6 @@ sealed class PdfCheck : IGuiCheck
     public void Verify()
     {
         if (step != Step.Done) throw new IOException($"Incomplete {Status}");
-        Console.WriteLine("GUI passed (PDF scrollbars, wheel, pan, zoom, cursor, click, search, Visual selection, yank, paste, close, invalid PDF)");
+        Console.WriteLine("GUI passed (PDF scrollbars, wheel, pan, zoom, cursor, click, search, Visual and block selection, yank, paste, close, invalid PDF)");
     }
 }

@@ -467,6 +467,7 @@ int pdfState(void) {
                 NSString *text = selection.string;
                 if (visual) {
                     if (index == 1 && [text isEqual:@"検索語"] && !pdf.highlightedSelections.count) state = 6;
+                    if (index == 1 && [text isEqual:@"検索"] && !pdf.highlightedSelections.count) state = 10;
                 } else if ([text isEqual:@"検索語"] && pdf.highlightedSelections.count == 1) {
                     // With the caret hidden, only the complete search match remains.
                     state = index == 0 ? 8 : 9;
