@@ -53,6 +53,45 @@ sealed partial class Grid(Action<Grid, bool> present)
 
     public readonly MouseLayout Mouse = new();
     public ScrollSettings Scroll { get; private set; }
+    public CrtSettings Crt { get; private set; } = CrtSettings.Default;
+    public int CrtFadeMs { get; private set; }
+    long nextCrt = long.MaxValue, fadeUntil;
+    (int Width, int Height) crtSize;
+
+    public void SetCrt(CrtSettings settings)
+    {
+        if (settings == Crt) return;
+        if (Width > 0 && (settings.Enabled || Crt.Enabled)) nextCrt = 0;
+        Crt = settings;
+        CrtFadeMs = 0;
+        crtSize = default;
+        fadeUntil = 0;
+    }
+
+    // A failed optional Metal pass should not keep an idle editor awake.
+    // A later edit or settings change can retry with a new drawable.
+    public void SuspendCrtAnimation() => nextCrt = long.MaxValue;
+
+    void PresentCrt(bool repaint, bool changed, long now)
+    {
+        // A new surface has no previous image to fade. Timer-only frames
+        // decay the existing image without extending its lifetime.
+        bool history = crtSize == (Width, Height);
+        CrtFadeMs = history && (changed || now < fadeUntil) ? (int)Math.Ceiling(Crt.BurnIn * 400) : 0;
+        nextCrt = 0;
+        present(this, repaint);
+        if (nextCrt == long.MaxValue) return; // The presenter suspended the effect.
+        crtSize = (Width, Height);
+
+        // Start the timer after submitting the frame. Painting or waiting for
+        // the GPU can consume an entire interval while input is already queued.
+        long submitted = Environment.TickCount64;
+        if (changed || !history) fadeUntil = submitted + CrtFadeMs;
+        if (CrtFadeMs > 0) nextCrt = Math.Min(submitted + 16, fadeUntil);
+        else if (Crt.Noise > 0 || Crt.Flickering > 0 || Crt.Jitter > 0)
+            nextCrt = submitted + 33;
+        else nextCrt = long.MaxValue;
+    }
 
     public void SetScroll(ScrollSettings settings)
     {
@@ -122,7 +161,7 @@ sealed partial class Grid(Action<Grid, bool> present)
             }
         }
         Flush();
-        long dueFrame = Math.Min(Motion.Next, Math.Min(nextPreview, nextScroll));
+        long dueFrame = Math.Min(Math.Min(Motion.Next, nextCrt), Math.Min(nextPreview, nextScroll));
         if (dueFrame != long.MaxValue)
         {
             int wait = (int)Math.Max(1, dueFrame - Environment.TickCount64);
@@ -147,9 +186,15 @@ sealed partial class Grid(Action<Grid, bool> present)
             }
             UpdateSmear(now);
         }
-        else if (!clearSmear && now < Motion.Next) return;
+        else if (!clearSmear && now < Motion.Next && now < nextCrt) return;
+        bool changed = repaint || clearSmear || Motion.Active;
         if (now >= Motion.Next) Motion.Advance(now);
-        present(this, repaint);
+        if (Crt.Enabled) PresentCrt(repaint, changed, now);
+        else
+        {
+            nextCrt = long.MaxValue;
+            present(this, repaint);
+        }
         clearSmear = false;
         if (repaint) Array.Clear(Dirty);
     }

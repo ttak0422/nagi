@@ -41,12 +41,39 @@ sealed partial class UiEvents
         return ScrollEasing.Bezier(Number(ref r), Number(ref r), Number(ref r), Number(ref r));
     }
 
+    bool SetCrtOption(string name, ref MessagePackReader r)
+    {
+        var crt = grid.Crt;
+        var next = name switch
+        {
+            "crt_enabled" when r.NextMessagePackType == MessagePackType.Boolean => crt with { Enabled = r.ReadBoolean() },
+            "crt_color" when r.NextMessagePackType == MessagePackType.String => crt with { HexColor = r.ReadString()! },
+            "crt_background" when r.NextMessagePackType == MessagePackType.String => crt with { HexBackground = r.ReadString()! },
+            "crt_bloom" => crt with { Bloom = Number(ref r) },
+            "crt_burn_in" => crt with { BurnIn = Number(ref r) },
+            "crt_curvature" => crt with { Curvature = Number(ref r) },
+            "crt_scanlines" => crt with { Scanlines = Number(ref r) },
+            "crt_noise" => crt with { Noise = Number(ref r) },
+            "crt_flickering" => crt with { Flickering = Number(ref r) },
+            "crt_jitter" => crt with { Jitter = Number(ref r) },
+            "crt_vignette" => crt with { Vignette = Number(ref r) },
+            "crt_rgb_shift" => crt with { RgbShift = Number(ref r) },
+            "crt_chroma" => crt with { Chroma = Number(ref r) },
+            _ => null
+        };
+        if (next == null) return false;
+        next.Validate();
+        grid.SetCrt(next);
+        return true;
+    }
+
     // Acknowledge only complete, validated changes. Rendering happens after
     // the reply, on the normal RPC tick or Neovim's next flush.
     bool SetOption(string name, ref MessagePackReader r)
     {
         try
         {
+            if (name.StartsWith("crt_", StringComparison.Ordinal)) return SetCrtOption(name, ref r);
             var scroll = grid.Scroll;
             switch (name)
             {

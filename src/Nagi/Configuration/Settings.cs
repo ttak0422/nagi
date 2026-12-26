@@ -22,6 +22,9 @@ sealed class ConfigFile
     [TomlPropertyName("cursor")]
     public CursorConfig Cursor { get; init; }
 
+    [TomlPropertyName("effects")]
+    public EffectsSettings Effects { get; init; }
+
     [TomlPropertyName("web")]
     public WebSettings Web { get; init; }
 
@@ -108,6 +111,8 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
 {
     public ScrollSettings Scroll { get; private init; }
     public CursorSettings Cursor { get; private init; }
+    EffectsSettings Effects { get; init; }
+    public CrtSettings Crt => Effects.Crt ?? CrtSettings.Default;
     public string? CodeColors { get; private init; }
     public bool PersistentWeb => Web.Persistent ?? true;
     public bool PdfCursor => Pdf.Cursor ?? true;
@@ -125,6 +130,10 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
              scroll_max_lines={{Scroll.MaxLines?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
              cursor_smear={{(Cursor.Smear ? "true" : "false")}}, cursor_duration={{Cursor.Duration}},
              cursor_easing={{Cursor.Easing?.ToLua() ?? "'scroll'"}},
+             crt_enabled={{(Crt.Enabled ? "true" : "false")}}, crt_color='{{Crt.HexColor}}', crt_background='{{Crt.HexBackground}}',
+             crt_bloom={{Crt.Bloom}}, crt_burn_in={{Crt.BurnIn}}, crt_curvature={{Crt.Curvature}},
+             crt_scanlines={{Crt.Scanlines}}, crt_noise={{Crt.Noise}}, crt_flickering={{Crt.Flickering}}, crt_jitter={{Crt.Jitter}},
+             crt_vignette={{Crt.Vignette}}, crt_rgb_shift={{Crt.RgbShift}}, crt_chroma={{Crt.Chroma}},
              window_padding={top={{p.Top}},bottom={{p.Bottom}},right={{p.Right}},left={{p.Left}}},
              markdown_heading_scale={h1={{h.H1}},h2={{h.H2}},h3={{h.H3}},h4={{h.H4}},h5={{h.H5}},h6={{h.H6}}},
              markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}},
@@ -160,10 +169,12 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
                 throw new FormatException("window_padding values must be non-negative pixel counts");
             var markdown = config?.Markdown ?? default;
             markdown.HeadingScale?.Validate();
+            config?.Effects.Crt?.Validate();
             return new(frame, padding, markdown, config?.Web ?? default, config?.Pdf ?? default)
             {
                 Scroll = (config?.Scroll ?? default).Resolve(),
                 Cursor = (config?.Cursor ?? default).Resolve(),
+                Effects = config?.Effects ?? default,
                 CodeColors = markdown.Code?.ToLua()
             };
         }

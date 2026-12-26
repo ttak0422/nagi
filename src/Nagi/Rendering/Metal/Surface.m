@@ -1,6 +1,7 @@
 #import <QuartzCore/CATransaction.h>
 #import "Surface.h"
 #import "Cursor.h"
+#import "Crt.h"
 #import "Rendering/Canvas.h"
 #import <Metal/Metal.h>
 
@@ -8,6 +9,7 @@ static CAMetalLayer *surface;
 static id<MTLCommandQueue> queue;
 static id<MTLTexture> texture;
 static CGContextRef canvas;
+static uint64_t bitmapVersion;
 static int cols, rows;
 
 // Core Graphics and Metal share one persistent bitmap. While the layer is
@@ -17,6 +19,9 @@ static NSObject *frameLock;
 static id<MTLTexture> pending;
 static int pendingBackground;
 static CursorSmear pendingSmear;
+static CrtOptions pendingCrt;
+static BOOL crtUnavailable;
+static vector_float2 surfaceWarp;
 static id<MTLRenderPipelineState> cursorPipeline;
 static id<MTLTexture> capture;
 static id<MTLCommandBuffer> reading;
@@ -75,10 +80,29 @@ int beginFrame(int width, int height) {
     return 1;
 }
 
-static void configureLayer(CGSize size, int background) {
+// At 4:3 both axes use full curvature. Limit the bow of the top and bottom
+// edges by the width on tall displays, and of the sides by the height on wide ones.
+static vector_float2 crtWarp(CGSize size, float curvature) {
+    vector_float2 span = {3 * size.width, 4 * size.height};
+    return (0.10f * curvature) * (span.yx / simd_reduce_max(span));
+}
+
+// Convert a top-down point in displayed cells to the source location sampled
+// by Crt.metal. The top-left anchored drawable can lag a window resize.
+CGPoint gridPointForSurface(CGPoint cell) {
+    if (!simd_any(surfaceWarp > 0)) return cell;
+    CGSize size = surface.drawableSize;
+    CGFloat cx = size.width / (2 * Scale * CellW), cy = size.height / (2 * Scale * CellH);
+    CGFloat x = cell.x / cx - 1, y = cell.y / cy - 1;
+    return CGPointMake(cell.x + (cell.x - cx) * surfaceWarp.x * y*y,
+                       cell.y + (cell.y - cy) * surfaceWarp.y * x*x);
+}
+
+static void configureLayer(CGSize size, int background, vector_float2 warp) {
     static int lastBackground = -1;
-    if (background == lastBackground && CGSizeEqualToSize(surface.drawableSize, size)) return;
+    if (background == lastBackground && simd_equal(surfaceWarp,warp) && CGSizeEqualToSize(surface.drawableSize, size)) return;
     dispatch_sync(dispatch_get_main_queue(), ^{
+        surfaceWarp = warp;
         if (background != lastBackground) {
             CGColorRef color = CGColorCreateSRGB(((background>>16)&255)/255.,
                 ((background>>8)&255)/255., (background&255)/255., 1);
@@ -97,29 +121,47 @@ static void submitLatest(void) {
     for (;;) @autoreleasepool {
         id<MTLTexture> source;
         int background;
+        CrtOptions crt;
+        BOOL smear;
         @synchronized (frameLock) {
             if (failed) return;
             source = pending;
             background = pendingBackground;
+            crt = pendingCrt;
+            smear = pendingSmear.width > 0 && cursorPipeline;
         }
-        // Never block the input loop or hold the frame lock across nextDrawable.
-        configureLayer(CGSizeMake(source.width,source.height),background);
+        // Compilation, allocations and nextDrawable must not block the input loop.
+        id<MTLTexture> input = prepareCrt(source,crt,smear);
+        CGSize size = CGSizeMake(source.width,source.height);
+        vector_float2 warp = input ? crtWarp(size,crt.curvature) : (vector_float2){0,0};
+        // The curved tube has a black surround. A flat screen extends into the padding.
+        int surround = crt.curvature > 0 ? 0 : crt.background;
+        configureLayer(size,input ? surround : background,warp);
         id<CAMetalDrawable> drawable = [surface nextDrawable];
         @synchronized (frameLock) {
             if (failed) return;
             // A resize or theme change superseded this drawable during acquisition.
-            if (source != pending || background != pendingBackground) continue;
+            if (source != pending || background != pendingBackground ||
+                crt.color != pendingCrt.color || (crt.color >= 0 && memcmp(&crt,&pendingCrt,sizeof(crt)))) continue;
+            // Only a transition from direct sampling to a composited cursor
+            // needs another target. Ordinary blits always take the latest smear.
+            smear = pendingSmear.width > 0 && cursorPipeline;
+            if (input == source && smear) continue;
+            crtUnavailable = crt.color >= 0 && !input;
             pending = nil;
             if (!drawable || reading.status == MTLCommandBufferStatusError) { failed = YES; return; }
             reading = [queue commandBuffer];
-            id<MTLBlitCommandEncoder> encoder = [reading blitCommandEncoder];
-            if (!encoder) { failed = YES; return; }
-            [encoder copyFromTexture:source toTexture:drawable.texture];
-            [encoder endEncoding];
-            if (pendingSmear.width > 0 && cursorPipeline)
-                drawCursorSmear(reading,drawable.texture,cursorPipeline,pendingSmear);
+            if (input != source) {
+                id<MTLTexture> destination = input ?: drawable.texture;
+                id<MTLBlitCommandEncoder> encoder = [reading blitCommandEncoder];
+                if (!encoder) { failed = YES; return; }
+                [encoder copyFromTexture:source toTexture:destination];
+                [encoder endEncoding];
+                if (smear) drawCursorSmear(reading,destination,cursorPipeline,pendingSmear);
+            }
+            if (input && !drawCrt(reading,input,drawable.texture,crt,warp,background,bitmapVersion)) { failed = YES; return; }
             if (capture && capture.width == source.width && capture.height == source.height) {
-                encoder = [reading blitCommandEncoder];
+                id<MTLBlitCommandEncoder> encoder = [reading blitCommandEncoder];
                 [encoder copyFromTexture:drawable.texture toTexture:capture];
                 [encoder endEncoding];
             }
@@ -141,16 +183,22 @@ static BOOL finishRead(void) {
 
 // Only Core Graphics writes need a fence. Cursor ticks can share the last
 // bitmap, and the queue orders all reads before the next paint's fence.
-int frame(int background, int (*draw)(void), const CursorSmear *smear) {
+int frame(int background, int (*draw)(void), const CursorSmear *smear, const CrtOptions *crt) {
     @autoreleasepool {
         @synchronized (frameLock) {
             if (failed || (draw && !finishRead())) return 0;
+            // Stop retrying only an unchanged timer tick after a failed pass.
+            // New content, settings or a cursor transition get a fresh attempt.
+            if (crtUnavailable && crt && !pending && !draw && !smear && !pendingSmear.width &&
+                !memcmp(crt,&pendingCrt,sizeof(*crt))) return -1;
             if (draw && !draw()) { failed = YES; return 0; }
+            if (draw) bitmapVersion++;
             if (!texture) return 0;
             BOOL schedule = !pending;
             pending = texture;
             pendingBackground = background;
             pendingSmear = smear ? *smear : (CursorSmear){0};
+            pendingCrt = crt ? *crt : (CrtOptions){.color = -1};
             if (schedule) dispatch_async(presenter, ^{ submitLatest(); });
             return 1;
         }

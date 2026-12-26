@@ -19,6 +19,54 @@ public class GridTests : IDisposable
     }
 
     [Test]
+    public async Task CrtSleepsUntilTheFirstGridAndAfterDisable()
+    {
+        grid.SetCrt(grid.Crt with { Enabled = true, Noise = 0.2, BurnIn = 0 });
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        InitializeGrid();
+        await Assert.That(grid.Tick()).IsGreaterThan(0);
+        int before = frames;
+        grid.SetCrt(grid.Crt with { Enabled = false });
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(frames).IsEqualTo(before + 1);
+        grid.SetCrt(grid.Crt with { Bloom = 0 });
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(frames).IsEqualTo(before + 1);
+    }
+
+    [Test]
+    public async Task CrtFadesChangesOnlyWhenThereIsAnEarlierFrame()
+    {
+        grid.SetCrt(grid.Crt with { Enabled = true });
+        InitializeGrid();
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(grid.CrtFadeMs).IsZero();
+
+        grid.Dirty[0] = true;
+        int delay = grid.Tick();
+        await Assert.That(delay).IsGreaterThan(0);
+        await Assert.That(grid.CrtFadeMs).IsEqualTo(240);
+
+        Redraw("grid_resize", 1, 5, 4);
+        Redraw("flush");
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        await Assert.That(grid.CrtFadeMs).IsZero();
+    }
+
+    [Test]
+    public async Task StaticCrtSettingsPresentOnceWithoutRedrawingText()
+    {
+        InitializeGrid();
+        int before = frames;
+        grid.SetCrt(grid.Crt with { Enabled = true, BurnIn = 0 });
+        await Assert.That(grid.Dirty).DoesNotContain(true);
+        await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
+        grid.SetCrt(grid.Crt);
+        grid.Tick();
+        await Assert.That(frames).IsEqualTo(before + 1);
+    }
+
+    [Test]
     public async Task PreviewFramesWakeOnlyWhenDue()
     {
         InitializeGrid();
