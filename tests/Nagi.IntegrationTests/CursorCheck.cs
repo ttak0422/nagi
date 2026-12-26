@@ -13,7 +13,7 @@ sealed class CursorCheck
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int y);
 
     const int Color = 0x28c196;
-    enum Step { Start, Ready, Horizontal, Diagonal, Reverse, Disable, Closed }
+    enum Step { Start, Ready, Horizontal, Diagonal, Reverse, Disable, SideBySide, Right, Stacked, Down, Closed }
     Step step;
     CursorSettings startup;
     nint image;
@@ -35,6 +35,12 @@ sealed class CursorCheck
         {
             if (cursorInkMatches(image, currentTexture(), grid.X, grid.Y, width, Color) == 0)
                 throw new IOException($"Missing or obscured cursor glyph during {step}");
+        }
+        void CheckSplit(int x, int y)
+        {
+            CheckInk(1);
+            if (!grid.Motion.Active || !Filled(x, y) || cellPixel(currentTexture(), x, y) == Color)
+                throw new IOException($"Cursor smear did not cross the split separator moving {step}");
         }
         switch (step)
         {
@@ -92,6 +98,25 @@ sealed class CursorCheck
             case Step.Disable when !grid.CursorSettings.Smear:
                 if (grid.Motion.Active) throw new IOException("Disabled cursor still animating");
                 CheckClear();
+                // Enter each split only after both views have settled on the same buffer cell.
+                step = Step.SideBySide;
+                Lua("nagi.g.cursor_smear = true; vim.cmd('leftabove vsplit')");
+                break;
+            case Step.SideBySide when grid.Layers.Count(w => !w.Floating) == 2 && !grid.Motion.Active:
+                step = Step.Right;
+                rpc.Send("nvim_input", "<C-w>l");
+                break;
+            case Step.Right when grid.X > 15:
+                CheckSplit(grid.X - grid.LocalX - 1, grid.Y);
+                step = Step.Stacked;
+                Lua("vim.cmd('wincmd K')");
+                break;
+            case Step.Stacked when grid.X == 15 && grid.Y == 2 && !grid.Motion.Active:
+                step = Step.Down;
+                rpc.Send("nvim_input", "<C-w>j");
+                break;
+            case Step.Down when grid.Y > 2:
+                CheckSplit(grid.X, grid.Y - grid.LocalY - 1);
                 capturePresentation(0);
                 step = Step.Closed;
                 Lua("nagi.g.cursor_smear = nil; nagi.g.cursor_duration = nil; nagi.g.cursor_easing = nil; vim.cmd('tabclose! | set showtabline& guicursor&')");

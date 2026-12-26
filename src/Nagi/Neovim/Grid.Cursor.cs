@@ -25,7 +25,11 @@ sealed partial class Grid
     void ResetSmear(WindowGrid layer)
     {
         if (layer.Id == Motion.Target.Grid) StopSmear(reset: true);
+        else if (Motion.Active && layer.Id == Motion.OriginGrid) StopSmear();
     }
+
+    bool UsesRootCells(WindowGrid layer) =>
+        !layer.Separate && layer.ScrollOffset == 0 && FontSize(layer.Window) == null;
 
     // Resolve once per committed redraw. Intermediate grid_cursor_goto events
     // can refer to windows that have moved or disappeared by the final flush.
@@ -38,7 +42,7 @@ sealed partial class Grid
             return;
         }
         if (!cursorPlaced || !windows.TryGetValue(CursorGrid, out var layer) ||
-            !layer.Visible || layer.Separate || FontSize(layer.Window) != null || layer.ScrollOffset != 0 ||
+            !layer.Visible || !UsesRootCells(layer) ||
             (uint)LocalX >= layer.Width || (uint)LocalY >= layer.Height)
         {
             StopSmear(reset: true);
@@ -58,12 +62,12 @@ sealed partial class Grid
         }
         Motion.Move(layer.Id, x, y, width, now, CursorSettings, Scroll.Easing);
         CursorBackground = Colors(cell.Style, true).bg;
-        // The smear is composited above the bitmap. Fall back to the regular
-        // in-window cursor whenever the swept area could touch another layer.
+        // Ordinary splits share the bitmap, so a trail may cross their
+        // separators. Keep it off floats, scaled grids and moving viewports.
         var tail = Motion.Tail;
         foreach (var other in layers)
         {
-            if (other == layer) continue;
+            if (other == layer || (layer.Id != 1 && UsesRootCells(other))) continue;
             int outset = other.Floating ? 1 : 0;
             if (other.Left - outset < Math.Max(x + width, tail.X + tail.Width) &&
                 other.Left + other.Columns + outset > Math.Min(x, tail.X) &&

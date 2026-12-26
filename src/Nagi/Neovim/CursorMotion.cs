@@ -10,6 +10,7 @@ sealed class CursorMotion
     public readonly record struct Position(double X, double Y, double Width);
     public Position Tail { get; private set; }
     public (int Grid, int X, int Y, int Width) Target { get; private set; }
+    public int OriginGrid { get; private set; }
     public long Next { get; private set; } = long.MaxValue;
     public bool Active => Next != long.MaxValue;
     Position origin;
@@ -35,7 +36,10 @@ sealed class CursorMotion
         var previous = Target;
         Target = (grid, x, y, width);
         int dx = x - previous.X, dy = y - previous.Y;
-        if (grid != previous.Grid || (dx == 0 && dy == 0) || !settings.Smear || settings.Duration == 0 ||
+        // Ordinary splits share screen coordinates. Grid 1 is the root UI
+        // (including the command line), and 0 means no previous cursor.
+        bool sameCanvas = grid == previous.Grid || (grid > 1 && previous.Grid > 1);
+        if (!sameCanvas || (dx == 0 && dy == 0) || !settings.Smear || settings.Duration == 0 ||
             Math.Max(Math.Abs(x - Tail.X), Math.Abs(y - Tail.Y)) < 0.01)
         {
             Stop();
@@ -50,6 +54,7 @@ sealed class CursorMotion
         easing = curve;
         initialRemaining = 1 - easing.Progress(phase);
         origin = Tail;
+        OriginGrid = previous.Grid;
         start = now;
         // A one-cell edit takes half the configured time. Larger jumps get
         // the full duration, regardless of the number of screen rows crossed.

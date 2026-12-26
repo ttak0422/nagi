@@ -34,6 +34,41 @@ public class CursorMotionTests : IDisposable
 
     const string Jump = """["grid_cursor_goto",[2,5,11]],["flush",[]]""";
 
+    void OpenSplits() => Redraw("""
+        ["grid_resize",[1,40,15],[2,19,14],[3,20,14]],
+        ["win_pos",[2,1001,0,0,19,14],[3,1002,0,20,20,14]],
+        ["grid_cursor_goto",[2,4,5]],["flush",[]]
+        """);
+
+    const string SwitchRight = """["grid_cursor_goto",[3,4,5]],["flush",[]]""";
+
+    [Test]
+    public async Task SplitSwitchUsesScreenCoordinatesAndSurvivesRedraws()
+    {
+        OpenSplits();
+        Redraw(SwitchRight);
+        await Assert.That(grid.Motion.Tail).IsEqualTo(new CursorMotion.Position(5, 4, 1));
+        await Assert.That((grid.CursorGrid, grid.X, grid.Y)).IsEqualTo((3, 25, 4));
+        Redraw("""["grid_line",[2,0,0,[["x"]],false]],["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsTrue();
+
+        Redraw("""["win_hide",[2]],["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsFalse();
+        Redraw("""["grid_cursor_goto",[3,4,8]],["flush",[]]""");
+        await Assert.That(grid.Motion.Tail).IsEqualTo(new CursorMotion.Position(25, 4, 1));
+    }
+
+    [Test]
+    [Arguments("""["win_hide",[2]]""")]
+    [Arguments("""["grid_resize",[4,4,3]],["win_float_pos",[4,1003,"NW",1,3,16,true,50,1,3,16]]""")]
+    [Arguments("""["grid_cursor_goto",[1,14,5]],["flush",[]]""")]
+    public async Task SplitSwitchDoesNotAnimateThroughHiddenWindowsFloatsOrTheCommandLine(string change)
+    {
+        OpenSplits();
+        Redraw(change + "," + SwitchRight);
+        await Assert.That(grid.Motion.Active).IsFalse();
+    }
+
     [Test]
     public async Task OnlyFinalPositionsStartMotionAndLogicalCursorMovesImmediately()
     {
