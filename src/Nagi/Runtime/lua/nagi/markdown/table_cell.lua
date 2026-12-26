@@ -71,7 +71,8 @@ local function append(data, chunks, glyph)
     chunks[#chunks + 1] = { glyph.text, 'NagiPreview' }
     return
   end
-  local groups = { data.header and 'NagiTableHeader' or 'Normal' }
+  -- Inherit CursorLine when the continuation is drawn over the source.
+  local groups = { data.header and 'NagiTableHeader' or 0 }
   for _, style in ipairs(data.styles) do
     if style[1] <= glyph.col and glyph.col < style[2] then groups[#groups + 1] = style[3] end
   end

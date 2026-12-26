@@ -210,11 +210,13 @@ sealed partial class Grid(Action<Grid, bool> present)
                         break;
                     case "win_viewport" when n >= 8:
                         var viewport = Get(r.ReadInt32());
-                        for (int i = 0; i < 5; i++) r.Skip();
-                        int lines = r.ReadInt32(), delta = r.ReadInt32();
+                        r.Skip(); // Window handle
+                        int topLine = r.ReadInt32();
+                        for (int i = 0; i < 3; i++) r.Skip();
+                        bool scrolling = viewport.ScrollOffset != 0;
+                        int delta = viewport.Viewport.Move(r.ReadInt32(), r.ReadInt32(), topLine);
                         if (delta != 0) ResetSmear(viewport);
-                        if (delta != 0 || viewport.ScrollOffset != 0) viewport.DamageViewport(Dirty);
-                        viewport.Viewport.Move(lines, delta);
+                        if (delta != 0 || scrolling) viewport.DamageViewport(Dirty);
                         n -= 8;
                         break;
                     case "win_viewport_margins":
@@ -301,6 +303,7 @@ sealed partial class Grid(Action<Grid, bool> present)
                     case "flush":
                         updating = false;
                         Flush();
+                        tableGrid = 0;
                         break;
                 }
                 while (n-- > 0) r.Skip();

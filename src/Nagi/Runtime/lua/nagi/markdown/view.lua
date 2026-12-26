@@ -88,7 +88,8 @@ local function draw_wrap(wrap, active)
       virt_lines = above, virt_lines_above = true,
     })
     View.mark(wrap, row, 0, {
-      virt_text = wrap.lines[active.index], virt_text_win_col = 0, priority = 210, virt_lines = below,
+      virt_text = wrap.lines[active.index], virt_text_win_col = 0, hl_mode = 'combine',
+      priority = 210, virt_lines = below,
     })
   end
   finish_marks(wrap)
@@ -114,18 +115,33 @@ function View:finish()
   self.old_wraps = nil
 end
 
+-- Report the change in virtual lines above this source row. Only the GUI
+-- knows which row anchored its last frame, before Neovim moved the cursor.
+local function move_anchor(view, wrap, active)
+  local shift = (active and active.index or 0) - (wrap.active and wrap.active.index or 0)
+  if shift ~= 0 and vim.g.nagi then
+    vim.rpcnotify(1, 'nagi_table_anchor', view.win, wrap.row, shift)
+  end
+  draw_wrap(wrap, active)
+end
+
 -- Moving inside a table only changes which slices surround the cursor.
 -- Reuse the measured cells without parsing or laying out the document.
-function View:move_cursor()
+function View:move_cursor(goal)
   if not next(self.wraps) then return end
   local line, col = unpack(api.nvim_win_get_cursor(self.win))
   local wrap, old = self.wraps[line - 1], self.projected
   local active = wrap and wrap.positions[col]
+  -- The mapping supplies a screen column. A later horizontal motion sets
+  -- curswant from the concealed source instead, even within the same slice.
+  if active and (goal or old ~= wrap or wrap.target ~= col) then
+    wrap.target, wrap.goal = col, goal
+  end
   if active == (old and old.active) then return end
   local pos = vim.fn.winsaveview()
   local previous = old and old.active.index or 0
-  if old and (old ~= wrap or not active) then draw_wrap(old) end
-  if active then draw_wrap(wrap, active) end
+  if old and (old ~= wrap or not active) then move_anchor(self, old) end
+  if active then move_anchor(self, wrap, active) end
   self.projected = active and wrap or nil
   -- When the first visible row is a continuation, topfill counts the
   -- virtual lines above topline. Keep that row stable as the anchor moves.
@@ -149,10 +165,12 @@ function View:table_key(down, screen)
   local row = pos.lnum - 1
   local wrap = self.wraps[row]
   local active = wrap and wrap.positions[pos.col]
+  local goal = pos.curswant
+  if active then goal = wrap.target == pos.col and wrap.goal or active.x end
   local step = down and 1 or -1
   local index = (active and active.index or 0) + step
   if not wrap or not wrap[index] then
-    local target = self.wraps[row + step]
+    local target = self.wraps[row + step] or wrap and wrap.neighbors[step]
     if not target or vim.fn.foldclosed(pos.lnum) >= 0 or vim.fn.foldclosed(pos.lnum + step) >= 0 then return end
     if screen and not wrap and vim.wo.wrap then
       -- gj/gk must finish ordinary wrapped text before entering a table.
@@ -166,7 +184,6 @@ function View:table_key(down, screen)
   elseif vim.fn.foldclosed(pos.lnum) >= 0 then
     return
   end
-  local goal = pos.curswant
   -- virtcol includes hidden markup. Start from the displayed cell and
   -- retain that goal through shorter continuation lines.
   if not active and goal == vim.fn.virtcol('.') - 1 then
@@ -180,7 +197,13 @@ function View:table_key(down, screen)
     end
   end
   if not col then return end
-  return ("<Cmd>call winrestview({'lnum':%d,'col':%d,'curswant':%d})<CR>"):format(row + 1, col, goal)
+  local keys = ('<Cmd>lua nagi._table_move(%d,%d,%d)<CR>'):format(row + 1, col, goal)
+  -- At the upper scrolloff margin Neovim can recenter the whole source
+  -- line. Make room for just one display row before changing the anchor.
+  if not down and pos.topline > 1 and vim.wo.scrolloff > 0 and vim.fn.winline() == vim.wo.scrolloff + 1 then
+    return '<C-y>' .. keys
+  end
+  return keys
 end
 
 -- Nagi puts virtual rows below their source line. Only scroll while the

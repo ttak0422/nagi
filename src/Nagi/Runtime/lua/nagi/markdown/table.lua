@@ -50,7 +50,7 @@ local function continuation(view, data, sizes, alignment, height)
     if cell.lines then text_rows = math.max(text_rows, #cell.lines) end
   end
   for index = text_rows > 0 and 0 or 1, height - 1 do
-    local chunks = { { '│', 'WinSeparator' } }
+    local chunks = { { '│', 'NagiTableBorder' } }
     local x = 1
     if index <= text_rows then wrap[index] = {} end
     for i, cell in ipairs(data.cells) do
@@ -59,7 +59,7 @@ local function continuation(view, data, sizes, alignment, height)
       if index == 0 and not cell.rows then line = Cell.first(data, cell) end
       if line then
         local left = index == 0 and cell.left or align(gap - line.ink, alignment[i])
-        chunks[#chunks + 1] = { (' '):rep(left), 'Normal' }
+        chunks[#chunks + 1] = { (' '):rep(left), 0 }
         vim.list_extend(chunks, line.chunks)
         for offset, col in pairs(line.bytes) do
           local screen = x + left + offset
@@ -68,11 +68,11 @@ local function continuation(view, data, sizes, alignment, height)
         end
         gap = gap - left - line.ink
       elseif cell.rows and index < cell.rows then
-        chunks[#chunks + 1] = { (' '):rep(cell.left), 'Normal' }
+        chunks[#chunks + 1] = { (' '):rep(cell.left), 0 }
         chunks[#chunks + 1] = slice(cell, index)
         gap = gap - cell.left - cell.ink
       end
-      chunks[#chunks + 1] = { (' '):rep(gap) .. '│', 'WinSeparator' }
+      chunks[#chunks + 1] = { (' '):rep(gap) .. '│', 'NagiTableBorder' }
       x = x + sizes[i] + 1
     end
     lines[index] = chunks
@@ -80,6 +80,18 @@ local function continuation(view, data, sizes, alignment, height)
   if text_rows == 0 then
     view:decorate(data.row, 0, { virt_lines = lines })
   else
+    -- h/l can land inside hidden markup or a space consumed by wrapping.
+    -- Stay on the preceding glyph in this cell without adding j/k targets.
+    for _, cell in ipairs(data.cells) do
+      local first = cell.lines and cell.lines[1]
+      if first then
+        local previous
+        for col = first.bytes[0], cell.stop - 1 do
+          previous = wrap.positions[col] or previous
+          wrap.positions[col] = previous
+        end
+      end
+    end
     wrap.first, lines[0] = lines[0], nil
     wrap.lines, wrap.length, wrap.inline = lines, #data.line, {}
     for _, span in pairs(data.spans) do
@@ -122,6 +134,7 @@ local function draw(view, data, sizes, alignment, compact)
     margins[i] = (margins[i] or '') .. (' '):rep(left - cell.l)
     margins[i + 1] = (' '):rep(right - cell.r) .. '│'
   end
+  data.single = height == 1
   if height > 1 then continuation(view, data, sizes, alignment, height) end
   -- Keep delimiters hidden when a host restarts the highlighter.
   for pos, span in pairs(data.spans) do
@@ -131,11 +144,27 @@ local function draw(view, data, sizes, alignment, compact)
     local text = margins[i] or ''
     if i == 1 then text = '│' .. text end
     if pos >= 0 and pos < #data.line then
-      view:replace(row, pos, pos + 1, text, 'WinSeparator')
+      view:replace(row, pos, pos + 1, text, 'NagiTableBorder')
     else
-      view:decorate(row, math.max(pos, 0), { virt_text = { { text, 'WinSeparator' } }, virt_text_pos = 'inline' })
+      view:decorate(row, math.max(pos, 0), { virt_text = { { text, 'NagiTableBorder' } }, virt_text_pos = 'inline' })
     end
   end
+end
+
+-- On leaving a continuation, Neovim's native column would include the
+-- hidden pipes and markup. Use the same glyph positions on the adjacent row.
+local function neighbor(data, sizes)
+  if not data or not data.single then return end
+  if data.target then return data.target end
+  local columns, x = {}, 1
+  for i, cell in ipairs(data.cells) do
+    for offset, col in pairs(Cell.first(data, cell).bytes) do
+      columns[x + cell.left + offset] = col
+    end
+    x = x + sizes[i] + 1
+  end
+  data.target = { [0] = columns }
+  return data.target
 end
 
 return function(view, node, hidden, images, styles)
@@ -211,10 +240,20 @@ return function(view, node, hidden, images, styles)
   for _, data in ipairs(rows) do
     if data.row >= view.first and data.row < view.stop then
       if #data.cells == 0 then
-        view:replace(data.row, 0, #data.line, ('─'):rep(total), 'WinSeparator')
+        -- Inline padding would push the cursor past the entire rule.
+        view:decorate(data.row, 0, {
+          end_col = #data.line, conceal = '',
+          virt_text = { { ('─'):rep(total), 'NagiTableBorder' } }, virt_text_pos = 'overlay', hl_mode = 'combine',
+        })
       else
         draw(view, data, sizes, alignment, compact)
       end
+    end
+  end
+  for i, data in ipairs(rows) do
+    local wrap = view.wraps[data.row]
+    if wrap then
+      wrap.neighbors = { [-1] = neighbor(rows[i - 1], sizes), [1] = neighbor(rows[i + 1], sizes) }
     end
   end
 end

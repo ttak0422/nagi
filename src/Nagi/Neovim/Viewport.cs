@@ -12,6 +12,7 @@ sealed class Viewport(int id)
     const int FrameInterval = 8;
     Cell[] rows = [];
     int width, origin;
+    int topLine = -1, anchorShift;
     int? lineCount;
     long delta, next, notchTime;
     double distance, notchRows;
@@ -37,6 +38,8 @@ sealed class Viewport(int id)
     public void Reset(bool newBuffer = false)
     {
         if (newBuffer) lineCount = null;
+        topLine = -1;
+        anchorShift = 0;
         delta = 0;
         Stop();
         rows = [];
@@ -48,8 +51,18 @@ sealed class Viewport(int id)
         Reset();
     }
 
-    public void Move(int count, int change)
+    // win_viewport measures from the previous topline using the *new* layout.
+    // Moving virtual lines above that anchor moves the measuring point too.
+    public void ShiftAnchor(int row, int shift)
     {
+        if (row == topLine) anchorShift += shift;
+    }
+
+    public int Move(int count, int change, int top = 0)
+    {
+        change += anchorShift;
+        topLine = top;
+        anchorShift = 0;
         // Editing lines above a window also changes its topline.
         if (lineCount != count)
         {
@@ -59,6 +72,7 @@ sealed class Viewport(int id)
         }
         else delta += change;
         lineCount = count;
+        return change;
     }
 
     int Index(int y) => (origin + (y - Margins.Top) * width + rows.Length) % rows.Length;

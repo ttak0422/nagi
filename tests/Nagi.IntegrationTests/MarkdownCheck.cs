@@ -12,7 +12,7 @@ sealed class MarkdownCheck
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
     enum Step { Start, Table, Rehighlight, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
-        Edit, Back, Media, Enlarged, Reduced, Animation, Disabled }
+        Edit, Back, Top, Continuation, Below, Partial, Return, Break, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
     public string Status => step.ToString();
@@ -21,6 +21,12 @@ sealed class MarkdownCheck
     {
         int Decoration(int row, int col = 0) => grid.Colors(grid[row][col].Style, false).flags >> 8;
         string Row(int row) => string.Concat(grid[row].ToArray().Select(c => c.Text)).TrimEnd();
+        double ScrollOffset() => grid.Layers.Single(w => w.Id == grid.CursorGrid).ScrollOffset;
+        void CheckStationaryTable()
+        {
+            if (ScrollOffset() != 0 || Row(0).Replace(" ", "") != "│日│<br>│" || Row(4) != "after")
+                throw new IOException("Moving through a multiline cell scrolled the window");
+        }
         switch (step)
         {
             case Step.Start:
@@ -62,6 +68,9 @@ sealed class MarkdownCheck
                         end
                         vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| Name<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'})
                         vim.api.nvim_win_set_cursor(0,{1,0})
+                        vim.api.nvim_set_hl(0, 'TestTableLine', { bg = 0x123456 })
+                        vim.wo.winhighlight = 'CursorLine:TestTableLine'
+                        vim.wo.cursorline = true
                         vim.cmd('NagiMarkdown')
                     """.Replace('\n', ' '));
                 break;
@@ -80,6 +89,9 @@ sealed class MarkdownCheck
                 rpc.Send("nvim_input", "5G0j");
                 break;
             case Step.Down when grid.Y == 6:
+                foreach (int x in new[] { 0, 1, 2, 5, 10, 16, 17 })
+                    if (grid.Colors(grid[6][x].Style, false).bg != 0x123456)
+                        throw new IOException($"CursorLine missing at column {x} of a table continuation");
                 if (grid[grid.Y][grid.X].Text != "本" || Row(5).Replace(" ", "") != "│日│<br>│" ||
                     (grid.Colors(grid[6][grid.X].Style, false).flags & 1) == 0 || Row(9) != "after")
                     throw new IOException("Moving down changed the table or missed its first continuation");
@@ -121,9 +133,41 @@ sealed class MarkdownCheck
             case Step.Back when grid[2][0].Text == "│":
                 if (grid[6][2].Text != "本" || Row(9) != "after")
                     throw new IOException("Missing table continuations after leaving insert mode");
+                step = Step.Top;
+                rpc.Send("nvim_input", "5G0zt");
+                break;
+            case Step.Top when grid.Y == 0 && grid[0][2].Text == "日" && ScrollOffset() == 0:
+                step = Step.Continuation;
+                rpc.Send("nvim_input", "j");
+                break;
+            case Step.Continuation when grid.Y == 1 && grid[1][grid.X].Text == "本":
+                CheckStationaryTable();
+                step = Step.Below;
+                rpc.Send("nvim_input", "jj");
+                break;
+            case Step.Below when grid.Y == 3:
+                CheckStationaryTable();
+                step = Step.Partial;
+                rpc.Send("nvim_input", "<C-e>");
+                break;
+            case Step.Partial when grid.Y == 2 && grid[0][2].Text == "本" && ScrollOffset() == 0:
+                step = Step.Return;
+                rpc.Send("nvim_input", "k");
+                break;
+            case Step.Return when grid[grid.Y][grid.X].Text == "語":
+                if (grid.Y != 1 || Row(3) != "after" || ScrollOffset() != 0)
+                    throw new IOException("Re-entering a partially visible table displaced the top row");
+                step = Step.Break;
+                rpc.Send("nvim_input", "h");
+                break;
+            case Step.Break when grid[grid.Y][grid.X].Text != "語":
+                if (grid.Y != 0 || grid[0][grid.X].Text != "本" || Row(3) != "after" || ScrollOffset() != 0)
+                    throw new IOException("Crossing a hidden break jumped back to the start of the cell");
                 step = Step.Media;
                 rpc.Send("nvim_command", """
                     lua
+                        vim.wo.cursorline = false
+                        vim.wo.winhighlight = ''
                         vim.cmd('NagiMarkdown')
                         for _, lhs in ipairs({ 'j', 'k', 'gj', 'gk' }) do
                             vim.keymap.del('n', lhs, { buffer = 0 })
