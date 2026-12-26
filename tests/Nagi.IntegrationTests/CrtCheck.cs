@@ -175,12 +175,12 @@ sealed class CrtCheck : IGuiCheck
                     throw new IOException("Reset left a color fringe or vignette");
                 if (headingRowHash(currentTexture(), 15) != original) throw new IOException("CRT altered the source");
                 step = Step.Disabled;
-                Lua("nagi.g.crt_enabled = false");
+                rpc.Send("nvim_command", "NagiToggleCrt");
                 break;
             case Step.Disabled when !grid.Crt.Enabled:
                 if (headingRowHash(image, 15) != original) throw new IOException("CRT did not restore original pixels");
                 step = Step.Restored;
-                Lua("nagi.g.crt_color = nil; nagi.g.crt_background = nil; nagi.g.crt_enabled = nil");
+                Lua("nagi.g.crt_color = nil; nagi.g.crt_background = nil; vim.cmd.NagiToggleCrt()");
                 break;
             case Step.Restored when grid.Crt.Enabled:
                 if (cellPixel(image, 44, 15) != 0x0ccc68 || cellPixel(image, 20, 15) != 0x08150e)

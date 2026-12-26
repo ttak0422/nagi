@@ -28,6 +28,14 @@ local options_ready, options_error = pcall(function()
   g.cursor_easing = 'linear'
   g.cursor_smear, g.cursor_duration, g.cursor_easing = nil, nil, nil
   assert(g.cursor_smear == smear and g.cursor_duration == duration and vim.deep_equal(g.cursor_easing, easing))
+  local crt = g.crt_enabled
+  g.crt_chroma = 0.75
+  vim.cmd.NagiToggleCrt()
+  assert(g.crt_enabled ~= crt and g.crt_chroma == 0.75)
+  assert(not pcall(vim.cmd.NagiToggleCrt, 'on'))
+  nagi.toggle_crt()
+  assert(g.crt_enabled == crt and g.crt_chroma == 0.75)
+  g.crt_chroma = nil
   local function reject(name, value)
     local before = g[name]
     assert(not pcall(function() g[name] = value end))

@@ -13,6 +13,13 @@ return function(code_colors, options)
   vim.api.nvim_create_user_command('NagiToggleFullscreen', nagi.toggle_fullscreen,
     { desc = 'Toggle macOS full screen' })
 
+  function nagi.toggle_crt()
+    nagi.g.crt_enabled = not nagi.g.crt_enabled
+  end
+
+  vim.api.nvim_create_user_command('NagiToggleCrt', nagi.toggle_crt,
+    { desc = 'Toggle CRT display effects' })
+
   -- win_viewport can report a scroll across two buffers sharing a window.
   vim.api.nvim_create_autocmd('BufWinEnter', { callback = function()
     vim.rpcnotify(1, 'nagi_buffer_entered', vim.api.nvim_get_current_win())
