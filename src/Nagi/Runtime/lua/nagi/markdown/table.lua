@@ -167,38 +167,59 @@ local function neighbor(data, sizes)
   return data.target
 end
 
+-- The row's anonymous children are its separators. Avoid allocating Lua
+-- nodes for every cell when all pipes in the source are separators.
+local function separators(row, line)
+  local pipes = {}
+  for offset in line:gmatch('()|') do pipes[#pipes + 1] = offset - 1 end
+  if #pipes ~= row:child_count() - row:named_child_count() or row:has_error() then
+    -- Escaped pipes belong to the cell. Trust the parser for their positions.
+    pipes = {}
+    for token in row:iter_children() do
+      if token:type() == '|' then pipes[#pipes + 1] = select(2, token:start()) end
+    end
+  end
+  if not pipes[1] then return end
+  if line:sub(1, pipes[1]):find('%S') then table.insert(pipes, 1, -1) end
+  if line:sub(pipes[#pipes] + 2):find('%S') then pipes[#pipes + 1] = #line end
+  return pipes
+end
+
 return function(view, node, hidden, images, styles)
   local rows, sizes, alignment, targets, minimum = {}, {}, {}, {}, {}
+  local empty = {}
   for child in node:iter_children() do
     local row, col = child:start()
     if col ~= 0 then return end
     local line = api.nvim_buf_get_lines(view.buf, row, row + 1, false)[1]
-    local cells, pipes = {}, {}
-    for token in child:iter_children() do
-      if token:type() == '|' then pipes[#pipes + 1] = select(2, token:start()) end
-    end
-    if not pipes[1] then return end
-    if line:sub(1, pipes[1]):find('%S') then table.insert(pipes, 1, -1) end
-    if line:sub(pipes[#pipes] + 2):find('%S') then pipes[#pipes + 1] = #line end
-    local spans = hidden[row] or {}
+    local visible = row >= view.first and row < view.stop
+    local kind = child:type()
+    local pipes = separators(child, line)
+    if not pipes then return end
+    local cells = visible and {}
+    local row_images = images[row]
+    local spans = hidden[row]
     -- A tab's width depends on its original column, which changes when cells
     -- wrap. Treat tabs as single spaces in the preview, including in margins.
-    for offset in line:gmatch('()\t') do
-      spans[offset - 1] = { stop = offset, columns = 1, conceal = ' ' }
+    if line:find('\t', 1, true) then
+      spans = spans or {}
+      for offset in line:gmatch('()\t') do
+        spans[offset - 1] = { stop = offset, columns = 1, conceal = ' ' }
+      end
     end
-    local positions = vim.tbl_keys(spans)
-    table.sort(positions)
+    local positions = spans and vim.tbl_keys(spans) or empty
+    if #positions > 1 then table.sort(positions) end
     for i = 1, #pipes - 1 do
       local first, stop = pipes[i] + 1, pipes[i + 1]
-      if child:type() == 'pipe_table_delimiter_row' then
+      if kind == 'pipe_table_delimiter_row' then
         local spec = vim.trim(line:sub(first + 1, stop))
         alignment[i] = spec:sub(-1) == ':' and (spec:sub(1, 1) == ':' and 'center' or 'right') or 'left'
       else
-        local cell = Cell.measure(line, first, stop, spans, positions)
-        cells[i] = cell
-        sizes[i] = math.max(sizes[i] or 3, cell.ink + 2 * math.max(1, cell.l, cell.r))
-        minimum[i] = math.max(minimum[i] or 3, math.min(cell.ink, cell.minimum) + 2)
-        local image = images[row] and images[row][cell.first]
+        local natural, required, cell = Cell.measure(line, first, stop, spans, positions, visible or row_images)
+        sizes[i] = math.max(sizes[i] or 3, natural)
+        minimum[i] = math.max(minimum[i] or 3, required)
+        if cells then cells[i] = cell end
+        local image = row_images and row_images[cell.first]
         if image and image.stop == cell.stop then
           cell.image = image
           cell.preferred = view:fit_image(image, view.width, view.height)
@@ -206,16 +227,18 @@ return function(view, node, hidden, images, styles)
         end
       end
     end
-    rows[#rows + 1] = {
-      row = row,
-      cells = cells,
-      pipes = pipes,
-      line = line,
-      spans = spans,
-      positions = positions,
-      styles = styles[row] or {},
-      header = #rows == 0,
-    }
+    if visible then
+      rows[#rows + 1] = {
+        row = row,
+        cells = cells,
+        pipes = pipes,
+        line = line,
+        spans = spans or empty,
+        positions = positions,
+        styles = styles[row] or empty,
+        header = kind == 'pipe_table_header',
+      }
+    end
   end
   if #sizes == 0 then return end
   local total = #sizes + 1
@@ -238,16 +261,14 @@ return function(view, node, hidden, images, styles)
     if total == before then break end
   end
   for _, data in ipairs(rows) do
-    if data.row >= view.first and data.row < view.stop then
-      if #data.cells == 0 then
-        -- Inline padding would push the cursor past the entire rule.
-        view:decorate(data.row, 0, {
-          end_col = #data.line, conceal = '',
-          virt_text = { { ('─'):rep(total), 'NagiTableBorder' } }, virt_text_pos = 'overlay', hl_mode = 'combine',
-        })
-      else
-        draw(view, data, sizes, alignment, compact)
-      end
+    if #data.cells == 0 then
+      -- Inline padding would push the cursor past the entire rule.
+      view:decorate(data.row, 0, {
+        end_col = #data.line, conceal = '',
+        virt_text = { { ('─'):rep(total), 'NagiTableBorder' } }, virt_text_pos = 'overlay', hl_mode = 'combine',
+      })
+    else
+      draw(view, data, sizes, alignment, compact)
     end
   end
   for i, data in ipairs(rows) do
