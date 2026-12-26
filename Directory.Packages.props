@@ -3,8 +3,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="MessagePack" Version="4.1.1" />
-    <PackageVersion Include="Tomlyn" Version="2.11.2" />
-    <PackageVersion Include="TUnit" Version="1.95.2" />
+    <PackageVersion Include="MessagePack" Version="4.1.2" />
+    <PackageVersion Include="Tomlyn" Version="2.11.6" />
+    <PackageVersion Include="TUnit" Version="1.95.10" />
   </ItemGroup>
 </Project>

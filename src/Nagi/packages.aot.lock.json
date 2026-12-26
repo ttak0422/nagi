@@ -4,30 +4,30 @@
     "net11.0": {
       "MessagePack": {
         "type": "Direct",
-        "requested": "[4.1.1, )",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
+        "requested": "[4.1.2, )",
+        "resolved": "4.1.2",
+        "contentHash": "8CsjMfy56ivujRm3bhJAZGHfDQOXRthGdKfq/ZmKLXOCK+qXUGwdZTvTwLknkDkZy6ux2j3iGZdtFjM8v0bYQA==",
         "dependencies": {
           "SerializerFoundation": "1.4.2"
         }
       },
       "Microsoft.DotNet.ILCompiler": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "Eq3AIqV/RxCHQPQvCBqnX78/2ROzwoLN0usto84br3QCrn+jOcBoZrGfw5fYKt6NmCNlVWkavF3QdDfB7UmI8Q=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "vQX7TfkK1RBpvx3xOgBVME3QnKUCrWcYYbRYF89JXOFTRzf8nUpdGZW+SrUWMgKyS2HNUBA5ZkcYRw71ye3yyQ=="
       },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "e+nlBd2/1FFcsQRX3f6+zxcvcoxgmWc51ngckeUHtBmnEiaenFVfQ84CJ9TlG2Wn8YFAWU/Oof1CR2DlMeSO9g=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "eEwu/UcgjPa+XsxG0TODCGRLuixQPP9xJjdbh8K/RvIBdz1CXXfITFbg4ApksntlT0KVU65fK/mJPpqPNo1+PQ=="
       },
       "Tomlyn": {
         "type": "Direct",
-        "requested": "[2.11.2, )",
-        "resolved": "2.11.2",
-        "contentHash": "PRHucSDZJOz2Shuk65FC5SU4m2RnwaLo3shEdOXJv4vNdcSb7nK2JEkGTF1HtQhH0pqAOtq9tpFOiCXDj+giVg=="
+        "requested": "[2.11.6, )",
+        "resolved": "2.11.6",
+        "contentHash": "WWnd+AHvYU/aK5TbzeQHU6BW8NrdKI7woVUIVBFZoD2Ril+2lpDBCzj8K98Xo8FcAhYKiFfJBaCanA1lzTb0cA=="
       },
       "SerializerFoundation": {
         "type": "Transitive",
