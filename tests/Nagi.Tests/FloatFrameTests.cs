@@ -8,7 +8,7 @@ public class FloatFrameTests : IDisposable
     readonly Grid grid;
     bool[] dirty = [];
 
-    public FloatFrameTests() => grid = new Grid(g =>
+    public FloatFrameTests() => grid = new Grid((g, _) =>
     {
         g.Compose(16);
         dirty = g.Dirty.ToArray();

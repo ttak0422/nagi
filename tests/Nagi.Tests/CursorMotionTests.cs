@@ -7,11 +7,12 @@ namespace Nagi.Tests;
 public class CursorMotionTests : IDisposable
 {
     readonly Grid grid;
-    int paints, overlays;
+    int paints, overlays, paintedRows;
 
-    public CursorMotionTests() => grid = new(g =>
+    public CursorMotionTests() => grid = new((g, repaint) =>
     {
-        if (!g.Dirty.Contains(true)) { overlays++; return; }
+        if (!repaint) { overlays++; return; }
+        paintedRows = g.Dirty.Count(row => row);
         g.Compose(16);
         paints++;
     });
@@ -115,6 +116,26 @@ public class CursorMotionTests : IDisposable
     }
 
     [Test]
+    [Arguments(0, true)]
+    [Arguments(6000, false)]
+    public async Task RetargetingCanLeaveAnOpenFloatButCannotCrossBackThroughIt(int elapsed, bool active)
+    {
+        Open();
+        grid.SetCursorSettings(new() { Duration = 10, Easing = ScrollEasing.Parse("linear") });
+        Redraw("""
+            ["grid_resize",[3,10,4]],["win_float_pos",[3,1002,"NW",1,3,12,true,50,1,3,12]],
+            ["grid_cursor_goto",[3,1,4]],["flush",[]]
+            """);
+        grid.Motion.Stop();
+        // Start the return to the left of the float, then retarget to its right.
+        grid.Motion.Move(2, 3, 2, 1, Environment.TickCount64 - elapsed, grid.CursorSettings, grid.Scroll.Easing);
+        Redraw("""["grid_cursor_goto",[2,1,1]],["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsTrue();
+        Redraw("""["grid_cursor_goto",[2,5,22]],["flush",[]]""");
+        await Assert.That(grid.Motion.Active).IsEqualTo(active);
+    }
+
+    [Test]
     public async Task OnlyFinalPositionsStartMotionAndLogicalCursorMovesImmediately()
     {
         Open();
@@ -123,10 +144,32 @@ public class CursorMotionTests : IDisposable
         await Assert.That(grid.Tick()).IsEqualTo(Timeout.Infinite);
         await Assert.That(paints).IsEqualTo(1);
         Redraw(Jump);
+        await Assert.That(paintedRows).IsEqualTo(2);
         await Assert.That((grid.X, grid.Y)).IsEqualTo((13, 6));
         await Assert.That(grid.Motion.Tail).IsEqualTo(new CursorMotion.Position(3, 2, 1));
         await Assert.That(grid.Motion.Active).IsTrue();
         await Assert.That(grid.Dirty).DoesNotContain(true);
+    }
+
+    [Test]
+    public async Task UnchangedPositionOnlyRepaintsWhenRestoringABlink()
+    {
+        Open();
+        Redraw("""
+            ["mode_info_set",[true,[{"blinkwait":10000,"blinkoff":200,"blinkon":100}]]],["flush",[]]
+            """);
+        const string same = """["grid_cursor_goto",[2,1,1]],["flush",[]]""";
+        grid.Cursor.Restart(Environment.TickCount64 - 11000);
+        Redraw(same);
+        grid.Tick();
+        await Assert.That(grid.Cursor.Visible).IsTrue();
+        await Assert.That(paints).IsEqualTo(2);
+        grid.Cursor.Restart(Environment.TickCount64 - 11000);
+        grid.Tick();
+        await Assert.That(grid.Cursor.Visible).IsFalse();
+        Redraw(same);
+        await Assert.That(grid.Cursor.Visible).IsTrue();
+        await Assert.That(paints).IsEqualTo(4);
     }
 
     [Test]

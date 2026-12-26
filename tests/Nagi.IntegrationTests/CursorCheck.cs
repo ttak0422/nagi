@@ -15,12 +15,13 @@ sealed class CursorCheck
     const int Color = 0x28c196;
     enum Step
     {
-        Start, Ready, Horizontal, Diagonal, Reverse, Disable, SideBySide, Right, Stacked, Down,
+        Start, Ready, Horizontal, Diagonal, Reverse, Disable, CrossStrip, Back, SideBySide, Right, Stacked, Down,
         Single, EnterFloat, FloatReady, InsideFloat, FloatMoved, LeaveFloat, Returned, ReenterFloat, CloseFloat, Closed
     }
     Step step;
     CursorSettings startup;
     nint image;
+    ulong originalRow;
     int floatWindow;
     bool extended, shortened, diagonal;
     public string Status => step.ToString();
@@ -58,7 +59,8 @@ sealed class CursorCheck
                     nagi.g.cursor_easing = 'linear'
                     vim.cmd('tabnew | set showtabline=0 | setlocal bufhidden=wipe nowrap | highlight TestCaret guibg=#28c196 guifg=#000000')
                     vim.o.guicursor = 'n:block-TestCaret'
-                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'','','   a           X','','','','','','   日'})
+                    local line = '   a           X' .. string.rep('a',15) .. '日Z' .. string.rep('b',12)
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'','',line,'','','','','','   日'})
                     vim.api.nvim_win_set_cursor(0,{3,3})
                     """.Replace('\n', ' '));
                 break;
@@ -103,6 +105,19 @@ sealed class CursorCheck
             case Step.Disable when !grid.CursorSettings.Smear:
                 if (grid.Motion.Active) throw new IOException("Disabled cursor still animating");
                 CheckClear();
+                // The wide character straddles the 32-column raster cache boundary.
+                originalRow = headingRowHash(currentTexture(), 2);
+                step = Step.CrossStrip;
+                Lua("vim.api.nvim_win_set_cursor(0,{3,34})");
+                break;
+            case Step.CrossStrip when grid.X == 33:
+                CheckInk(1);
+                step = Step.Back;
+                Lua("vim.api.nvim_win_set_cursor(0,{3,15})");
+                break;
+            case Step.Back when grid.X == 15:
+                if (headingRowHash(currentTexture(), 2) != originalRow)
+                    throw new IOException("Cursor changed the cached text after crossing a strip boundary");
                 // Enter each split only after both views have settled on the same buffer cell.
                 step = Step.SideBySide;
                 Lua("nagi.g.cursor_smear = true; vim.cmd('leftabove vsplit')");

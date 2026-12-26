@@ -54,7 +54,9 @@ sealed class CursorMotion
         easing = curve;
         initialRemaining = 1 - easing.Progress(phase);
         origin = Tail;
-        OriginGrid = previous.Grid;
+        // A second key in the destination can arrive while the tail is
+        // still inside the float we just left.
+        if (!Active || grid != previous.Grid) OriginGrid = previous.Grid;
         start = now;
         // A one-cell edit takes half the configured time. Larger jumps get
         // the full duration, regardless of the number of screen rows crossed.

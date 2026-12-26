@@ -70,7 +70,7 @@ static unsafe class FrameRenderer
     static Grid grid = null!;
     static Exception? failure;
 
-    public static void Present(Grid source, bool waitForCompletion)
+    public static void Present(Grid source, bool repaint, bool waitForCompletion)
     {
         grid = source;
         failure = null;
@@ -85,8 +85,7 @@ static unsafe class FrameRenderer
         }
         // The base bitmap includes the ordinary cursor and survives a smear
         // tick unchanged, including the final presentation that clears it.
-        int submitted = frame(source.Background, source.Dirty.Contains(true) ? &Draw : null,
-            motion.Active ? &smear : null);
+        int submitted = frame(source.Background, repaint ? &Draw : null, motion.Active ? &smear : null);
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         if (submitted == 0 || (waitForCompletion && waitForPresentation() == 0))
             throw new IOException("Metal presentation failed");
@@ -145,7 +144,7 @@ static unsafe class FrameRenderer
             // paint each window at its own offset, below all floating windows.
             WindowGrid? root = null;
             int coveredTop = 0, coveredBottom = 0;
-            bool rootCursor = true;
+            bool rootCursor = grid.CursorGrid == 1;
             foreach (var layer in grid.VisibleLayers)
             {
                 if (!layer.Separate && layer.ScrollOffset != 0)

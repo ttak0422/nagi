@@ -64,7 +64,7 @@ sealed class FloatCheck
             var hash = headingRowHash(currentTexture(), row);
             Array.Clear(grid.Dirty);
             grid.Dirty[row] = true;
-            FrameRenderer.Present(grid, waitForCompletion: true);
+            FrameRenderer.Present(grid, repaint: true, waitForCompletion: true);
             if (headingRowHash(currentTexture(), row) != hash)
                 throw new IOException($"Partial redraw changed the floating window on row {row}");
         }

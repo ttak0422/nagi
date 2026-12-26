@@ -144,13 +144,13 @@ static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *
 
 void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int, double, int *);
 
-static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell *cells, int count,
+static int paintRow(CGContextRef canvas, int column, int bottom, double now, const DrawCell *cells, int count,
                     const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
     int delay = 0;
     const unichar *base = text;
     CGRect band = pixelAlignedRow(canvas, CGRectMake(0,bottom,0,CellH));
     // Fill each contiguous background in one operation before drawing the glyphs.
-    for (int i=0, x=0; i<count;) {
+    for (int i=0, x=column; i<count;) {
         int bg = cells[i].bg, start = x;
         do { x += cells[i++].width; } while (i<count && cells[i].bg == bg);
         if (bg < 0) continue; // Transparent cells in a shadow margin.
@@ -158,7 +158,7 @@ static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell 
         CGContextFillRect(canvas,CGRectMake(start*CellW,band.origin.y,(x-start)*CellW,band.size.height));
     }
     // Paint rounded spans behind the existing shaped glyphs.
-    for (int i=0, x=0; i<count;) {
+    for (int i=0, x=column; i<count;) {
         DrawCell c = cells[i++];
         int start = x;
         x += c.width;
@@ -174,11 +174,11 @@ static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell 
         CGPathRelease(path);
     }
     int previous = -1;
-    for (int i=0, x=0; i<count; i++) {
+    for (int i=0, x=column; i<count; i++) {
         DrawCell c = cells[i];
         CGRect box = CGRectMake(x*CellW,bottom,c.width*CellW,CellH);
         x += c.width;
-        BOOL selected = i == cursor->index;
+        BOOL selected = cursor && i == cursor->index;
         int decoration = c.flags >> 8;
         if (decoration == 82 || decoration == 83) {
             BOOL opening = decoration == 82;
@@ -231,7 +231,7 @@ static int paintRow(CGContextRef canvas, int bottom, double now, const DrawCell 
 // Reuse the ink at any integral pixel offset, before drawing images and
 // overlays. The key owns a copy of the resolved cells and their UTF-16 text.
 static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, int count,
-                      const unichar *text, int length, const DrawCursor *cursor) {
+                      const unichar *text, int length, BOOL populate) {
     NSCache *cache = rowCache(canvas);
     // Only the rendering thread uses this scratch key. Copy it on insertion.
     static NSMutableData *key;
@@ -242,12 +242,13 @@ static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, i
     [key appendBytes:cells length:count*sizeof(*cells)];
     id image = [cache objectForKey:key];
     if (!image) {
+        if (!populate) return NO;
         size_t w = rect.size.width*Scale, h = CellH*Scale;
         CGContextRef buffer = CGBitmapContextCreate(NULL,w,h,8,w*4,CGBitmapContextGetColorSpace(canvas),
             kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
         if (!buffer) return NO;
         CGContextScaleCTM(buffer,Scale,Scale);
-        paintRow(buffer,0,0,cells,count,text,NULL,cursor);
+        paintRow(buffer,0,0,0,cells,count,text,NULL,NULL);
         image = CFBridgingRelease(CGBitmapContextCreateImage(buffer));
         CGContextRelease(buffer);
         if (!image) return NO;
@@ -259,8 +260,9 @@ static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, i
 
 static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells, int count,
                           const unichar *text, const DrawCursor *cursor) {
-    if (!count || cursor->index >= 0 || CGContextGetCTM(canvas).a != Scale) return NO;
-    int columns = 0;
+    enum { StripColumns = 32 };
+    if (!count || CGContextGetCTM(canvas).a != Scale) return NO;
+    int total = count, columns = 0;
     for (int i = 0; i < count; i++) {
         if (cells[i].bg < 0 || cells[i].flags >> 8) return NO;
         columns += cells[i].width;
@@ -270,6 +272,10 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
     while (count && cells[count-1].bg == bg && !cells[count-1].length &&
            !(cells[count-1].flags & (4 | 8)) && (count == 1 || cells[count-2].iconColumns != 2))
         count--;
+    if (cursor->index >= 0) {
+        if (count <= StripColumns) return NO;
+        count = MAX(count,cursor->index+1);
+    }
 
     // A changing line number should invalidate only the first strip. Keep
     // wide glyphs and icons that borrow an adjacent space in one piece.
@@ -279,9 +285,20 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
         do {
             width += cells[i].width;
             length += cells[i++].length;
-        } while (i < count && (width < 32 || cells[i-1].iconColumns == 2));
+        } while (i < count && (width < StripColumns || cells[i-1].iconColumns == 2));
         CGRect rect = CGRectMake(x*CellW,bottom,width*CellW,CellH);
-        if (!drawStrip(canvas,rect,cells+start,i-start,text,length,cursor)) return NO;
+        // Keep the caret out of the cache. Typing shifts the suffix on every
+        // edit, so reuse existing strips there without caching new ones.
+        BOOL selected = cursor->index >= start && cursor->index < i;
+        BOOL populate = cursor->index < 0 || cursor->index >= i;
+        if (selected || !drawStrip(canvas,rect,cells+start,i-start,text,length,populate)) {
+            // On a cache miss draw the remaining text in a single pass.
+            DrawCursor local = *cursor;
+            local.index -= start;
+            int end = selected ? i : total;
+            paintRow(canvas,x,bottom,0,cells+start,end-start,text,NULL,&local);
+            if (!selected) return YES;
+        }
         text += length;
         x += width;
     }
@@ -296,7 +313,7 @@ int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *
     Canvas target = currentCanvas();
     int bottom = (target.rows-y-1)*CellH;
     if (drawCachedRow(target.context,bottom,cells,count,text,cursor)) return 0;
-    return paintRow(target.context,bottom,now,cells,count,text,styles,cursor);
+    return paintRow(target.context,0,bottom,now,cells,count,text,styles,cursor);
 }
 
 static const CGFloat shadowExtent = 10;

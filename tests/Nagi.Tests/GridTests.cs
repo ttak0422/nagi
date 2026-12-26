@@ -8,7 +8,7 @@ public class GridTests : IDisposable
     int frames;
     readonly Grid grid;
 
-    public GridTests() => grid = new Grid(g => { g.Compose(16); frames++; });
+    public GridTests() => grid = new Grid((g, _) => { g.Compose(16); frames++; });
     public void Dispose() => grid.Graphics.Dispose();
 
     void InitializeGrid()

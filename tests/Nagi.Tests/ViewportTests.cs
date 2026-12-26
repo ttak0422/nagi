@@ -6,7 +6,7 @@ namespace Nagi.Tests;
 
 public class ViewportTests : IDisposable
 {
-    readonly Grid grid = new(g => { g.Compose(16); g.Mouse.Publish(g.VisibleLayers); });
+    readonly Grid grid = new((g, _) => { g.Compose(16); g.Mouse.Publish(g.VisibleLayers); });
     public void Dispose() => grid.Graphics.Dispose();
 
     void Redraw(string events)

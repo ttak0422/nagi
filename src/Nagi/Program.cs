@@ -127,18 +127,21 @@ static unsafe partial class Program
         bool waitForCompletion = true)
     {
         (int Width, int Height, double Points) lastMetrics = default;
-        var grid = new Grid(g =>
+        var grid = new Grid((g, repaint) =>
         {
-            FrameRenderer.Present(g, waitForCompletion: afterPresent != null && waitForCompletion);
-            g.Views.Layout(g.VisibleLayers);
-            var metrics = FrameRenderer.Metrics;
-            if (metrics != lastMetrics)
+            FrameRenderer.Present(g, repaint, waitForCompletion: afterPresent != null && waitForCompletion);
+            if (repaint)
             {
-                lastMetrics = metrics;
-                rpc.Send("nvim_command", FormattableString.Invariant(
-                    $"lua nagi._cell_metrics({metrics.Width},{metrics.Height},{metrics.Points})"));
+                g.Views.Layout(g.VisibleLayers);
+                var metrics = FrameRenderer.Metrics;
+                if (metrics != lastMetrics)
+                {
+                    lastMetrics = metrics;
+                    rpc.Send("nvim_command", FormattableString.Invariant(
+                        $"lua nagi._cell_metrics({metrics.Width},{metrics.Height},{metrics.Points})"));
+                }
+                g.Mouse.Publish(g.VisibleLayers);
             }
-            g.Mouse.Publish(g.VisibleLayers);
             afterPresent?.Invoke(g, rpc);
         });
         try

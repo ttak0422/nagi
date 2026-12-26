@@ -9,20 +9,13 @@ enum FloatRole { None, Border, Shadow, ShadowThrough }
 readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline,
     bool Strikethrough = false, int Decoration = 0, int Selection = -1, FloatRole Float = FloatRole.None, int Blend = 0);
 
-sealed partial class Grid(Action<Grid> present)
+sealed partial class Grid(Action<Grid, bool> present)
 {
     public readonly SplitViews Views = new();
     public readonly KittyGraphics Graphics = new();
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int X, Y;
-    public readonly Cursor Cursor = new();
-
-    void RestartCursor()
-    {
-        Cursor.Restart(Environment.TickCount64);
-        DamageCursor();
-    }
     public Cell[] Cells = [];
     public Span<Cell> this[int row] => Cells.AsSpan(row * Width, Width);
     public bool[] Dirty = [];
@@ -100,14 +93,14 @@ sealed partial class Grid(Action<Grid> present)
     {
         if (updating) return Timeout.Infinite;
         int delay = Graphics.Tick(this);
+        long now = Environment.TickCount64;
         if ((uint)Y < Height && (uint)X < Width)
         {
             bool visible = Cursor.Visible;
-            int blink = Cursor.Tick(Environment.TickCount64);
+            int blink = Cursor.Tick(now);
             if (visible != Cursor.Visible) DamageCursor();
             if (blink != Timeout.Infinite && (delay == Timeout.Infinite || blink < delay)) delay = blink;
         }
-        long now = Environment.TickCount64;
         long nextScroll = long.MaxValue;
         foreach (var layer in layers)
         {
@@ -142,6 +135,7 @@ sealed partial class Grid(Action<Grid> present)
     {
         if (Width == 0) return;
         long now = Environment.TickCount64;
+        CommitCursor(now);
         bool repaint = Dirty.Contains(true);
         if (repaint)
         {
@@ -151,11 +145,11 @@ sealed partial class Grid(Action<Grid> present)
                 // Even a single changed row can straddle two rows on screen.
                 if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
             }
-            CommitCursor(now);
+            UpdateSmear(now);
         }
         else if (!clearSmear && now < Motion.Next) return;
         if (now >= Motion.Next) Motion.Advance(now);
-        present(this);
+        present(this, repaint);
         clearSmear = false;
         if (repaint) Array.Clear(Dirty);
     }
@@ -301,11 +295,7 @@ sealed partial class Grid(Action<Grid> present)
                         RestartCursor();
                         break;
                     case "grid_cursor_goto":
-                        DamageCursor();
-                        cursorPlaced = true;
-                        CursorGrid = r.ReadInt32();
-                        LocalY = r.ReadInt32(); LocalX = r.ReadInt32();
-                        RestartCursor();
+                        pendingCursor = (r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
                         n -= 3;
                         break;
                     case "flush":

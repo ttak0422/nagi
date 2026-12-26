@@ -12,9 +12,6 @@ sealed partial class Grid
     public IReadOnlyList<WindowGrid> Layers => layers;
     public WindowGrid Root => windows[1];
     public ReadOnlySpan<WindowGrid> VisibleLayers => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(layers);
-    public int CursorGrid { get; private set; } = 1;
-    public int LocalX { get; private set; }
-    public int LocalY { get; private set; }
     public double? FontSize(int window) => sizes.TryGetValue(window, out var size) ? size : null;
 
     public void ResetViewport(int window)

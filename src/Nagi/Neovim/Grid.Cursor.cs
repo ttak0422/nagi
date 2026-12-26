@@ -4,10 +4,36 @@ namespace Nagi.Neovim;
 
 sealed partial class Grid
 {
+    public readonly Cursor Cursor = new();
+    public int CursorGrid => position.Grid;
+    public int LocalX => position.Column;
+    public int LocalY => position.Row;
     public CursorSettings CursorSettings { get; private set; }
     public readonly CursorMotion Motion = new();
     public int CursorBackground { get; private set; }
-    bool cursorPlaced, clearSmear, resetLocalSmear;
+    (int Grid, int Row, int Column) position;
+    (int Grid, int Row, int Column)? pendingCursor;
+    bool clearSmear, resetLocalSmear;
+
+    void RestartCursor()
+    {
+        Cursor.Restart(Environment.TickCount64);
+        DamageCursor();
+    }
+
+    // A redraw may visit several rows before flush. Only the old and final
+    // positions reach the bitmap, but even a repeated goto resets blinking.
+    void CommitCursor(long now)
+    {
+        if (pendingCursor is not { } next) return;
+        pendingCursor = null;
+        bool visible = Cursor.Visible;
+        Cursor.Restart(now);
+        if (position == next && visible == Cursor.Visible) return;
+        DamageCursor();
+        position = next;
+        DamageCursor();
+    }
 
     public void SetCursorSettings(CursorSettings settings)
     {
@@ -34,9 +60,7 @@ sealed partial class Grid
         (!layer.Floating || layer.Window > 0) && layer.Scale == 1 &&
         layer.ScrollOffset == 0 && FontSize(layer.Window) == null;
 
-    // Resolve once per committed redraw. Intermediate grid_cursor_goto events
-    // can refer to windows that have moved or disappeared by the final flush.
-    void CommitCursor(long now)
+    void UpdateSmear(long now)
     {
         if (resetLocalSmear)
         {
@@ -46,7 +70,7 @@ sealed partial class Grid
             if (Motion.Target.Grid == CursorGrid && (!Motion.Active || Motion.OriginGrid == CursorGrid))
                 StopSmear(reset: true);
         }
-        if (!cursorPlaced || !windows.TryGetValue(CursorGrid, out var layer) ||
+        if (!windows.TryGetValue(CursorGrid, out var layer) ||
             !layer.Visible || !UsesScreenCells(layer) ||
             (uint)LocalX >= layer.Width || (uint)LocalY >= layer.Height)
         {
@@ -63,8 +87,8 @@ sealed partial class Grid
         var cell = row[LocalX];
         int x = layer.Left + LocalX, y = layer.Top + LocalY;
         int width = LocalX + 1 < row.Length && row[LocalX + 1].Text == "" ? 2 : 1;
-        int decoration = Colors(cell.Style, false).flags >> 8;
-        if (cell.Text == "" || decoration is not (0 or 81) ||
+        var (_, background, flags) = Colors(cell.Style, true);
+        if (cell.Text == "" || (flags >> 8) is not (0 or 81) ||
             LocalX + width > layer.Columns || LocalY >= layer.Rows ||
             x < 0 || x + width > Width || (uint)y >= Height)
         {
@@ -72,8 +96,15 @@ sealed partial class Grid
             return;
         }
         Motion.Move(layer.Id, x, y, width, now, CursorSettings, Scroll.Easing);
-        CursorBackground = Colors(cell.Style, true).bg;
-        if (!Motion.Active) return;
+        CursorBackground = background;
+        if (Motion.Active && Obscured(layer, x, y, width)) StopSmear();
+    }
+
+    bool Obscured(WindowGrid layer, int x, int y, int width)
+    {
+        var tail = Motion.Tail;
+        double left = Math.Min(x, tail.X), right = Math.Max(x + width, tail.X + tail.Width);
+        double top = Math.Min(y, tail.Y), bottom = Math.Max(y, tail.Y) + 1;
         foreach (var other in layers)
         {
             // A floating prompt may have its own border or backdrop underneath.
@@ -82,17 +113,15 @@ sealed partial class Grid
 
             // The trail can leave its own float, but the destination caret
             // must still be visible if that float stays open.
-            bool leaving = other.Floating && other.Id == Motion.OriginGrid;
-            var tail = leaving ? new CursorMotion.Position(x, y, width) : Motion.Tail;
-            int outset = other.Floating && !leaving ? 1 : 0;
-            if (other.Left - outset < Math.Max(x + width, tail.X + tail.Width) &&
-                other.Left + other.Columns + outset > Math.Min(x, tail.X) &&
-                other.Top - outset < Math.Max(y, tail.Y) + 1 &&
-                other.Top + other.Rows + outset > Math.Min(y, tail.Y))
-            {
-                StopSmear();
-                return;
-            }
+            if (other.Floating && other.Id == Motion.OriginGrid &&
+                Overlaps(other, tail.X, tail.Y, tail.X + tail.Width, tail.Y + 1, 1) &&
+                !Overlaps(other, x, y, x + width, y + 1, 0)) continue;
+            if (Overlaps(other, left, top, right, bottom, other.Floating ? 1 : 0)) return true;
         }
+        return false;
     }
+
+    static bool Overlaps(WindowGrid window, double left, double top, double right, double bottom, int outset) =>
+        window.Left - outset < right && window.Left + window.Columns + outset > left &&
+        window.Top - outset < bottom && window.Top + window.Rows + outset > top;
 }

@@ -113,7 +113,7 @@ public class SettingsTests
     [Test]
     public async Task LiveCursorOptionsValidateBeforeUpdatingTheGrid()
     {
-        var grid = new Grid(_ => { });
+        var grid = new Grid((_, _) => { });
         using var graphics = grid.Graphics;
         var events = new UiEvents(grid, false);
         bool? Set(string name, string value)
