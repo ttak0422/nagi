@@ -3,29 +3,32 @@
 local width = vim.fn.strdisplaywidth
 local M = {}
 
-function M.measure(line, first, stop, spans, positions)
+-- Every row contributes to column widths. Only rows in the layout range
+-- need byte positions, wrapping and cursor targets after measurement.
+function M.measure(line, first, stop, spans, positions, keep)
   local value = line:sub(first + 1, stop)
   local l, r = #value:match('^%s*'), #value:match('%s*$')
   if l == #value then r = 0 end
-  local cell = { first = first + l, stop = stop - r, l = l, r = r, minimum = 2 }
-  local start, columns, longest = cell.first, 0, 0
+  first, stop = first + l, stop - r
+  local start, columns, longest, minimum, multiline = first, 0, 0, 2, false
   for _, pos in ipairs(positions) do
-    if pos >= cell.stop then break end
+    if pos >= stop then break end
     if pos >= start then
       local span = spans[pos]
       columns = columns + width(line:sub(start + 1, pos))
       if span.newline then
-        cell.multiline = true
+        multiline = true
         longest, columns = math.max(longest, columns), 0
       else
         columns = columns + span.columns
-        cell.minimum = math.max(cell.minimum, span.columns)
+        minimum = math.max(minimum, span.columns)
       end
       start = span.stop
     end
   end
-  cell.ink = math.max(longest, columns + width(line:sub(start + 1, cell.stop)))
-  return cell
+  local ink = math.max(longest, columns + width(line:sub(start + 1, stop)))
+  local cell = keep and { first = first, stop = stop, l = l, r = r, ink = ink, multiline = multiline }
+  return ink + 2 * math.max(1, l, r), math.min(ink, minimum) + 2, cell
 end
 
 local function glyphs(data, cell)

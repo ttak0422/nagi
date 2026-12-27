@@ -11,7 +11,7 @@ sealed class MarkdownCheck
 
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
-    enum Step { Start, Table, Rehighlight, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
+    enum Step { Start, LongTable, Table, Rehighlight, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
         Edit, Back, Top, Continuation, Below, Partial, Return, Break, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
@@ -30,12 +30,34 @@ sealed class MarkdownCheck
         switch (step)
         {
             case Step.Start:
+                step = Step.LongTable;
+                rpc.Send("nvim_command", """
+                    lua
+                        local rows = {'| H | K |', '| --- | ---: |'}
+                        for i = 1, 300 do rows[#rows + 1] = '| x | z |' end
+                        rows[121] = '| a\\|b | z |'
+                        rows[122] = 'x | z'
+                        rows[#rows] = '| 日本語の幅 | 12345 |'
+                        vim.api.nvim_buf_set_lines(0, 0, -1, false, rows)
+                        vim.api.nvim_win_set_cursor(0, {121, 0})
+                        vim.cmd('normal! zt')
+                        vim.cmd('NagiMarkdown')
+                    """.ReplaceLineEndings(" "));
+                break;
+            case Step.LongTable when grid[0][0].Text == "│" && grid[0][2].Text == "a":
+                // The widest row and the header are both outside the layout range.
+                for (int y = 0; y < 3; y++)
+                    if (grid[y][13].Text != "│" || grid[y][19].Text != "z" || grid[y][21].Text != "│")
+                        throw new IOException($"Misaligned row {y} in a long table: {Row(y)}");
+                if ((grid.Colors(grid[0][2].Style, false).flags & 1) != 0 || Row(0).Count(c => c == '│') != 3)
+                    throw new IOException("A clipped table promoted a body row to a header or split an escaped pipe");
                 step = Step.Table;
+                rpc.Send("nvim_command", "NagiMarkdown");
                 rpc.Send("nvim_command", """
                     lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| *日* | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] **ok**','- [ ] todo','    *  **太字**','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
                     """);
                 break;
-            case Step.Table when grid[2][0].Text == "│":
+            case Step.Table when grid[0][0].Text == "b" && grid[2][0].Text == "│":
                 foreach (int row in new[] { 2, 4, 5 })
                     if (grid[row][13].Text != "│" || grid[row][20].Text != "│")
                         throw new IOException("Table columns do not align");
