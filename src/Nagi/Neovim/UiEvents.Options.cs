@@ -9,6 +9,45 @@ sealed partial class UiEvents
     [LibraryImport("MacView")]
     private static partial void setWindowPadding(int top, int bottom, int right, int left);
 
+    [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int setBackgroundImage(string? path, double opacity, BackgroundFit fit, double x, double y);
+
+    // Only a change of file needs a decode. Keep both the old pixels and
+    // the Lua value if the replacement cannot be read.
+    internal bool ApplyBackground(BackgroundSettings next)
+    {
+        var current = grid.Wallpaper;
+        if (next == current) return true;
+        next.Validate();
+        if (next.Image.Length != 0 && !Path.IsPathFullyQualified(next.Image)) return false;
+        if (next.Image != current.Image || next.Visible || current.Visible)
+        {
+            // Validate a replacement even at zero opacity. Hiding the image
+            // drops the scaled copy but keeps the decoded file for reuse.
+            string? path = next.Image == current.Image ? null : next.Image;
+            var (x, y) = next.Anchor;
+            if (setBackgroundImage(path, next.Opacity, next.Mode, x, y) == 0) return false;
+            if (next.Visible || current.Visible) Array.Fill(grid.Dirty, true);
+        }
+        grid.Wallpaper = next;
+        return true;
+    }
+
+    bool SetBackgroundOption(string name, ref MessagePackReader r)
+    {
+        var current = grid.Wallpaper;
+        if (name == "background_opacity") return ApplyBackground(current with { Opacity = Number(ref r) });
+        if (r.NextMessagePackType != MessagePackType.String) return false;
+        var value = r.ReadString()!;
+        return name switch
+        {
+            "background_image" => ApplyBackground(current with { Image = value }),
+            "background_fit" => ApplyBackground(current with { Fit = value }),
+            "background_position" => ApplyBackground(current with { Position = value }),
+            _ => false
+        };
+    }
+
     static double Number(ref MessagePackReader r) =>
         r.NextMessagePackType is MessagePackType.Integer or MessagePackType.Float
             ? r.ReadDouble() : throw new FormatException();
@@ -73,6 +112,7 @@ sealed partial class UiEvents
     {
         try
         {
+            if (name.StartsWith("background_", StringComparison.Ordinal)) return SetBackgroundOption(name, ref r);
             if (name.StartsWith("crt_", StringComparison.Ordinal)) return SetCrtOption(name, ref r);
             var scroll = grid.Scroll;
             switch (name)

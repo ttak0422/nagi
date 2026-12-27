@@ -1,6 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 
+// Returns a CGImage or, when requested and available, a PreviewSequence.
+id decodeImageFile(NSURL *url, BOOL animate, CGSize *size);
+
 @interface PreviewSequence : NSObject
 @property(nonatomic,copy) NSArray *frames;
 @property(nonatomic,copy) NSArray<NSNumber *> *ends;

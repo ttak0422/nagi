@@ -7,6 +7,17 @@
 static void color(CGContextRef canvas, int rgb) {
     CGContextSetRGBFillColor(canvas, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
 }
+
+enum { ShadowMargin = -1, Wallpaper = -2 };
+static void fillBackground(CGContextRef ctx, CGRect rect, int bg) {
+    if (bg == ShadowMargin) return;
+    if (bg == Wallpaper) CGContextClearRect(ctx,rect);
+    else {
+        color(ctx,bg);
+        CGContextFillRect(ctx,rect);
+    }
+}
+
 // Layout matches RowRenderer.DrawCell. The UTF-16 data is borrowed for this call only.
 typedef struct { int width, fg, bg, flags, length, iconColumns, fill, selectionStart, selectionEnd; } DrawCell;
 
@@ -153,9 +164,7 @@ static int paintRow(CGContextRef canvas, int column, int bottom, double now, con
     for (int i=0, x=column; i<count;) {
         int bg = cells[i].bg, start = x;
         do { x += cells[i++].width; } while (i<count && cells[i].bg == bg);
-        if (bg < 0) continue; // Transparent cells in a shadow margin.
-        color(canvas, bg);
-        CGContextFillRect(canvas,CGRectMake(start*CellW,band.origin.y,(x-start)*CellW,band.size.height));
+        fillBackground(canvas,CGRectMake(start*CellW,band.origin.y,(x-start)*CellW,band.size.height),bg);
     }
     // Paint rounded spans behind the existing shaped glyphs.
     for (int i=0, x=column; i<count;) {
@@ -231,7 +240,7 @@ static int paintRow(CGContextRef canvas, int column, int bottom, double now, con
 // Reuse the ink at any integral pixel offset, before drawing images and
 // overlays. The key owns a copy of the resolved cells and their UTF-16 text.
 static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, int count,
-                      const unichar *text, int length, BOOL populate) {
+                      const unichar *text, int length, BOOL populate, BOOL transparent) {
     NSCache *cache = rowCache(canvas);
     // Only the rendering thread uses this scratch key. Copy it on insertion.
     static NSMutableData *key;
@@ -254,7 +263,10 @@ static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, i
         if (!image) return NO;
         [cache setObject:image forKey:[key copy] cost:w*h*4 + key.length];
     }
+    // Replace the previous row's ink even where the cached strip is clear.
+    if (transparent) CGContextSetBlendMode(canvas,kCGBlendModeCopy);
     CGContextDrawImage(canvas,rect,(__bridge CGImageRef)image);
+    if (transparent) CGContextSetBlendMode(canvas,kCGBlendModeNormal);
     return YES;
 }
 
@@ -263,8 +275,10 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
     enum { StripColumns = 32 };
     if (!count || CGContextGetCTM(canvas).a != Scale) return NO;
     int total = count, columns = 0;
+    BOOL transparent = NO;
     for (int i = 0; i < count; i++) {
-        if (cells[i].bg < 0 || cells[i].flags >> 8) return NO;
+        if (cells[i].bg == ShadowMargin || cells[i].flags >> 8) return NO;
+        if (cells[i].bg == Wallpaper) transparent = YES;
         columns += cells[i].width;
     }
     // Keep the uniform empty tail out of the bitmap, especially on wide screens.
@@ -291,7 +305,7 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
         // edit, so reuse existing strips there without caching new ones.
         BOOL selected = cursor->index >= start && cursor->index < i;
         BOOL populate = cursor->index < 0 || cursor->index >= i;
-        if (selected || !drawStrip(canvas,rect,cells+start,i-start,text,length,populate)) {
+        if (selected || !drawStrip(canvas,rect,cells+start,i-start,text,length,populate,transparent)) {
             // On a cache miss draw the remaining text in a single pass.
             DrawCursor local = *cursor;
             local.index -= start;
@@ -303,8 +317,7 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
         x += width;
     }
     if (columns > x) {
-        color(canvas,bg);
-        CGContextFillRect(canvas,CGRectMake(x*CellW,bottom,(columns-x)*CellW,CellH));
+        fillBackground(canvas,CGRectMake(x*CellW,bottom,(columns-x)*CellW,CellH),bg);
     }
     return YES;
 }
@@ -402,10 +415,9 @@ void beginWindow(int left, int top, int columns, double scale,
         beginFloatFrame(ctx,CGRectMake(left*CellW,(target.rows-top)*CellH-h,w,h),paint);
     } else {
         CGContextClipToRect(ctx,clip);
-        // Ordinary rows already fill the entire clip with opaque backgrounds.
+        // Ordinary rows already replace the entire clip.
         if (scale != 1 || columns > paint->width || end > top + paint->height) {
-            color(ctx,paint->bg);
-            CGContextFillRect(ctx,clip);
+            fillBackground(ctx,clip,paint->bg);
         }
     }
     CGContextTranslateCTM(ctx,left*CellW,(target.rows-top)*CellH);

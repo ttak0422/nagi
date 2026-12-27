@@ -21,7 +21,11 @@ return function(defaults)
       if value == nil then value = defaults[name] end
       local message = 'invalid value for nagi.g.' .. name
       local wire = value
-      if name == 'media_file_patterns' then
+      if name == 'background_image' then
+        assert(type(value) == 'string' and not value:find('%z'), message)
+        if value ~= '' then value = vim.fn.fnamemodify(value, ':p') end
+        wire = value
+      elseif name == 'media_file_patterns' then
         assert(type(value) == 'table' and vim.islist(value), message)
         for _, pattern in ipairs(value) do assert(type(pattern) == 'string', message) end
         value = vim.deepcopy(value)

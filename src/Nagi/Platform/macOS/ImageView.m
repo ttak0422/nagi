@@ -119,30 +119,6 @@ void layoutImageViews(NSView *editor, NSRect surface) {
     for (NagiImageView *view in views.objectEnumerator) [view layoutPage];
 }
 
-// Limit decoded pixels, not file size. ImageIO applies EXIF orientation while
-// downsampling. Keep original dimensions for the buffer's text description.
-static id decode(NSURL *url, NSString **description) {
-    id source = CFBridgingRelease(CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL));
-    if (!source) return nil;
-    CGImageSourceRef src = (__bridge CGImageSourceRef)source;
-    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
-    NSInteger w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue];
-    NSInteger h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
-    NSInteger orientation = [info[(__bridge NSString *)kCGImagePropertyOrientation] integerValue];
-    if (w <= 0 || h <= 0) return nil;
-    BOOL rotated = orientation >= 5 && orientation <= 8;
-    *description = [NSString stringWithFormat:@"%ld × %ld px", rotated ? h : w, rotated ? w : h];
-    PreviewSequence *sequence = [PreviewSequence decodeSource:src];
-    if (sequence) return sequence;
-    CGFloat scale = MIN(1, sqrt(16.*1024*1024 / ((double)w*h)));
-    return CFBridgingRelease(CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)@{
-        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
-        (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MIN(8192, floor(MAX(w,h)*scale)))
-    }));
-}
-
 void openImage(int token, const char *path, ImageReady ready, ImageActivate activate) {
     NSURL *url = [NSURL fileURLWithPath:@(path)];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -161,9 +137,10 @@ void openImage(int token, const char *path, ImageReady ready, ImageActivate acti
         views[@(token)] = view;
         dispatch_async(queue, ^{
             if (load.cancelled) return;
-            NSString *description = nil;
-            id image = decode(url, &description);
+            CGSize size = CGSizeZero;
+            id image = decodeImageFile(url, YES, &size);
             if (load.cancelled) return;
+            NSString *description = [NSString stringWithFormat:@"%.0f × %.0f px", size.width, size.height];
             dispatch_async(dispatch_get_main_queue(), ^{
                 NagiImageView *target = views[@(token)];
                 if (target.load != load || !image) return;

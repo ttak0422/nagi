@@ -28,6 +28,11 @@ sealed class RowRenderer
     char[] text = [];
     byte[] typography = [];
 
+    // -2 clears old ink for the wallpaper, distinct from a shadow's -1
+    // which leaves the underlying window untouched. See CoreText.m.
+    internal static int DefaultBackground(Grid grid, WindowGrid? layer) =>
+        grid.Wallpaper.Visible && layer?.Floating != true ? -2 : grid.Background;
+
     // A private-use icon can borrow a following space without moving the grid.
     // Separators and graph connections must end at the original cell edges.
     internal static int IconColumns(ReadOnlySpan<char> glyph, bool canBorrowSpace)
@@ -53,6 +58,7 @@ sealed class RowRenderer
         int count = 0, used = 0;
         DrawCursor cursor = new() { Index = -1 };
         int selected = grid.Cursor.Visible && y == cursorY ? cursorX : -1;
+        int background = DefaultBackground(grid, layer);
         var frame = scrolling ? default : layer?.Frame ?? default;
         bool shadow = frame.Kind == FrameKind.Shadow;
         bool edge = y == layer?.Height - 1 || (!shadow && y == 0);
@@ -63,7 +69,7 @@ sealed class RowRenderer
             // The native raster cache compares all fields of the resolved cell.
             dst = default;
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
-            (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false);
+            (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false, background);
             // The native frame replaces only its own glyphs. Keep cell backgrounds,
             // titles, footers and any box drawing inside the buffer unchanged.
             if (frame.Kind != FrameKind.Cells && (edge || x == line.Length - 1 || (!shadow && x == 0)) &&
@@ -76,12 +82,12 @@ sealed class RowRenderer
                 continue;
             }
             int decoration = dst.Flags >> 8;
-            // Inline code keeps one draw cell per glyph for cursor and wide text.
-            if (decoration == 81)
+            // Rounded fills leave the Normal background visible at the corners.
+            if (decoration == 81 || decoration >= 128)
             {
-                dst.Fill = dst.Background;
-                dst.Background = grid.Background;
-                decoration = 0;
+                dst.Fill = dst.Background < 0 ? grid.Background : dst.Background;
+                dst.Background = background;
+                if (decoration == 81) decoration = 0; // Keep one cell per inline code glyph.
             }
             int target = decoration is >= 9 and <= 14 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
             if (decoration != 0)
@@ -91,11 +97,6 @@ sealed class RowRenderer
                 ReadOnlySpan<Cell> source = line;
                 if (decoration is >= 9 and <= 14 && (scrolling || y > 0))
                     source = scrolling ? layer!.Viewport.Row(y - 1) : layer == null ? grid[y - 1] : layer[y - 1];
-                if (decoration >= 128)
-                {
-                    dst.Fill = dst.Background;
-                    dst.Background = grid.Background;
-                }
                 // Hidden markup occupies source columns but has no ink.
                 while (x < line.Length && line[x].Text == " " &&
                     (line[x].Style == cell.Style || (decoration < 16 && grid.Colors(line[x].Style, false).flags >> 8 == decoration))) x++;

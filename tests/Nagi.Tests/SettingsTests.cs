@@ -154,6 +154,70 @@ public class SettingsTests
 
     [Test]
     [Arguments(null)]
+    [Arguments("[background]")]
+    public async Task BackgroundRequiresAnImage(string? text)
+    {
+        var (settings, errors, _) = Load(text);
+        await Assert.That(errors).IsEmpty();
+        await Assert.That(settings.Background.Visible).IsFalse();
+        await Assert.That(settings.Background.Opacity).IsEqualTo(0.15);
+        await Assert.That(settings.Background.Mode).IsEqualTo(BackgroundFit.Cover);
+        await Assert.That(settings.Background.Anchor).IsEqualTo((0.5, 0.5));
+    }
+
+    [Test]
+    public async Task BackgroundUsesTheConfigDirectoryAndKeepsPathsOutOfLua()
+    {
+        var (settings, errors, path) = Load("""
+            [background]
+            image = "背景 'wall'.jpg"
+            opacity = 0.25
+            fit = 'contain'
+            position = 'bottom-left'
+            """);
+        await Assert.That(errors).IsEmpty();
+        var bg = settings.Background;
+        await Assert.That(bg.Image).IsEqualTo(Path.Combine(Path.GetDirectoryName(path)!, "背景 'wall'.jpg"));
+        await Assert.That(bg.Visible).IsTrue();
+        await Assert.That(bg.Mode).IsEqualTo(BackgroundFit.Contain);
+        await Assert.That(bg.Anchor).IsEqualTo((0d, 1d));
+        var lua = settings.OptionsLua();
+        await Assert.That(lua).DoesNotContain("wall");
+        await Assert.That(lua).Contains("background_opacity=0.25");
+        await Assert.That(lua).Contains("background_fit='contain'");
+        await Assert.That(lua).Contains("background_position='bottom-left'");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var hidden = Load("[background]\nimage = '~/Pictures/a.png'\nopacity = 0").Value.Background;
+        await Assert.That(hidden.Image).IsEqualTo(Path.Combine(home, "Pictures/a.png"));
+        await Assert.That(hidden.Visible).IsFalse();
+    }
+
+    [Test]
+    public async Task LiveBackgroundSettingsValidateBeforeUpdatingTheGrid()
+    {
+        var grid = new Grid((_, _) => { });
+        using var graphics = grid.Graphics;
+        var events = new UiEvents(grid, false);
+        bool? Set(string name, string value) => SetOption(events, name, value);
+        await Assert.That(Set("background_opacity", "1")).IsTrue();
+        await Assert.That(Set("background_fit", "\"none\"")).IsTrue();
+        await Assert.That(Set("background_position", "\"top-right\"")).IsTrue();
+        var before = grid.Wallpaper;
+        await Assert.That(before.Opacity).IsEqualTo(1);
+        await Assert.That(before.Mode).IsEqualTo(BackgroundFit.None);
+        await Assert.That(before.Anchor).IsEqualTo((1d, 0d));
+        await Assert.That(Set("background_opacity", "-0.1")).IsFalse();
+        await Assert.That(Set("background_opacity", "1.1")).IsFalse();
+        await Assert.That(Set("background_opacity", "\"0.1\"")).IsFalse();
+        await Assert.That(Set("background_fit", "\"unknown\"")).IsFalse();
+        await Assert.That(Set("background_position", "\"left-top\"")).IsFalse();
+        await Assert.That(Set("background_image", "1234")).IsFalse();
+        await Assert.That(Set("background_image", "\"https://example.test/image.png\"")).IsFalse();
+        await Assert.That(grid.Wallpaper).IsEqualTo(before);
+    }
+
+    [Test]
+    [Arguments(null)]
     [Arguments("[effects.crt]")]
     public async Task CrtDefaultsAreOptIn(string? text)
     {
@@ -361,6 +425,14 @@ public class SettingsTests
     }
 
     [Test]
+    [Arguments("[background]\nimage = 42")]
+    [Arguments("[background]\nopacity = '0.5'")]
+    [Arguments("[background]\nopacity = nan")]
+    [Arguments("[background]\nopacity = inf")]
+    [Arguments("[background]\nopacity = -0.01")]
+    [Arguments("[background]\nopacity = 1.01")]
+    [Arguments("[background]\nfit = 'missing'")]
+    [Arguments("[background]\nposition = 'middle'")]
     [Arguments("[effects.crt]\nenabled = 1")]
     [Arguments("[effects.crt]\ncolor = '00cc66'")]
     [Arguments("[effects.crt]\ncolor = '#00ccx6'")]

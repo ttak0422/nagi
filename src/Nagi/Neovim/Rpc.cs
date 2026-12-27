@@ -19,6 +19,11 @@ sealed class Rpc : IDisposable
         grid.SetScroll(settings.Scroll);
         grid.SetCursorSettings(settings.Cursor);
         grid.SetCrt(settings.Crt);
+        if (!events.ApplyBackground(settings.Background))
+        {
+            Console.Error.WriteLine($"Nagi: cannot load background image '{settings.Background.Image}'");
+            events.ApplyBackground(settings.Background with { Image = "" });
+        }
         grid.Views.PersistentWeb = settings.PersistentWeb;
         SplitViews.SetPdfCursor(settings.PdfCursor);
         SplitViews.SetPdfScrollbars(settings.PdfScrollbars);
@@ -31,6 +36,8 @@ sealed class Rpc : IDisposable
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
         };
         start.Environment["NAGI_REMOTE_IMAGES"] = settings.RemoteImages ? "1" : "0";
+        // Paths may contain quotes and other Lua or Ex metacharacters.
+        start.Environment["NAGI_BACKGROUND_IMAGE"] = grid.Wallpaper.Image;
         start.Environment["NAGI_RUNTIME"] = Path.Combine(AppContext.BaseDirectory, "Runtime");
         start.ArgumentList.Add("--embed");
         start.ArgumentList.Add("--cmd");

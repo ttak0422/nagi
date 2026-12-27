@@ -21,6 +21,7 @@ sealed partial class Grid(Action<Grid, bool> present)
     public bool[] Dirty = [];
     public string GuiFont { get; private set; } = "";
     public int Background = 0x181818;
+    public BackgroundSettings Wallpaper { get; internal set; } = BackgroundSettings.Default;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
 
@@ -29,11 +30,13 @@ sealed partial class Grid(Action<Grid, bool> present)
 
     public int Blend(int id) => styles.TryGetValue(id, out var s) ? s.Blend : 0;
 
-    public (int fg, int bg, int flags) Colors(int id, bool cursor)
+    public (int fg, int bg, int flags) Colors(int id, bool cursor, int? defaultBackground = null)
     {
         if (!styles.TryGetValue(id, out var s)) s = new(-1, -1, false, false, false, false);
         int fg = s.Foreground < 0 ? foreground : s.Foreground;
-        int bg = s.Background < 0 ? Background : s.Background;
+        int bg = s.Background;
+        // Reversed text and cursors need the actual Normal color for their ink.
+        if (bg < 0) bg = s.Reverse || cursor ? Background : defaultBackground ?? Background;
         if (s.Reverse) (fg, bg) = (bg, fg);
         if (cursor)
         {

@@ -7,6 +7,7 @@ namespace Nagi.Rendering;
 static unsafe class FrameRenderer
 {
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
+    [DllImport("MacView")] static extern void drawBackground(int first, int end, int background);
     [DllImport("MacView")] static extern int waitForPresentation();
     [StructLayout(LayoutKind.Sequential)]
     struct CursorSmear
@@ -194,7 +195,7 @@ static unsafe class FrameRenderer
                     if (start >= stop || layer.Columns == 0) continue;
                     var frame = layer.Frame;
                     WindowPaint paint = new() { Width = layer.Width, Height = layer.Height,
-                        Kind = frame.Kind, Background = grid.Background };
+                        Kind = frame.Kind, Background = RowRenderer.DefaultBackground(grid, layer) };
                     if (frame.Kind != FrameKind.Cells)
                     {
                         (paint.Foreground, paint.Background, _) = grid.Colors(frame.Style, false);
@@ -206,6 +207,7 @@ static unsafe class FrameRenderer
                 }
                 for (int y = first; y < end; y++)
                     grid.Graphics.Paint(grid, y, root == null ? grid[y] : root[y]);
+                if (grid.Wallpaper.Visible) drawBackground(first, end, grid.Background);
                 first = end;
             }
             return 1;

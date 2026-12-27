@@ -1,5 +1,31 @@
 #import "PreviewSequence.h"
 
+// Limit decoded pixels, not file size. ImageIO applies EXIF orientation while
+// downsampling. Keep original dimensions for the buffer's text description.
+id decodeImageFile(NSURL *url, BOOL animate, CGSize *size) {
+    id source = CFBridgingRelease(CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL));
+    if (!source) return nil;
+    CGImageSourceRef src = (__bridge CGImageSourceRef)source;
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    NSInteger w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue];
+    NSInteger h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
+    NSInteger orientation = [info[(__bridge NSString *)kCGImagePropertyOrientation] integerValue];
+    if (w <= 0 || h <= 0) return nil;
+    BOOL rotated = orientation >= 5 && orientation <= 8;
+    *size = rotated ? CGSizeMake(h,w) : CGSizeMake(w,h);
+    if (animate) {
+        PreviewSequence *sequence = [PreviewSequence decodeSource:src];
+        if (sequence) return sequence;
+    }
+    CGFloat scale = MIN(1, sqrt(16.*1024*1024 / ((double)w*h)));
+    return CFBridgingRelease(CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)@{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+        (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MIN(8192, floor(MAX(w,h)*scale)))
+    }));
+}
+
 @implementation PreviewSequence
 
 // Decode bounded sequences off the UI thread. Oversized images use the static path.

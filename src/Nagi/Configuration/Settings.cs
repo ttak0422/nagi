@@ -16,6 +16,9 @@ sealed class ConfigFile
     [TomlPropertyName("window_padding")]
     public WindowPadding WindowPadding { get; init; }
 
+    [TomlPropertyName("background")]
+    public BackgroundSettings? Background { get; init; }
+
     [TomlPropertyName("scroll")]
     public ScrollConfig Scroll { get; init; }
 
@@ -111,6 +114,8 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
 {
     public ScrollSettings Scroll { get; private init; }
     public CursorSettings Cursor { get; private init; }
+    BackgroundSettings? ConfiguredBackground { get; init; }
+    public BackgroundSettings Background => ConfiguredBackground ?? BackgroundSettings.Default;
     EffectsSettings Effects { get; init; }
     public CrtSettings Crt => Effects.Crt ?? CrtSettings.Default;
     public string? CodeColors { get; private init; }
@@ -130,6 +135,8 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
              scroll_max_lines={{Scroll.MaxLines?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
              cursor_smear={{(Cursor.Smear ? "true" : "false")}}, cursor_duration={{Cursor.Duration}},
              cursor_easing={{Cursor.Easing?.ToLua() ?? "'scroll'"}},
+             background_image=vim.env.NAGI_BACKGROUND_IMAGE or '', background_opacity={{Background.Opacity}},
+             background_fit='{{Background.Fit}}', background_position='{{Background.Position}}',
              crt_enabled={{(Crt.Enabled ? "true" : "false")}}, crt_color='{{Crt.HexColor}}', crt_background='{{Crt.HexBackground}}',
              crt_bloom={{Crt.Bloom}}, crt_burn_in={{Crt.BurnIn}}, crt_curvature={{Crt.Curvature}},
              crt_scanlines={{Crt.Scanlines}}, crt_noise={{Crt.Noise}}, crt_flickering={{Crt.Flickering}}, crt_jitter={{Crt.Jitter}},
@@ -174,6 +181,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
             {
                 Scroll = (config?.Scroll ?? default).Resolve(),
                 Cursor = (config?.Cursor ?? default).Resolve(),
+                ConfiguredBackground = config?.Background?.Resolve(path),
                 Effects = config?.Effects ?? default,
                 CodeColors = markdown.Code?.ToLua()
             };
