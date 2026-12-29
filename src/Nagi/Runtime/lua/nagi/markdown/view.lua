@@ -105,7 +105,13 @@ function View:finish()
     wrap.row, wrap.buf, wrap.ns, wrap.changed = row, self.buf, self.ns, self.changed
     wrap.marks = old and old.marks or {}
     local active = row == line - 1 and wrap.positions[col] or nil
-    if active then self.projected = wrap end
+    if active then
+      self.projected = wrap
+      -- Scrolling past the layout margin can rebuild the active row.
+      if old and old.active and not self.changed and old.target == col then
+        wrap.target, wrap.goal = col, old.goal
+      end
+    end
     draw_wrap(wrap, active)
   end
   for _, old in pairs(self.old_wraps) do
@@ -157,36 +163,72 @@ function View:move_cursor(goal)
   return old ~= self.projected and (old and old.has_media or active and wrap.has_media)
 end
 
+-- Fitted rows already occupy one screen line. Native gj/gk would translate
+-- the desired column through the hidden Markdown on both sides of the move.
+local function table_step(view, pos, down, screen, want)
+  local other = down and pos.lnum or pos.lnum - 2
+  local leaving = not view.table_rows[other]
+  -- With nowrap, moving to a late source byte can also pan the window.
+  -- A short line (usually a blank) normally undoes that pan on its own.
+  local restore_left = leaving and pos.leftcol > 0 and want < view.width
+  if not screen and not restore_left and want == pos.curswant then return end
+  if other < 0 or other >= api.nvim_buf_line_count(view.buf) then return end
+  local keys = down and 'j' or 'k'
+  if not down and leaving and screen and want ~= vim.v.maxcol then
+    -- Approach wrapped prose on its last display line, as gk would.
+    local height = api.nvim_win_text_height(view.win, { start_row = other, end_row = other, start_vcol = 0 })
+    if height.all > 1 then keys = keys .. (height.all - 1) .. 'gj' end
+  end
+  if want ~= pos.curswant then
+    keys = ('<Cmd>call winrestview({"curswant":%d})<CR>'):format(want) .. keys
+  end
+  if restore_left then keys = keys .. '<Cmd>call winrestview({"leftcol":0})<CR>' end
+  return view:scroll_key(down) or keys
+end
+
 -- Use the nearest real character in the next displayed row. A <Cmd>
 -- mapping runs after expression evaluation, when cursor changes persist.
 function View:table_key(down, screen)
-  if not next(self.wraps) or vim.wo.diff then return end
+  if not next(self.table_rows) or vim.wo.diff then return end
   local pos = vim.fn.winsaveview()
-  local row = pos.lnum - 1
+  local row, step = pos.lnum - 1, down and 1 or -1
+  local source = self.table_rows[row]
+  if not source and not self.table_rows[row + step] then return end
+  if vim.fn.foldclosed(pos.lnum) >= 0 then return end
   local wrap = self.wraps[row]
   local active = wrap and wrap.positions[pos.col]
-  local goal = pos.curswant
-  if active then goal = wrap.target == pos.col and wrap.goal or active.x end
-  local step = down and 1 or -1
+  -- Keep the table's screen goal separate from Neovim's native target.
+  -- An explicit horizontal move on a continuation replaces both.
+  local goal, want = pos.curswant, pos.curswant
+  if active then
+    goal = wrap.target == pos.col and wrap.goal
+    if not goal then goal, want = active.x, active.x end
+  end
   local index = (active and active.index or 0) + step
   if not wrap or not wrap[index] then
-    local target = self.wraps[row + step] or wrap and wrap.neighbors[step]
-    if not target or vim.fn.foldclosed(pos.lnum) >= 0 or vim.fn.foldclosed(pos.lnum + step) >= 0 then return end
-    if screen and not wrap and vim.wo.wrap then
+    if vim.fn.foldclosed(pos.lnum + step) >= 0 then return end
+    screen = screen and vim.wo.wrap
+    if screen and not source then
       -- gj/gk must finish ordinary wrapped text before entering a table.
       local col = vim.fn.virtcol('.')
       local height = api.nvim_win_text_height(self.win, {
         start_row = row, end_row = row, start_vcol = down and col - 1 or 0, end_vcol = not down and col or nil,
       })
       if height.all > 1 then return end
+      -- On the last screen line the desired column still includes the
+      -- preceding wraps. Carry only the horizontal offset into the table.
+      if want ~= vim.v.maxcol then
+        goal = want == col - 1 and math.max(0, vim.fn.wincol() - 1 - self.textoff) or want % self.width
+        want = goal
+      end
     end
+    local target = self.wraps[row + step] or wrap and wrap.neighbors[step]
+    if not target then return table_step(self, pos, down, screen, want) end
     row, wrap, index = row + step, target, down and 0 or #target
-  elseif vim.fn.foldclosed(pos.lnum) >= 0 then
-    return
   end
-  -- virtcol includes hidden markup. Start from the displayed cell and
-  -- retain that goal through shorter continuation lines.
-  if not active and goal == vim.fn.virtcol('.') - 1 then
+  -- virtcol includes hidden markup. A fully concealed rule has no glyph
+  -- to measure, so keep the column from the preceding row.
+  if not active and source ~= 'rule' and goal == vim.fn.virtcol('.') - 1 then
     goal = math.max(0, vim.fn.wincol() - 1 - self.textoff)
   end
   local col, distance
@@ -197,7 +239,7 @@ function View:table_key(down, screen)
     end
   end
   if not col then return end
-  local keys = ('<Cmd>lua nagi._table_move(%d,%d,%d)<CR>'):format(row + 1, col, goal)
+  local keys = ('<Cmd>lua nagi._table_move(%d,%d,%d,%d)<CR>'):format(row + 1, col, goal, want)
   -- At the upper scrolloff margin Neovim can recenter the whole source
   -- line. Make room for just one display row before changing the anchor.
   if not down and pos.topline > 1 and vim.wo.scrolloff > 0 and vim.fn.winline() == vim.wo.scrolloff + 1 then
@@ -234,7 +276,7 @@ local function clear_marks(self)
   api.nvim_buf_clear_namespace(self.buf, self.ns, 0, -1)
   api.nvim_buf_clear_namespace(self.buf, self.media, 0, -1)
   self.marks, self.displayed, self.needs_layout = {}, false, true
-  self.wraps, self.projected = {}, nil
+  self.wraps, self.table_rows, self.projected = {}, {}, nil
 end
 
 function View:clear()
@@ -287,7 +329,7 @@ function View:prepare(win, metrics, count, refresh, changed, editing)
   self.points = points
   self.width, self.changed, self.used = width, changed, 0
   self.first, self.stop = math.max(0, top - margin), math.min(count, bottom + margin)
-  self.indents, self.projected = {}, nil
+  self.indents, self.table_rows, self.projected = {}, {}, nil
   self.old_wraps, self.wraps = self.wraps or {}, {}
   return true
 end

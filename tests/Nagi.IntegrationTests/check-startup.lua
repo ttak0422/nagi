@@ -170,6 +170,42 @@ local function check_demo_reload()
   vim.fn.delete(dir, 'rf')
 end
 
+local function check_article_updated()
+  local api = vim.api
+  local path = vim.fn.tempname() .. ' 記事.md'
+  local example = assert(loadfile('scripts/markdown-updated.lua'))
+  local function label(time)
+    local ns = api.nvim_get_namespaces()['nagi.tag']
+    local marks = api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+    if not time then return assert(#marks == 0, 'Stale article timestamp') end
+    assert(#marks == 1 and marks[1][2] == 0 and marks[1][4].virt_text_pos == 'eol')
+    assert(vim.trim(marks[1][4].virt_text[1][1]) == os.date('更新 %Y-%m-%d %H:%M', time))
+  end
+  vim.cmd.new()
+  vim.bo.filetype = 'markdown'
+  example()
+  example()
+  label(nil)
+  vim.fn.writefile({ '# 記事' }, path)
+  local old = 946684800
+  assert(vim.uv.fs_utime(path, old, old))
+  vim.cmd('edit ' .. vim.fn.fnameescape(path))
+  label(old)
+  assert(not vim.bo.modified and api.nvim_get_current_line() == '# 記事')
+  api.nvim_set_current_line('# 追記')
+  label(old)
+  vim.cmd('silent write')
+  label(vim.fn.getftime(path))
+  assert(not vim.bo.modified and vim.deep_equal(vim.fn.readfile(path), { '# 追記' }))
+  vim.cmd.edit()
+  label(vim.fn.getftime(path))
+  vim.bo.filetype = 'text'
+  label(nil)
+  vim.cmd('bwipeout!')
+  api.nvim_del_augroup_by_name('NagiArticleUpdated')
+  vim.fn.delete(path)
+end
+
 -- Verify that the packaged runtime extends Neovim's own language trees only
 -- while the current buffer has a preview. No rendered colors are needed here.
 local function check_preview()
@@ -208,6 +244,7 @@ local function check_preview()
   local wide = api.nvim_get_current_win()
   local doc = sample()
   api.nvim_set_current_buf(doc)
+  vim.wo[wide][0].conceallevel, vim.wo[wide][0].concealcursor = 1, 'c'
   local lines = {
     '---',
     'title: example',
@@ -299,7 +336,14 @@ local function check_preview()
     end, 10),
     'Missing heading after scroll'
   )
+  vim.cmd.vsplit()
+  local copy = api.nvim_get_current_win()
   vim.cmd.NagiMarkdown()
+  for _, win in ipairs({ wide, copy }) do
+    assert(vim.wo[win].conceallevel == 1 and vim.wo[win].concealcursor == 'c',
+      'Disabling preview left its conceal options in a split')
+  end
+  vim.cmd.close()
 
   -- Only a leading slash selects the workspace, even when a local file is missing.
   local root = vim.fn.tempname()
@@ -480,6 +524,72 @@ local function check_preview()
   end
 end
 
+local function check_table_columns(motions, key)
+  local api, fn = vim.api, vim.fn
+  local width = api.nvim_win_get_width(0)
+  local function preview(lines, wrap)
+    vim.cmd.NagiMarkdown()
+    vim.wo.wrap = wrap
+    api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    vim.cmd.NagiMarkdown()
+  end
+  local function cross(body, wrap)
+    local prose = ('x'):rep(wrap and 24 or width * 3)
+    local lines = { prose, '', '| ID | 内容 |', '| --- | --- |' }
+    vim.list_extend(lines, body)
+    vim.list_extend(lines, { '', prose })
+    preview(lines, wrap)
+    local steps = api.nvim_win_text_height(0, { start_row = 0, end_row = #lines - 1 }).all - 1
+    for lhs, direction in pairs(motions) do
+      local down = direction == 'down'
+      for _, col in ipairs({ 0, 10, 14 }) do
+        fn.winrestview({ lnum = down and 1 or #lines, col = col, curswant = col, leftcol = 0, topline = 1 })
+        vim.cmd.redraw()
+        for _ = 1, steps do key(lhs) end
+        local pos = fn.winsaveview()
+        assert(pos.lnum == (down and #lines or 1) and pos.col == col and pos.curswant == col and pos.leftcol == 0,
+          ('%s across a table shifted prose at column %d (wrap=%s): %s'):format(lhs, col, wrap, vim.inspect(pos)))
+      end
+    end
+  end
+
+  -- The source byte after a hidden URL can be far outside the window.
+  local link = '| [link](https://example.com/' .. ('a'):rep(width * 2) .. ') | more |'
+  local mixed = { '| X | a<br>b |', link, '| Y | ' .. ('日'):rep(width) .. ' |' }
+  cross(mixed, false)
+  cross(mixed, true)
+  cross({ '| A | B |', '| x | hi |' }, true)
+
+  -- Move between the last screen line above the table and the first one below.
+  local text = ('a'):rep(width + 12)
+  preview({ '# ' .. text, '| ID | Note |', '| --- | --- |', '| X | ' .. text .. ' |', '- ' .. text }, true)
+  local columns = width - fn.getwininfo(api.nvim_get_current_win())[1].textoff
+  fn.winrestview({ lnum = 1, col = 6, curswant = 6, topline = 1 })
+  vim.cmd.redraw()
+  key('gj')
+  assert(fn.line('.') == 1 and fn.col('.') == columns + 7, 'Skipped a screen line before a table')
+  for _ = 1, 5 do key('gj') end
+  assert(fn.line('.') == 5 and fn.col('.') == 7, 'Skipped a screen line after a table')
+  for _ = 1, 5 do key('gk') end
+  assert(fn.line('.') == 1 and fn.col('.') == columns + 7, 'Lost the last screen line above a table')
+
+  fn.winrestview({ lnum = 5, col = 8, curswant = 8 })
+  key('gk')
+  key('l')
+  local moved = fn.wincol()
+  key('gj')
+  assert(fn.line('.') == 5 and fn.wincol() == moved, 'Ignored a horizontal move on the last continuation')
+
+  -- With no separating blank line, even a small horizontal scroll can
+  -- persist after the cursor has returned to the expected byte.
+  vim.wo.wrap = false
+  fn.winrestview({ lnum = 1, col = 6, curswant = 6, leftcol = 0, topline = 1 })
+  for _ = 1, 5 do key('j') end
+  assert(fn.line('.') == 5 and fn.col('.') == 7 and fn.winsaveview().leftcol == 0,
+    'The table left the beginning of the next line offscreen')
+  vim.wo.wrap = true
+end
+
 -- Only the user's expression mappings opt into preview navigation.
 local function check_scroll()
   local api, fn = vim.api, vim.fn
@@ -608,7 +718,9 @@ local function check_scroll()
   place(32, 21)
   assert(not nagi.markdown.scroll_key('down'), 'Intercepted another plugin’s virtual line')
 
+  check_table_columns(motions, key)
   vim.cmd.NagiMarkdown()
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
   for lhs, callback in pairs(callbacks) do
     assert(fn.maparg(lhs, 'n', false, true).callback == callback, 'Preview changed user mapping for ' .. lhs)
     vim.keymap.del('n', lhs, { buffer = 0 })
@@ -888,6 +1000,7 @@ local function verify()
       check_preview_cache()
     end
     check_preview()
+    check_article_updated()
   end)
   if not passed then
     io.stderr:write(tostring(err), '\n')
