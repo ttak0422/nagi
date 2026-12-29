@@ -93,6 +93,8 @@ int checkWindow(int borderless, NSFont *font) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         for (NSWindow *window in NSApp.windows) {
             if (![window.title isEqualToString:@"Nagi"]) continue;
+            BOOL hidden = [NSProcessInfo.processInfo.environment[@"NAGI_TEST_WINDOW"] isEqual:@"hidden"];
+            if (window.isVisible == hidden || NSApp.activationPolicy != NSApplicationActivationPolicyAccessory) return;
             NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
             NSMenuItem *quit = [menu itemWithTitle:@"Quit Nagi"];
             if (!quit || quit.target != NSApp || quit.action != @selector(terminate:) ||

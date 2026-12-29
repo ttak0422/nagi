@@ -94,6 +94,7 @@ public class WindowTests
                 {
                     ["HOME"] = temp.FullName,
                     ["CFFIXED_USER_HOME"] = temp.FullName, // Keep WebKit's persistent profile inside the fixture.
+                    ["NAGI_TEST_WINDOW"] = Environment.GetEnvironmentVariable("NAGI_TEST_WINDOW") ?? "hidden",
                     ["NAGI_WEB_FIXTURE"] = webFile,
                     ["NAGI_PDF_FIXTURE"] = pdfFile
                 }
