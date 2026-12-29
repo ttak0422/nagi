@@ -1,3 +1,3 @@
-# POC 期間中のルール
+# POC rules
 
-ユーザーが明示的に `README.md` の更新を依頼した場合を除き、POC 期間中は `README.md` を変更しないこと。
+During the proof of concept, do not change `README.md` unless the user explicitly asks you to update it.
