@@ -11,7 +11,7 @@ sealed class MarkdownCheck
 
     [DllImport("TextureProbe")] static extern int previewSeam(nint texture);
 
-    enum Step { Start, LongTable, Table, Rehighlight, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
+    enum Step { Start, LongTable, Table, Rehighlight, ListEdit, ListBack, Multiline, Down, Last, Next, Up, Previous, Visual, Restore,
         Edit, Back, Top, Continuation, Below, Partial, Return, Break, Media, Enlarged, Reduced, Animation, Disabled }
     Step step;
     int gifColors, webpColors;
@@ -54,8 +54,17 @@ sealed class MarkdownCheck
                 step = Step.Table;
                 rpc.Send("nvim_command", "NagiMarkdown");
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','','| abc | **d** |','|:---:|----:|','| *日* | aa |','| かきくけこ | [link](https://example.com) |','','Title','===','','###### Small','','> [!TIP]','> hint','','- [x] **ok**','- [ ] todo','    *  **太字**','---','','text[^1]','','[^1]: note'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
-                    """);
+                    lua
+                        vim.bo.tabstop = 4
+                        vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+                            'body', '', '| abc | **d** |', '|:---:|----:|', '| *日* | aa |',
+                            '| かきくけこ | [link](https://example.com) |', '', 'Title', '===', '', '###### Small', '',
+                            '> [!TIP]', '> >\thint', '', '- [x] **ok**', '  - [ ]\ttodo', '    *  **太字**',
+                            '  -\t**タブ**', '---', 'text[^1]', '', '[^1]: note',
+                        })
+                        vim.api.nvim_win_set_cursor(0, {1, 0})
+                        vim.cmd('NagiMarkdown')
+                    """.ReplaceLineEndings(" "));
                 break;
             case Step.Table when grid[0][0].Text == "b" && grid[2][0].Text == "│":
                 foreach (int row in new[] { 2, 4, 5 })
@@ -64,9 +73,10 @@ sealed class MarkdownCheck
                 if (grid[2][18].Text != "d" || grid[4][6].Text != "日" || grid[3][0].Text != "─" ||
                     Decoration(7) != 1 || Decoration(8) != 9 || Decoration(10) != 6 || Decoration(11) != 14 ||
                     grid[13][0].Text != "▎" || grid[13][2].Text != "T" || Row(16) != "• ☑ ok" ||
-                    grid[17][2].Text != "☐" || Row(18) != "    •  太字" || grid[19][0].Text != "─" ||
-                    grid[21][4].Text != "¹")
+                    Row(18) != "    •  太字" || grid[20][0].Text != "─" || grid[21][4].Text != "¹")
                     throw new IOException("Incorrect Markdown block decorations");
+                if (Row(14) != "▎ │ hint" || Row(17) != "  • ☐   todo" || Row(19) != "  • タブ")
+                    throw new IOException($"Markdown marker shifted a tab stop: {Row(14)}, {Row(17)}, {Row(19)}");
                 // A host can restart highlighting without inline conceal rules.
                 step = Step.Rehighlight;
                 rpc.Send("nvim_command", """
@@ -79,6 +89,20 @@ sealed class MarkdownCheck
                 if (Row(16) != "• ☑ ok" || Row(18) != "    •  太字" ||
                     (grid.Colors(grid[18][7].Style, false).flags & 1) == 0)
                     throw new IOException("List lost its indentation or bold text after the host replaced the highlighter");
+                // A filetype plugin can reset window options after ModeChanged.
+                step = Step.ListEdit;
+                rpc.Send("nvim_command", """
+                    lua vim.api.nvim_create_autocmd('InsertLeave', {buffer=0, once=true, callback=function() vim.cmd('setlocal conceallevel=0 concealcursor=') end})
+                    """);
+                rpc.Send("nvim_input", "19GA");
+                break;
+            case Step.ListEdit when grid.Y == 19 && Row(19) == "  - **タブ**":
+                step = Step.ListBack;
+                rpc.Send("nvim_input", "!<Esc>");
+                break;
+            case Step.ListBack when grid.Y == 19 && Row(19) == "  • タブ!":
+                if ((grid.Colors(grid[19][4].Style, false).flags & 1) == 0 || Row(18) != "    •  太字")
+                    throw new IOException("Leaving Insert lost the list's typography or indentation");
                 step = Step.Multiline;
                 rpc.Send("nvim_command", """
                     lua
@@ -88,7 +112,7 @@ sealed class MarkdownCheck
                                 return nagi.markdown.scroll_key(direction, #lhs == 2) or lhs
                             end, { buffer = 0, expr = true })
                         end
-                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| Name<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'})
+                        vim.api.nvim_buf_set_lines(0,0,-1,false,{'multiline','','| **Name**<br>名前 | Value |','| --- | --- |','| 日<br/>**本**<br />語 | `<br>` |','','after'})
                         vim.api.nvim_win_set_cursor(0,{1,0})
                         vim.api.nvim_set_hl(0, 'TestTableLine', { bg = 0x123456 })
                         vim.wo.winhighlight = 'CursorLine:TestTableLine'
@@ -137,7 +161,8 @@ sealed class MarkdownCheck
                 rpc.Send("nvim_input", "v");
                 break;
             case Step.Visual when grid.Y == 4 && grid[4][0].Text == "|":
-                if (grid[4][grid.X].Text != "本" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |")
+                if (grid[4][grid.X].Text != "本" || Row(2) != "| **Name**<br>名前 | Value |" ||
+                    Row(4) != "| 日<br/>**本**<br />語 | `<br>` |")
                     throw new IOException("Visual mode did not select the continuation's source character");
                 step = Step.Restore;
                 rpc.Send("nvim_input", "<Esc>");
@@ -147,7 +172,7 @@ sealed class MarkdownCheck
                 rpc.Send("nvim_input", "I");
                 break;
             case Step.Edit when grid[2][0].Text == "|" && grid[4][0].Text == "|":
-                if (Row(2) != "| Name<br>名前 | Value |" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |" || Row(6) != "after")
+                if (Row(2) != "| **Name**<br>名前 | Value |" || Row(4) != "| 日<br/>**本**<br />語 | `<br>` |" || Row(6) != "after")
                     throw new IOException("Editing a multiline table did not restore its source");
                 step = Step.Back;
                 rpc.Send("nvim_input", "<Esc>");

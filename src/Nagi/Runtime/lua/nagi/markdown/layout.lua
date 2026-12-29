@@ -15,6 +15,12 @@ local alerts = {
   CAUTION = 'DiagnosticError',
 }
 
+-- Inline virtual text would advance the column Neovim uses to expand
+-- a following tab. A one-character conceal keeps the source tab stops.
+local function marker(view, row, col, stop, text, group)
+  view:decorate(row, col, { end_col = stop, conceal = text, hl_group = group })
+end
+
 local function fences(view, state, root, media)
   local buf = view.buf
   for _, node in state.fences:iter_captures(root, buf, view.first, view.stop) do
@@ -46,6 +52,7 @@ end
 -- whose dimensions depend on that content.
 function M.apply(view, state, root, ready)
   local buf, editing = view.buf, view.editing
+  local reveal_first, reveal_last = editing, editing
   local media = Media.new(view, state, ready)
   local tables, headings, table_rows = {}, {}, {}
   blocks = blocks
@@ -84,7 +91,11 @@ function M.apply(view, state, root, ready)
       inline.definition(view, row, editing)
     elseif kind == 'pipe_table' then
       local active = editing and editing >= row and editing <= last
-      if not active then
+      if active then
+        -- Table borders and cell padding disappear as a unit. Reveal the
+        -- inline delimiters over the same range, including non-cursor rows.
+        reveal_first, reveal_last = math.max(row, view.first), math.min(last, view.stop - 1)
+      else
         tables[#tables + 1] = node
       end
       for r = math.max(row, view.first), math.min(last, view.stop - 1) do
@@ -101,7 +112,8 @@ function M.apply(view, state, root, ready)
         local r = start + i - 1
         if r ~= editing and line:sub(col + 1, col + 1) == '>' then
           local depth = select(2, line:sub(1, col):gsub('>', ''))
-          view:replace(
+          marker(
+            view,
             r,
             col,
             col + 1,
@@ -126,12 +138,13 @@ function M.apply(view, state, root, ready)
           if kind == 'list_marker_dot' or kind == 'list_marker_parenthesis' then
             view:decorate(row, pos, { end_col = col + final, hl_group = '@markup.list' })
           else
-            view:replace(row, pos, col + final, '•', '@markup.list')
+            marker(view, row, pos, col + final, '•', '@markup.list')
           end
         end
       elseif kind:find('^task_list') then
         local done = kind == 'task_list_marker_checked'
-        view:replace(
+        marker(
+          view,
           row,
           col,
           stop,
@@ -158,10 +171,8 @@ function M.apply(view, state, root, ready)
     end
   end
   fences(view, state, root, media)
-  if syntax.can_reveal and editing and editing >= view.first and editing < view.stop then
-    -- Reveal Tree-sitter punctuation on the cursor line only. Keep the
-    -- rest of a Visual selection in preview.
-    view:decorate(editing, 0, { end_row = editing + 1, end_col = 0, conceal = false })
+  if syntax.can_reveal and reveal_first and reveal_first >= view.first and reveal_last < view.stop then
+    view:decorate(reveal_first, 0, { end_row = reveal_last + 1, end_col = 0, conceal = false })
   end
   view:finish()
   media:finish()

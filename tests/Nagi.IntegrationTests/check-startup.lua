@@ -170,6 +170,42 @@ local function check_demo_reload()
   vim.fn.delete(dir, 'rf')
 end
 
+local function check_article_updated()
+  local api = vim.api
+  local path = vim.fn.tempname() .. ' 記事.md'
+  local example = assert(loadfile('scripts/markdown-updated.lua'))
+  local function label(time)
+    local ns = api.nvim_get_namespaces()['nagi.tag']
+    local marks = api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+    if not time then return assert(#marks == 0, 'Stale article timestamp') end
+    assert(#marks == 1 and marks[1][2] == 0 and marks[1][4].virt_text_pos == 'eol')
+    assert(vim.trim(marks[1][4].virt_text[1][1]) == os.date('更新 %Y-%m-%d %H:%M', time))
+  end
+  vim.cmd.new()
+  vim.bo.filetype = 'markdown'
+  example()
+  example()
+  label(nil)
+  vim.fn.writefile({ '# 記事' }, path)
+  local old = 946684800
+  assert(vim.uv.fs_utime(path, old, old))
+  vim.cmd('edit ' .. vim.fn.fnameescape(path))
+  label(old)
+  assert(not vim.bo.modified and api.nvim_get_current_line() == '# 記事')
+  api.nvim_set_current_line('# 追記')
+  label(old)
+  vim.cmd('silent write')
+  label(vim.fn.getftime(path))
+  assert(not vim.bo.modified and vim.deep_equal(vim.fn.readfile(path), { '# 追記' }))
+  vim.cmd.edit()
+  label(vim.fn.getftime(path))
+  vim.bo.filetype = 'text'
+  label(nil)
+  vim.cmd('bwipeout!')
+  api.nvim_del_augroup_by_name('NagiArticleUpdated')
+  vim.fn.delete(path)
+end
+
 -- Verify that the packaged runtime extends Neovim's own language trees only
 -- while the current buffer has a preview. No rendered colors are needed here.
 local function check_preview()
@@ -208,6 +244,7 @@ local function check_preview()
   local wide = api.nvim_get_current_win()
   local doc = sample()
   api.nvim_set_current_buf(doc)
+  vim.wo[wide][0].conceallevel, vim.wo[wide][0].concealcursor = 1, 'c'
   local lines = {
     '---',
     'title: example',
@@ -299,7 +336,14 @@ local function check_preview()
     end, 10),
     'Missing heading after scroll'
   )
+  vim.cmd.vsplit()
+  local copy = api.nvim_get_current_win()
   vim.cmd.NagiMarkdown()
+  for _, win in ipairs({ wide, copy }) do
+    assert(vim.wo[win].conceallevel == 1 and vim.wo[win].concealcursor == 'c',
+      'Disabling preview left its conceal options in a split')
+  end
+  vim.cmd.close()
 
   -- Only a leading slash selects the workspace, even when a local file is missing.
   local root = vim.fn.tempname()
@@ -888,6 +932,7 @@ local function verify()
       check_preview_cache()
     end
     check_preview()
+    check_article_updated()
   end)
   if not passed then
     io.stderr:write(tostring(err), '\n')

@@ -49,12 +49,13 @@ function nagi.tag_chunk(opts)
 end
 
 -- Inline by default. EOL labels follow space reserved by Markdown headings.
+-- Set right_gravity=false at (0, 0) to keep a label on the first line across edits.
 function nagi.tag(buf, row, col, opts)
   local pos = opts.virt_text_pos or 'inline'
   assert(pos == 'inline' or pos == 'eol', 'expected inline or eol')
   local chunk, remove, tag = allocate(buf, opts)
   local ok, mark = pcall(api.nvim_buf_set_extmark, buf, ns, row, col, {
-    virt_text = { chunk }, virt_text_pos = pos,
+    virt_text = { chunk }, virt_text_pos = pos, right_gravity = opts.right_gravity,
   })
   if not ok then remove(); error(mark, 2) end
   tag.mark = mark

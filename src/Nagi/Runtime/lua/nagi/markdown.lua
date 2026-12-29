@@ -241,25 +241,29 @@ function nagi._cell_metrics(width, height, points)
   nagi._refresh_metrics()
 end
 
--- 'v' applies to the whole selection. Layout reveals only the cursor line.
+-- Keep Visual selections rendered outside the source range chosen by layout.
 local preview_concealcursor = 'nvc'
 
 local function conceal(state, win)
-  if state.windows[win] then
-    return
-  end
   local opts = vim.wo[win][0]
-  state.windows[win] = { opts.conceallevel, opts.concealcursor }
-  opts.conceallevel, opts.concealcursor = 2, preview_concealcursor
+  local saved = state.windows[win] or { opts.conceallevel, opts.concealcursor }
+  state.windows[win] = saved
+  -- Remember changes made by the host so toggling off restores its settings.
+  if opts.conceallevel ~= 2 then
+    saved[1], opts.conceallevel = opts.conceallevel, 2
+  end
+  if opts.concealcursor ~= preview_concealcursor then
+    saved[2], opts.concealcursor = opts.concealcursor, preview_concealcursor
+  end
 end
 
-local function restore(state, win)
+local function restore(buf, state, win)
   local saved = state.windows[win]
   if not saved then
     return
   end
   state.windows[win] = nil
-  if not api.nvim_win_is_valid(win) then
+  if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf then
     return
   end
   local opts = vim.wo[win][0]
@@ -281,7 +285,7 @@ local function disable(buf, unloading)
   end
   Media.clear_sizes(buf, state)
   for win in pairs(state.windows) do
-    restore(state, win)
+    restore(buf, state, win)
   end
   buffers[buf] = nil
   if not unloading then syntax.detach(buf, state) end
@@ -313,6 +317,11 @@ local function enable(buf)
   local function on(events, callback)
     api.nvim_create_autocmd(events, { group = group, buffer = buf, callback = callback })
   end
+  on('WinNew', function()
+    -- A split inherits the preview's options. Copy the original values too.
+    local saved = state.windows[vim.fn.win_getid(vim.fn.winnr('#'))]
+    if saved then state.windows[api.nvim_get_current_win()] = { unpack(saved) } end
+  end)
   on({ 'BufWinEnter', 'WinEnter' }, function()
     local win = api.nvim_get_current_win()
     conceal(state, win)
@@ -329,7 +338,7 @@ local function enable(buf)
     end)
   end)
   on('BufWinLeave', function()
-    restore(state, api.nvim_get_current_win())
+    restore(buf, state, api.nvim_get_current_win())
     schedule_view(buf, state)
   end)
   api.nvim_create_autocmd('WinClosed', {
@@ -347,6 +356,16 @@ local function enable(buf)
     local view = state.views[win]
     if view and view.editing ~= editing_row(win) then
       update(buf)
+      if ev.event == 'ModeChanged' and not view.editing then
+        -- InsertLeave runs after ModeChanged. Filetype plugins can reset
+        -- conceal there, exposing both the source and the preview.
+        vim.schedule(function()
+          if buffers[buf] == state and state.windows[win]
+            and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+            conceal(state, win)
+          end
+        end)
+      end
     elseif ev.event == 'CursorMoved' or ev.event == 'WinEnter' then
       if view and state.tick == api.nvim_buf_get_changedtick(buf) and view:move_cursor() then
         Media.display(view, view.editing)
