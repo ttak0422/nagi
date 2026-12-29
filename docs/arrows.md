@@ -1,44 +1,62 @@
-# 矢印に説明を付ける
+# Add labels to arrows
 
-矢印の `label` に文字列を指定します。1 行目は太字、改行（`\n`）の後は少し小さな文字で表示します。線と文字は同じ色です。`label` を省略すると矢印だけが残ります。
+Set an arrow's `label` to the text you want to display.
+Nagi displays the first line in semibold. Use `\n` to add a line break. Subsequent lines use a slightly smaller font.
+The label matches the color of the arrow. Omit `label` to draw the arrow alone.
 
-例えば、現在のバッファの先頭行が `hello world` なら、次の例で `hello` から `world` へ矢印を引けます。
+If the first line of the current buffer reads `hello world`, this example draws an arrow from `hello` to `world`.
 
 ```lua
 nagi.annotations.replace("demo", {
   arrows = {{
     from = { range = { 0, 0, 0, 5 } },
     to   = { range = { 0, 6, 0, 11 } },
-    label = "① send_to_claude\n依頼を渡す",
+    label = "① send_to_claude\nForward the request",
     color = { dark = "#87b5ff", light = "#315ab6" },
   }},
 })
 ```
 
-単語の間に余白がないときは上下に弧を描きます。離れた場所を結ぶときは矢印の途中に、`from` を省略して 1 か所を指すときは矢印の根元に説明が付きます。
+If there is too little space between the words, the arrow curves above or below them.
+For distant endpoints, Nagi places the label along the arrow.
+To point to a single location, omit `from`. The label appears at the tail of the arrow.
 
-画面の端やほかのラベルを避けて配置します。矢印が集まる場所では、線の途中にラベルの幅だけ空きを作ることもあります。長い行は末尾を省略し、置き場所がない場合はラベルを隠します。
+Nagi keeps labels away from the edges of the window and other labels.
+Where several arrows meet, Nagi may leave a gap in the line for the label.
+Nagi truncates long lines and hides the label if it cannot fit.
 
-## 追加・変更・解除
+## Add, replace, or remove arrows
 
-`replace` の第 1 引数は注釈のグループ名です。同じ名前を指定すると、そのグループの矢印がすべて置き換わります。別のグループや [単語の枠](marks.md) はそのまま残ります。指定に誤りがあれば、元のグループを維持してエラーを返します。
+The first argument to `replace` names the annotation group.
+Reuse the name to replace all arrows in that group.
+Other groups and [word boxes](marks.md) stay in place.
+If any input is invalid, `replace` raises an error and keeps the original group.
 
 ```lua
--- 先頭の hello だけを指す短い矢印に変更
+-- Replace the group with a short arrow pointing at the first "hello".
 nagi.annotations.replace("demo", {
-  arrows = {{ to = { range = { 0, 0, 0, 5 } }, label = "ここから開始" }},
+  arrows = {{ to = { range = { 0, 0, 0, 5 } }, label = "Start here" }},
 })
 
 nagi.annotations.clear("demo")
 ```
 
-`color` には `"#RRGGBB"`、RGB 整数、Neovim の色名、または `dark` と `light` の組を指定できます。省略時は背景に合わせたオレンジ色です。本文や検索履歴、カーソル位置は変わりません。ラベルの上でも元のビューをクリックできます。
+For `color`, use a `"#RRGGBB"` string, an RGB integer, a Neovim color name, or a table with both `dark` and `light` colors.
+The default is a shade of orange that adjusts to the background.
 
-## 分割をまたいで複数の矢印を引く
+Arrows leave the buffer text, search history, and cursor position unchanged.
+Clicks on a label pass through to the view underneath.
 
-`buf` はバッファ番号です。省略時と `0` は現在のバッファを指します。`range` は `{ 開始行, 開始列, 終了行, 終了列 }` で、行と列は 0 始まり、列は UTF-8 のバイト数、終了位置は含みません。1 行に収まる空でない範囲を指定します。繰り返し使う位置は `ranges` に名前を付けて登録できます。
+## Draw arrows across splits
 
-次の例では、左のバッファの先頭行に `muse`、3 行目に `dot`、右のバッファの 2 行目に `worker` があるとします。
+Set `buf` to the buffer number. Omit it or use `0` for the current buffer.
+Specify `range` as `{ start_row, start_col, end_row, end_col }`.
+Rows and columns start at zero. Columns count UTF-8 bytes, and the end position is exclusive.
+Each range must cover a nonempty part of a single line.
+To reuse an endpoint, give it a name in `ranges`.
+
+In the left split, open `clients.txt` with `muse` at the start of line 1 and `dot` at the start of line 3.
+In the right split, open `server.txt` with `worker` at the start of line 2.
 
 ```lua
 local left, right = vim.fn.bufnr("clients.txt"), vim.fn.bufnr("server.txt")
@@ -53,28 +71,36 @@ nagi.annotations.replace("flow", {
 })
 ```
 
-テキストの位置は Neovim の extmark で管理します。編集やスクロールに追従し、指定した端点が見えなくなると線と説明を一緒に隠します。読み込み済みのバッファに戻ると再表示します。テキストバッファをアンロードすると、そこにつながる矢印を解除します。
+Nagi uses Neovim extmarks to track text as you edit and scroll.
+When an endpoint moves out of view, Nagi hides both the arrow and its label.
+They reappear when the endpoints are visible again, as long as the buffers stay loaded.
+Unloading a text buffer removes all arrows connected to it.
 
-同じ範囲が複数の分割に見える場合は、端点に `win = vim.api.nvim_get_current_win()` のように表示先を指定します。指定がなく表示先を絞れない間は矢印を隠します。
+If multiple splits show the same range, specify the target window on the endpoint with `win = vim.api.nvim_get_current_win()`.
+Without `win`, Nagi hides the arrow while the target is ambiguous.
 
-## 画像や PDF を指す
+## Point to an image or a PDF
 
-ファイルとして開いた画像では左上を `(0, 0)`、右下を `(1, 1)` とする相対座標を使います。PDF は読み込み完了後、抽出されたテキストの `range` を指定します。どちらも `from` と `to` に使えます。
+For an image opened as a file, use relative coordinates.
+The top-left corner is `(0, 0)` and the bottom-right corner is `(1, 1)`.
+For a PDF, wait for the file to load, then specify a `range` in the extracted text.
+Both types of endpoint work with `from` and `to`.
 
 ```lua
--- 画像を開いているバッファで、右寄りの点を指す
+-- Point to a spot on the right side of the image in the current buffer.
 nagi.annotations.replace("chart", {
   arrows = {{
     to = { kind = "image", u = 0.71, v = 0.50 },
-    label = "③ 最大値\n05:30 の観測値",
+    label = "③ Peak\nReading at 05:30",
   }},
 })
 
--- 別の分割で開いた manual.pdf の先頭行が Alpha で始まる場合
+-- In another split, the first line of manual.pdf starts with "Alpha".
 local pdf = vim.fn.bufnr("manual.pdf")
 nagi.annotations.replace("reference", {
-  arrows = {{ to = { kind = "pdf", buf = pdf, range = { 0, 0, 0, 5 } }, label = "参照先" }},
+  arrows = {{ to = { kind = "pdf", buf = pdf, range = { 0, 0, 0, 5 } }, label = "Reference" }},
 })
 ```
 
-Neovim 0.12 以降で、同じ Nagi ウィンドウ内の通常の分割が対象です。Markdown 内の埋め込み画像や Web ページ内の要素は指定できません。
+Arrows require Neovim 0.12 or later and work across regular splits in the same Nagi window.
+You cannot target images embedded in Markdown or elements on a web page.

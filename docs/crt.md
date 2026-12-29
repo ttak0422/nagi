@@ -1,8 +1,10 @@
-# CRT 表示の余白
+# Set window padding for CRT mode
 
-CRT を有効にすると、通常の `[window_padding]` から `[effects.crt.padding]` に切り替わります。CRT 用の余白は四辺とも既定で 0 ピクセルです。シェーダーが描く縁だけで十分な場合は、余白の設定を省略できます。
+When you enable CRT mode, Nagi switches from `[window_padding]` to `[effects.crt.padding]`.
+CRT padding defaults to 0 pixels on all four sides.
+If the border drawn by the shader is enough, you can omit the CRT padding settings.
 
-たとえば `~/.config/nagi/config.toml` に次のように書くと、通常時は左右に 12 ピクセル、CRT 表示では左右に 2 ピクセルの余白が付きます。
+This example in `~/.config/nagi/config.toml` sets the left and right padding to 12 pixels in normal mode and 2 pixels in CRT mode.
 
 ```toml
 [window_padding]
@@ -17,13 +19,18 @@ left = 2
 right = 2
 ```
 
-`top`、`bottom`、`right`、`left` には 0 以上の整数を指定します。省略した辺は 0 です。
+Use nonnegative integers for `top`, `bottom`, `right`, and `left`.
+Each side you omit from the configuration defaults to 0.
 
-起動中は `:NagiToggleCrt` で表示を切り替えられます。各モードの余白は個別に保持されます。Lua で一部の辺だけ変更すると、ほかの辺は現在の値を保ちます。
+Run `:NagiToggleCrt` to switch modes while Nagi is running.
+Each mode keeps its own padding.
+When you change individual sides in Lua, the other sides keep their current values.
 
 ```vim
 :lua nagi.g.crt_padding = { top = 4, bottom = 4 }
 :lua nagi.g.crt_padding = nil
 ```
 
-2 行目で CRT の四辺を起動時の値に戻します。通常時の余白は `nagi.g.window_padding` で変更できます。
+The first command sets the top and bottom padding in CRT mode to 4 pixels.
+The second restores all four sides to their startup values for CRT mode.
+Use `nagi.g.window_padding` to change the padding in normal mode.
