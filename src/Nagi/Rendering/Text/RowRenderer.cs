@@ -21,12 +21,33 @@ sealed class RowRenderer
         public int Index, Foreground, Background, Shape, Percentage, Start, End;
     }
 
-    [DllImport("MacView")]
-    static extern unsafe int drawRow(double now, int y, DrawCell* cells, int count, char* text, byte* typography, DrawCursor* cursor);
+    // Ordinary spans use grid columns. A shaped title uses UTF-16 offsets
+    // relative to its DrawCell, just like its selection and cursor.
+    [StructLayout(LayoutKind.Sequential)]
+    struct WordBox
+    {
+        public int Start, End, Color, Heading;
+    }
 
+    [DllImport("MacView")]
+    static extern unsafe int drawRow(double now, int y, DrawCell* cells, int count, char* text, byte* typography,
+        DrawCursor* cursor, WordBox* boxes, int boxCount, int columns);
+
+    WordBox[] boxes = [];
     DrawCell[] cells = [];
     char[] text = [];
     byte[] typography = [];
+
+    void AddBox(ref int count, int start, int end, int color, int heading = -1)
+    {
+        if (count > 0 && boxes[count-1].End == start && boxes[count-1].Color == color && boxes[count-1].Heading == heading)
+            boxes[count-1].End = end;
+        else
+        {
+            if (boxes.Length == count) Array.Resize(ref boxes, Math.Max(4, count*2));
+            boxes[count++] = new() { Start = start, End = end, Color = color, Heading = heading };
+        }
+    }
 
     // -2 clears old ink for the wallpaper, distinct from a shadow's -1
     // which leaves the underlying window untouched. See CoreText.m.
@@ -55,7 +76,7 @@ sealed class RowRenderer
         ReadOnlySpan<Cell> line = scrolling ? layer!.Viewport.Row(y) : layer == null ? grid[y] : layer[y];
         if (cells.Length < line.Length) cells = new DrawCell[line.Length];
         if (text.Length < line.Length) text = new char[line.Length];
-        int count = 0, used = 0;
+        int count = 0, used = 0, boxCount = 0;
         DrawCursor cursor = new() { Index = -1 };
         int selected = grid.Cursor.Visible && y == cursorY ? cursorX : -1;
         int background = DefaultBackground(grid, layer);
@@ -69,7 +90,7 @@ sealed class RowRenderer
             // The native raster cache compares all fields of the resolved cell.
             dst = default;
             dst.Width = x+1 < line.Length && line[x+1].Text == "" ? 2 : 1;
-            (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false, background);
+            (dst.Foreground,dst.Background,dst.Flags) = grid.Colors(cell.Style, false, background, out int mark);
             // The native frame replaces only its own glyphs. Keep cell backgrounds,
             // titles, footers and any box drawing inside the buffer unchanged.
             if (frame.Kind != FrameKind.Cells && (edge || x == line.Length - 1 || (!shadow && x == 0)) &&
@@ -89,6 +110,9 @@ sealed class RowRenderer
                 dst.Background = background;
                 if (decoration == 81) decoration = 0; // Keep one cell per inline code glyph.
             }
+            // Combine across syntax colors and the cursor. Keep the outline
+            // outside the 32-column glyph cache so it crosses strips intact.
+            if (mark >= 0 && decoration == 0) AddBox(ref boxCount, x, x + dst.Width, mark);
             int target = decoration is >= 9 and <= 14 && y == cursorY + 1 && grid.Cursor.Visible ? cursorX : selected;
             if (decoration != 0)
             {
@@ -113,7 +137,9 @@ sealed class RowRenderer
                     {
                         if (end > typography.Length) Array.Resize(ref typography, text.Length);
                         typography.AsSpan(used, part.Length).Fill((byte)(flags & 15));
-                        int selection = grid.HeadingSelection(source[x].Style, decoration & 7);
+                        var (selection, outline) = grid.HeadingOverlay(source[x].Style, decoration & 7);
+                        if (outline >= 0 && !part.IsEmpty)
+                            AddBox(ref boxCount, used - offset, end - offset, outline, count - 1);
                         if (selection >= 0)
                         {
                             if (dst.SelectionEnd == 0)
@@ -170,6 +196,7 @@ sealed class RowRenderer
         fixed (DrawCell* row = cells)
         fixed (char* chars = text)
         fixed (byte* styles = typography)
-            return drawRow(now, y, row, count, chars, styles, &cursor);
+        fixed (WordBox* data = boxes)
+            return drawRow(now, y, row, count, chars, styles, &cursor, data, boxCount, line.Length);
     }
 }

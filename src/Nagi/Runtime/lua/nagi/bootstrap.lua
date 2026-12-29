@@ -27,6 +27,7 @@ return function(code_colors, options)
 
   require('nagi.font')
   require('nagi.tag')
+  nagi.mark = require('nagi.mark')
   nagi.web = require('nagi.web')
   nagi.pdf = require('nagi.pdf')
   media.configure(nagi.g.media_file_patterns)
