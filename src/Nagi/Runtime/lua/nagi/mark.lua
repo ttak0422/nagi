@@ -1,6 +1,7 @@
 -- Keep words per buffer. Let Neovim project matches onto visible cells in
 -- each window, including wrapped rows, wide glyphs and inline decorations.
 local api = vim.api
+local palette = require('nagi.color')
 local ns = api.nvim_create_namespace('nagi.mark')
 local buffers = {}
 local mark = {}
@@ -9,19 +10,6 @@ local builtin = { dark = 0x65dfc6, light = 0x007568 }
 local default = { name = 'NagiMark', users = 0 }
 local override, default_style
 local groups, free, serial = {}, {}, 0
-
-local function rgb(value)
-  if type(value) == 'string' then value = api.nvim_get_color_by_name(value) end
-  assert(type(value) == 'number' and value % 1 == 0 and value >= 0 and value <= 0xffffff,
-    'expected a color name, #RRGGBB or a 24-bit RGB integer')
-  return value
-end
-
-local function palette(value)
-  if type(value) == 'table' then return { dark = rgb(value.dark), light = rgb(value.light) } end
-  local color = rgb(value)
-  return { dark = color, light = color }
-end
 
 local function set_default()
   default_style = { sp = (override or builtin)[vim.o.background] }

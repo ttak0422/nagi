@@ -11,6 +11,7 @@ public class WindowTests
     [Arguments("background")]
     [Arguments("pdf")]
     [Arguments("media")]
+    [Arguments("arrows")]
     [NotInParallel]
     public async Task RenderEditor(string mode)
     {

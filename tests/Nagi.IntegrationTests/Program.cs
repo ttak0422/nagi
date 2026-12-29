@@ -5,7 +5,7 @@ static class Program
     // Enter AppKit on the child's original main thread, before any asynchronous work.
 #pragma warning disable TUnit0034
     public static Task<int> Main(string[] args) =>
-        args is ["--gui", "full" or "none" or "pdf" or "media" or "crt" or "background"] ? Task.FromResult(RunGui(args[1]))
+        args is ["--gui", "full" or "none" or "pdf" or "media" or "crt" or "background" or "arrows"] ? Task.FromResult(RunGui(args[1]))
             : MicrosoftTestingPlatformApplication.RunAsync(args);
 #pragma warning restore TUnit0034
 
@@ -17,6 +17,7 @@ static class Program
             "crt" => new CrtCheck(),
             "pdf" => new PdfCheck(),
             "media" => new MediaCheck(),
+            "arrows" => new ArrowCheck(),
             _ => new SmokeTest(mode)
         };
         using var timeout = new Timer(_ =>

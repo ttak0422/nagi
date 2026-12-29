@@ -4,6 +4,7 @@
 #import "WebView.h"
 #import "PdfView.h"
 #import "ImageView.h"
+#import "Arrows.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
 
@@ -73,6 +74,7 @@ static void layoutSurface(NSSize size) {
     layoutWebViews(window.contentView, surface.frame);
     layoutPdfViews(window.contentView, surface.frame);
     layoutImageViews(window.contentView, surface.frame);
+    layoutArrows(window.contentView, surface.frame);
 }
 
 static void resizeGrid(void) {

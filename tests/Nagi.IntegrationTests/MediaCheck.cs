@@ -9,7 +9,7 @@ sealed class MediaCheck : IGuiCheck
     [DllImport("TextureProbe")] static extern Views mediaState(out nint frame);
 
     [Flags] enum Views { None = 0, Pdf = 1, Image = 2, Loading = 4, Animation = 8 }
-    enum Step { Open, Pdf, Split, Tab, Restore, Close, Gif, Between, Webp, Done }
+    enum Step { Open, Pdf, Split, Labeled, Tab, Restore, Close, Gif, Between, Webp, Done }
     Step step;
     Views views;
     nint firstFrame;
@@ -83,17 +83,30 @@ sealed class MediaCheck : IGuiCheck
                     """);
                 break;
             case Step.Split when views == (Views.Pdf | Views.Image):
-                step = Step.Tab;
+                step = Step.Labeled;
                 rpc.Send("nvim_command", """
                     lua local path = vim.env.NAGI_PDF_FIXTURE .. '.PNG'
                     assert(#vim.api.nvim_list_wins() == 2)
                     assert(vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(path), 'lost image path')
                     assert(vim.bo.filetype == 'nagiimage' and vim.bo.readonly and not vim.bo.modifiable)
                     assert(not pcall(vim.cmd, 'write!'))
-                    vim.cmd('tabedit ' .. vim.fn.fnameescape(path))
+                    local pdf = vim.fn.bufnr(vim.env.NAGI_PDF_FIXTURE)
+                    local line = vim.api.nvim_buf_get_lines(pdf,2,3,false)[1]
+                    local first,last = line:find('検索語',1,true)
+                    nagi.annotations.replace('media',{arrows={{
+                      from={kind='image',buf=0,u=.5,v=.5},
+                      to={kind='pdf',buf=pdf,range={2,first-1,2,last}},
+                      label='資料の参照先',color='#ffbb57',
+                    }}})
                     """);
                 break;
+            case Step.Labeled when grid.Arrows.Active:
+                ArrowCheck.Check(1, 1, "資料の参照先", 0xffbb57);
+                step = Step.Tab;
+                rpc.Send("nvim_command", "lua vim.cmd('tabedit ' .. vim.fn.fnameescape(vim.env.NAGI_PDF_FIXTURE .. '.PNG'))");
+                break;
             case Step.Tab when views == Views.Image:
+                ArrowCheck.Check(0, 0);
                 step = Step.Restore;
                 rpc.Send("nvim_command", """
                     lua assert(#vim.api.nvim_list_tabpages() == 2 and vim.bo.filetype == 'nagiimage')
@@ -101,6 +114,7 @@ sealed class MediaCheck : IGuiCheck
                     """);
                 break;
             case Step.Restore when views == (Views.Pdf | Views.Image):
+                ArrowCheck.Check(1, 1, "資料の参照先", 0xffbb57);
                 step = Step.Close;
                 rpc.Send("nvim_command", """
                     lua vim.cmd.only()
@@ -108,8 +122,9 @@ sealed class MediaCheck : IGuiCheck
                     """);
                 break;
             case Step.Close when views == Views.None && grid[0][0].Text == "o":
+                ArrowCheck.Check(0, 0);
                 step = Step.Gif;
-                rpc.Send("nvim_command", "edit ~/two.gif");
+                rpc.Send("nvim_command", "lua nagi.annotations.clear('media'); vim.cmd('edit ~/two.gif')");
                 break;
             case Step.Gif or Step.Webp when views == Views.Animation:
                 if (firstFrame == 0) firstFrame = frame;

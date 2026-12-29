@@ -52,6 +52,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding window
         int count = r.ReadArrayHeader();
         switch (method)
         {
+            case "nagi_arrows" when count == 1 && r.NextMessagePackType == MessagePackType.Array:
+                ReplaceArrows(ref r);
+                break;
             case "nagi_toggle_fullscreen" when count == 0:
                 toggleFullScreen();
                 break;

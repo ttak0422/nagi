@@ -22,6 +22,7 @@ sealed partial class Grid
             ResetSmear(layer);
             if (layer.ScrollOffset != 0) layer.DamageViewport(Dirty);
             layer.Viewport.Reset(newBuffer: true);
+            layer.ChangingBuffer = Arrows.Active;
         }
     }
 

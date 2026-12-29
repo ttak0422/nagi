@@ -133,6 +133,7 @@ static unsafe partial class Program
             if (repaint)
             {
                 g.Views.Layout(g.VisibleLayers);
+                g.LayoutArrows();
                 var metrics = FrameRenderer.Metrics;
                 if (metrics != lastMetrics)
                 {

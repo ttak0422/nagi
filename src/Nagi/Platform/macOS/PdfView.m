@@ -1,4 +1,5 @@
 #import "PdfView.h"
+#import "Arrows.h"
 #import "Rendering/Canvas.h"
 #import <PDFKit/PDFKit.h>
 
@@ -14,12 +15,27 @@ typedef struct { int page, start, length; } PdfLine;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)size scrollerStyle:(NSScrollerStyle)style { return 0; }
 @end
 
+// Stop observing when the arrows are cleared. Stable page coordinates can
+// be reused for other annotations until the document is unloaded.
+@interface NagiPDFAnchorObserver : NSObject @end
+@implementation NagiPDFAnchorObserver
+- (void)arrowLayoutChanged:(NSNotification *)note {
+    refreshArrows();
+    // A scale notification can precede PDFKit's final scroll bounds.
+    if ([note.name isEqual:PDFViewScaleChangedNotification])
+        dispatch_async(dispatch_get_main_queue(), ^{ refreshArrows(); });
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+@end
+
 @interface NagiPDFView : PDFView
 @property int buffer;
 @property PdfClick click;
 @property NSRect cells;
 @property NSProgress *load;
 @property NSData *lines;
+@property NSCache<NSString *, NSValue *> *arrowBounds;
+@property NagiPDFAnchorObserver *arrowObserver;
 @end
 
 static NSMutableDictionary<NSNumber *, NagiPDFView *> *views;
@@ -45,12 +61,14 @@ static BOOL hideCursor, hideScrollbars;
 - (void)layoutPage {
     if (NSIsEmptyRect(self.cells)) {
         [self removeFromSuperview];
+        refreshArrows();
         return;
     }
     NSRect cells = self.cells;
     self.frame = NSMakeRect(NSMinX(grid) + NSMinX(cells)*CellW, NSMaxY(grid) - NSMaxY(cells)*CellH,
                             cells.size.width*CellW, cells.size.height*CellH);
     if (!self.superview) [host addSubview:self];
+    refreshArrows();
 }
 
 // Keep text input, motions, registers and selection in Neovim. Let the
@@ -180,6 +198,61 @@ void layoutPdfViews(NSView *editor, NSRect surface) {
     for (NagiPDFView *view in views.objectEnumerator) [view layoutPage];
 }
 
+void stopObservingPdfAnchors(void) {
+    for (NagiPDFView *view in views.objectEnumerator) view.arrowObserver = nil;
+}
+
+static NSRect textBounds(PDFPage *page, NSRange range) {
+    PDFSelection *text = [page selectionForRange:range];
+    NSRect r = [text boundsForPage:page];
+    if (!CGRectIsNull(r) || !text.string.length) return r;
+    // A displayed PDFKit page can return the correct string but a null rect.
+    // Resolve that same range on an isolated copy of the already-loaded page.
+    NSData *data = page.dataRepresentation;
+    if (!data) return NSZeroRect;
+    PDFDocument *document = [[PDFDocument alloc] initWithData:data];
+    PDFPage *copy = [document pageAtIndex:0];
+    PDFSelection *selection = [copy selectionForRange:range];
+    return [selection.string isEqual:text.string] ? [selection boundsForPage:copy] : NSZeroRect;
+}
+
+BOOL pdfAnchor(int token, int row, int start, int end, NSRect *rect) {
+    NagiPDFView *view = views[@(token)];
+    if (!view.superview || row < 0 || row >= view.lines.length / sizeof(PdfLine)) return NO;
+    PdfLine line = ((const PdfLine *)view.lines.bytes)[row];
+    if (start < 0 || end <= start || end > line.length) return NO;
+    PDFPage *page = [view.document pageAtIndex:line.page];
+    NSClipView *clip = view.documentView.enclosingScrollView.contentView;
+    if (!page || !clip) return NO;
+    if (!view.arrowObserver) {
+        view.arrowObserver = [NagiPDFAnchorObserver new];
+        clip.postsBoundsChangedNotifications = YES;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserver:view.arrowObserver selector:@selector(arrowLayoutChanged:)
+                      name:NSViewBoundsDidChangeNotification object:clip];
+        [center addObserver:view.arrowObserver selector:@selector(arrowLayoutChanged:)
+                      name:PDFViewScaleChangedNotification object:view];
+    }
+    // Cache page coordinates only. Reproject and clip after every scroll or zoom.
+    if (!view.arrowBounds) {
+        view.arrowBounds = [NSCache new];
+        view.arrowBounds.countLimit = 128;
+    }
+    NSString *key = [NSString stringWithFormat:@"%d/%d/%d", row, start, end];
+    NSValue *bounds = [view.arrowBounds objectForKey:key];
+    if (!bounds) {
+        NSRect r = textBounds(page, NSMakeRange(line.start + start, end - start));
+        bounds = [NSValue valueWithRect:r];
+        [view.arrowBounds setObject:bounds forKey:key];
+    }
+    if (NSIsEmptyRect(bounds.rectValue)) return NO;
+    NSRect box = [view convertRect:bounds.rectValue fromPage:page];
+    NSRect visible = NSIntersectionRect(view.visibleRect, [clip convertRect:clip.bounds toView:view]);
+    if (!NSPointInRect(NSMakePoint(NSMidX(box), NSMidY(box)), visible)) return NO;
+    *rect = [view convertRect:NSIntersectionRect(visible, box) toView:host];
+    return YES;
+}
+
 void setPdfCursor(int visible) {
     dispatch_async(dispatch_get_main_queue(), ^{
         hideCursor = !visible;
@@ -258,6 +331,7 @@ void openPdf(int buffer, const char *path, PdfReady ready, PdfClick click) {
                     target.document = doc;
                     [target updateScrollbars];
                     [target moveToRow:0 column:0 first:-1 start:0 last:0 end:0 matchEnd:0];
+                    refreshArrows();
                 }
                 dispatch_async(queue, ^{
                     if (!load.cancelled) ready(buffer, text.UTF8String, error.UTF8String);
@@ -287,5 +361,6 @@ void closePdf(int buffer) {
         [view.load cancel];
         [view removeFromSuperview];
         [views removeObjectForKey:@(buffer)];
+        refreshArrows();
     });
 }

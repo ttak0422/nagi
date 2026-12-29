@@ -8,11 +8,12 @@ readonly record struct Cell(string? Text, int Style);
 enum FloatRole { None, Border, Shadow, ShadowThrough }
 readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline,
     bool Strikethrough = false, int Decoration = 0, int Selection = -1, FloatRole Float = FloatRole.None, int Blend = 0,
-    int MarkColor = -1);
+    int MarkColor = -1, List<int>? Anchors = null);
 
 sealed partial class Grid(Action<Grid, bool> present)
 {
     public readonly SplitViews Views = new();
+    public readonly ArrowLayout Arrows = new();
     public readonly KittyGraphics Graphics = new();
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -25,6 +26,7 @@ sealed partial class Grid(Action<Grid, bool> present)
     public BackgroundSettings Wallpaper { get; internal set; } = BackgroundSettings.Default;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
+    public void LayoutArrows() => Arrows.Layout(VisibleLayers, styles, Background);
 
     public (int selection, int mark) HeadingOverlay(int id, int level) =>
         styles.TryGetValue(id, out var s) && s.Decoration == level ? (s.Selection, s.MarkColor) : (-1, -1);
@@ -354,6 +356,8 @@ sealed partial class Grid(Action<Grid, bool> present)
                         n -= 3;
                         break;
                     case "flush":
+                        if (Arrows.Active)
+                            foreach (var layer in layers) layer.ChangingBuffer = false;
                         updating = false;
                         Flush();
                         tableGrid = 0;
@@ -388,6 +392,11 @@ sealed partial class Grid(Action<Grid, bool> present)
                     default: r.Skip(); continue;
                 }
                 var name = r.ReadString().AsSpan();
+                if (name.StartsWith("NagiAnchor") && int.TryParse(name[10..], out int anchor) && anchor > 0)
+                {
+                    if (style.Anchors == null) style = style with { Anchors = [] };
+                    style.Anchors.Add(anchor);
+                }
                 if (name.StartsWith("NagiMark") &&
                     (name.Length == 8 || (int.TryParse(name[8..], out int group) && group > 0)))
                     mark = true;
