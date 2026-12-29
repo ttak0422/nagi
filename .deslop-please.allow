@@ -1,0 +1,2 @@
+# Known deslop-please findings. Remove entries as they are resolved.
+wide-directory tests/Nagi.IntegrationTests/
