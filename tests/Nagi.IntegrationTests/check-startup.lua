@@ -524,6 +524,72 @@ local function check_preview()
   end
 end
 
+local function check_table_columns(motions, key)
+  local api, fn = vim.api, vim.fn
+  local width = api.nvim_win_get_width(0)
+  local function preview(lines, wrap)
+    vim.cmd.NagiMarkdown()
+    vim.wo.wrap = wrap
+    api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    vim.cmd.NagiMarkdown()
+  end
+  local function cross(body, wrap)
+    local prose = ('x'):rep(wrap and 24 or width * 3)
+    local lines = { prose, '', '| ID | 内容 |', '| --- | --- |' }
+    vim.list_extend(lines, body)
+    vim.list_extend(lines, { '', prose })
+    preview(lines, wrap)
+    local steps = api.nvim_win_text_height(0, { start_row = 0, end_row = #lines - 1 }).all - 1
+    for lhs, direction in pairs(motions) do
+      local down = direction == 'down'
+      for _, col in ipairs({ 0, 10, 14 }) do
+        fn.winrestview({ lnum = down and 1 or #lines, col = col, curswant = col, leftcol = 0, topline = 1 })
+        vim.cmd.redraw()
+        for _ = 1, steps do key(lhs) end
+        local pos = fn.winsaveview()
+        assert(pos.lnum == (down and #lines or 1) and pos.col == col and pos.curswant == col and pos.leftcol == 0,
+          ('%s across a table shifted prose at column %d (wrap=%s): %s'):format(lhs, col, wrap, vim.inspect(pos)))
+      end
+    end
+  end
+
+  -- The source byte after a hidden URL can be far outside the window.
+  local link = '| [link](https://example.com/' .. ('a'):rep(width * 2) .. ') | more |'
+  local mixed = { '| X | a<br>b |', link, '| Y | ' .. ('日'):rep(width) .. ' |' }
+  cross(mixed, false)
+  cross(mixed, true)
+  cross({ '| A | B |', '| x | hi |' }, true)
+
+  -- Move between the last screen line above the table and the first one below.
+  local text = ('a'):rep(width + 12)
+  preview({ '# ' .. text, '| ID | Note |', '| --- | --- |', '| X | ' .. text .. ' |', '- ' .. text }, true)
+  local columns = width - fn.getwininfo(api.nvim_get_current_win())[1].textoff
+  fn.winrestview({ lnum = 1, col = 6, curswant = 6, topline = 1 })
+  vim.cmd.redraw()
+  key('gj')
+  assert(fn.line('.') == 1 and fn.col('.') == columns + 7, 'Skipped a screen line before a table')
+  for _ = 1, 5 do key('gj') end
+  assert(fn.line('.') == 5 and fn.col('.') == 7, 'Skipped a screen line after a table')
+  for _ = 1, 5 do key('gk') end
+  assert(fn.line('.') == 1 and fn.col('.') == columns + 7, 'Lost the last screen line above a table')
+
+  fn.winrestview({ lnum = 5, col = 8, curswant = 8 })
+  key('gk')
+  key('l')
+  local moved = fn.wincol()
+  key('gj')
+  assert(fn.line('.') == 5 and fn.wincol() == moved, 'Ignored a horizontal move on the last continuation')
+
+  -- With no separating blank line, even a small horizontal scroll can
+  -- persist after the cursor has returned to the expected byte.
+  vim.wo.wrap = false
+  fn.winrestview({ lnum = 1, col = 6, curswant = 6, leftcol = 0, topline = 1 })
+  for _ = 1, 5 do key('j') end
+  assert(fn.line('.') == 5 and fn.col('.') == 7 and fn.winsaveview().leftcol == 0,
+    'The table left the beginning of the next line offscreen')
+  vim.wo.wrap = true
+end
+
 -- Only the user's expression mappings opt into preview navigation.
 local function check_scroll()
   local api, fn = vim.api, vim.fn
@@ -652,7 +718,9 @@ local function check_scroll()
   place(32, 21)
   assert(not nagi.markdown.scroll_key('down'), 'Intercepted another plugin’s virtual line')
 
+  check_table_columns(motions, key)
   vim.cmd.NagiMarkdown()
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
   for lhs, callback in pairs(callbacks) do
     assert(fn.maparg(lhs, 'n', false, true).callback == callback, 'Preview changed user mapping for ' .. lhs)
     vim.keymap.del('n', lhs, { buffer = 0 })

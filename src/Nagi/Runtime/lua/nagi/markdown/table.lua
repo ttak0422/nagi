@@ -261,6 +261,7 @@ return function(view, node, hidden, images, styles)
     if total == before then break end
   end
   for _, data in ipairs(rows) do
+    view.table_rows[data.row] = #data.cells == 0 and 'rule' or 'cells'
     if #data.cells == 0 then
       -- Inline padding would push the cursor past the entire rule.
       view:decorate(data.row, 0, {

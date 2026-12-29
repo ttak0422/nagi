@@ -49,10 +49,10 @@ end
 
 -- Place the continuation before Neovim scrolls the source row into view.
 -- By CursorMoved, a partially visible row may already have jumped to the top.
-function nagi._table_move(line, col, goal)
+function nagi._table_move(line, col, goal, want)
   local view = current_view(api.nvim_get_current_win())
-  -- Hand native j/k its virtual column again on the first ordinary row.
-  local want = view and not view.wraps[line - 1] and vim.fn.virtcol({ line, col + 1 }) - 1 or goal
+  -- A projected glyph may follow a long concealed URL. Never promote its
+  -- source column to the desired column for subsequent native motions.
   vim.fn.winrestview({ lnum = line, col = col, curswant = want })
   if view and view:move_cursor(goal) then Media.display(view, view.editing) end
 end
