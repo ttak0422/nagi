@@ -9,6 +9,7 @@ sealed class CrtCheck : IGuiCheck
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("MacView")] static extern nint capturePresentation(int enabled);
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
+    [DllImport("TextureProbe")] static extern int checkLivePadding(int padded);
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern int fencePixel(nint texture, int x, int y, int lower);
     [DllImport("TextureProbe")] static extern int edgePixel(nint texture, int x, int y, int dx, int dy);
@@ -20,7 +21,7 @@ sealed class CrtCheck : IGuiCheck
     int size;
     enum Step { Start, Green, Afterglow, Settled, Black, Mixed, FullColor, RedAfterglow, LightTheme,
         Corners, Click, Bloom, Amber, Vignette, Shift,
-        Plain, Disabled, Restored, Trail, ClearTrail, Resize, Marker, Hit, Done }
+        Plain, Disabled, Restored, Trail, ClearTrail, Resize, Marker, Hit, Padded, ResetPadding, Done }
     Step step;
     nint image;
     ulong original;
@@ -179,10 +180,12 @@ sealed class CrtCheck : IGuiCheck
                 break;
             case Step.Disabled when !grid.Crt.Enabled:
                 if (headingRowHash(image, 15) != original) throw new IOException("CRT did not restore original pixels");
+                if (checkLivePadding(1) == 0) throw new IOException("Disabling CRT did not restore window padding");
                 step = Step.Restored;
                 Lua("nagi.g.crt_color = nil; nagi.g.crt_background = nil; vim.cmd.NagiToggleCrt()");
                 break;
             case Step.Restored when grid.Crt.Enabled:
+                if (checkLivePadding(0) == 0) throw new IOException("Re-enabling CRT kept the normal window padding");
                 if (cellPixel(image, 44, 15) != 0x0ccc68 || cellPixel(image, 20, 15) != 0x08150e)
                     throw new IOException("CRT did not restore startup colors");
                 step = Step.Trail;
@@ -227,6 +230,19 @@ sealed class CrtCheck : IGuiCheck
                     throw new IOException($"CRT click at {Sizes[size]} landed at ({grid.X},{grid.Y})");
                 if (++size < Sizes.Length) { Resize(); break; }
                 capturePresentation(0);
+                step = Step.Padded;
+                Lua("""
+                    nagi.g.crt_padding = { top=3, bottom=7, right=9 }
+                    nagi.g.crt_padding = { left=5 }
+                    """);
+                break;
+            case Step.Padded when grid.Crt.Padding.Left == 5:
+                if (checkLivePadding(1) == 0) throw new IOException("Live CRT padding did not reach the window");
+                step = Step.ResetPadding;
+                Lua("nagi.g.crt_padding = nil");
+                break;
+            case Step.ResetPadding when grid.Crt.Padding == default:
+                if (checkLivePadding(0) == 0) throw new IOException("Reset did not restore the startup CRT padding");
                 step = Step.Done;
                 rpc.Send("nvim_command", "qa!");
                 break;

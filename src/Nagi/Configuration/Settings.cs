@@ -107,6 +107,14 @@ readonly record struct WindowPadding
     [TomlPropertyName("bottom")] public int Bottom { get; init; }
     [TomlPropertyName("right")] public int Right { get; init; }
     [TomlPropertyName("left")] public int Left { get; init; }
+
+    internal void Validate(string name)
+    {
+        if (Top < 0 || Bottom < 0 || Right < 0 || Left < 0)
+            throw new FormatException($"{name} values must be non-negative pixel counts");
+    }
+
+    internal string ToLua() => FormattableString.Invariant($"{{top={Top},bottom={Bottom},right={Right},left={Left}}}");
 }
 
 readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, MarkdownSettings Markdown,
@@ -128,7 +136,6 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
     // These are the startup values restored by assigning nil in nagi.g.
     internal string OptionsLua()
     {
-        var p = WindowPadding;
         var h = HeadingScale;
         return FormattableString.Invariant($$"""
             {scroll_easing={{Scroll.Easing.ToLua()}}, scroll_duration={{Scroll.Duration?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "'auto'"}},
@@ -141,7 +148,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
              crt_bloom={{Crt.Bloom}}, crt_burn_in={{Crt.BurnIn}}, crt_curvature={{Crt.Curvature}},
              crt_scanlines={{Crt.Scanlines}}, crt_noise={{Crt.Noise}}, crt_flickering={{Crt.Flickering}}, crt_jitter={{Crt.Jitter}},
              crt_vignette={{Crt.Vignette}}, crt_rgb_shift={{Crt.RgbShift}}, crt_chroma={{Crt.Chroma}},
-             window_padding={top={{p.Top}},bottom={{p.Bottom}},right={{p.Right}},left={{p.Left}}},
+             crt_padding={{Crt.Padding.ToLua()}}, window_padding={{WindowPadding.ToLua()}},
              markdown_heading_scale={h1={{h.H1}},h2={{h.H2}},h3={{h.H3}},h4={{h.H4}},h5={{h.H5}},h6={{h.H6}}},
              markdown_auto={{(Markdown.Auto ? "true" : "false")}}, web_persistent={{(PersistentWeb ? "true" : "false")}},
              pdf_cursor={{(PdfCursor ? "true" : "false")}}, pdf_scrollbars={{(PdfScrollbars ? "true" : "false")}}}
@@ -172,8 +179,7 @@ readonly record struct Settings(WindowFrame Frame, WindowPadding WindowPadding, 
                 _ => throw new FormatException("frame must be \"full\" or \"none\"")
             };
             var padding = config?.WindowPadding ?? default;
-            if (padding is { Top: < 0 } or { Bottom: < 0 } or { Right: < 0 } or { Left: < 0 })
-                throw new FormatException("window_padding values must be non-negative pixel counts");
+            padding.Validate("window_padding");
             var markdown = config?.Markdown ?? default;
             markdown.HeadingScale?.Validate();
             config?.Effects.Crt?.Validate();

@@ -73,7 +73,15 @@ public class WindowTests
                 """");
             if (mode == "background") BackgroundCheck.WriteFixture(config);
             else File.WriteAllText(Path.Combine(config.FullName, "config.toml"),
-                mode == "crt" ? "[effects.crt]\nenabled = true" : "frame = 'full'");
+                mode == "crt" ? """
+                    [window_padding]
+                    top = 3
+                    bottom = 7
+                    right = 9
+                    left = 5
+                    [effects.crt]
+                    enabled = true
+                    """ : "frame = 'full'");
             var pdfFile = Path.Combine(temp.FullName, "資料 test.pdf");
             if (mode == "media")
                 File.WriteAllBytes(pdfFile + ".PNG", Convert.FromBase64String(

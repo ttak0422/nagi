@@ -12,6 +12,7 @@ sealed record CrtSettings
     public static CrtSettings Default { get; } = new();
 
     [TomlPropertyName("enabled")] public bool Enabled { get; init; }
+    [TomlPropertyName("padding")] public WindowPadding Padding { get; init; }
     [TomlPropertyName("bloom")] public double Bloom { get; init; } = 0.48;
     [TomlPropertyName("burn_in")] public double BurnIn { get; init; } = 0.6;
     [TomlPropertyName("curvature")] public double Curvature { get; init; } = 0.2;
@@ -39,6 +40,8 @@ sealed record CrtSettings
         init => Background = ParseColor("background", value);
     }
 
+    internal WindowPadding ResolvePadding(WindowPadding normal) => Enabled ? Padding : normal;
+
     static int ParseColor(string name, string value)
     {
         if (value is not { Length: 7 } || value[0] != '#' || value.AsSpan(1).ContainsAnyExcept("0123456789abcdefABCDEF"))
@@ -54,6 +57,7 @@ sealed record CrtSettings
                 throw new FormatException($"effects.crt.{name} must be between 0 and 1");
         }
 
+        Padding.Validate("effects.crt.padding");
         Check("bloom", Bloom);
         Check("burn_in", BurnIn);
         Check("curvature", Curvature);

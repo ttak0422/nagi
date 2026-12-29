@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using MessagePack;
+using Nagi.Configuration;
 
 namespace Nagi.Neovim;
 
 // Runs on the RPC reader. Each call receives one complete frame, so unknown
 // methods and unused arguments can be ignored without consuming the next event.
-sealed partial class UiEvents(Grid grid, bool remoteImages)
+sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding windowPadding = default)
 {
     // null denotes an unsupported request, false a rejected action.
     public bool? Request(ref MessagePackReader r)

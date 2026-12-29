@@ -1,6 +1,8 @@
 -- Keep the proxy empty so every assignment goes through __newindex.
+local padding = { 'top', 'bottom', 'right', 'left' }
 local fields = {
-  window_padding = { 'top', 'bottom', 'right', 'left' },
+  window_padding = padding,
+  crt_padding = padding,
   markdown_heading_scale = { 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' },
 }
 

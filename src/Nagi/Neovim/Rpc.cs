@@ -15,7 +15,7 @@ sealed class Rpc : IDisposable
     public Rpc(string[] args, Grid grid, Settings settings)
     {
         this.grid = grid;
-        events = new(grid, settings.RemoteImages);
+        events = new(grid, settings.RemoteImages, settings.WindowPadding);
         grid.SetScroll(settings.Scroll);
         grid.SetCursorSettings(settings.Cursor);
         grid.SetCrt(settings.Crt);
