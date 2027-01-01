@@ -190,3 +190,30 @@ test('an existing tab moved into the window disconnects control', async () => {
   assert.ok(port.closed);
   assert.equal(calls.at(-1).method, 'detach');
 });
+
+test('Show Window ends control and raises only the original window, dropping queued input', async () => {
+  const {start, send, chrome, calls, port, win} = fixture();
+  await start(park, confirm);
+  const update = chrome.windows.update.bind(chrome.windows);
+  const updates = [];
+  chrome.windows.update = async (id, changes) => {
+    updates.push([id, structuredClone(changes), calls.at(-1).method]);
+    return update(id, changes);
+  };
+  await send(press, text, {type: 'showWindow', windowId: 999}, press);
+  assert.ok(port.closed);
+  assert.deepEqual(updates, [[win.id, {...original, focused: true}, 'detach']]);
+  assert.equal(calls.filter(c => c.method.startsWith('Input.')).length, 0);
+});
+
+test('Show Window cannot focus an unconfirmed window or a replacement tab', async () => {
+  const {start, send, win, calls} = fixture();
+  await start(park);
+  await send({type: 'showWindow'});
+  assert.equal(win.focused, undefined);
+  await send(confirm);
+  win.tabs = [{...win.tabs[0], id: 33}];
+  await send({type: 'showWindow'});
+  assert.equal(calls.at(-1).method, 'detach');
+  assert.equal(win.focused, undefined);
+});

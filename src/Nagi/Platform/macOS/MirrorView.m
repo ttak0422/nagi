@@ -118,6 +118,8 @@ static NSString *const viewing = @"View only. Type in the original window.";
     [_port close];
     _port = nil;
     _control.title = @"Control";
+    _show.title = @"Show App";
+    _show.enabled = YES;
     _status.stringValue = message;
     self.needsLayout = YES;
 }
@@ -126,6 +128,7 @@ static NSString *const viewing = @"View only. Type in the original window.";
     _port = port;
     self.interactive = YES;
     _control.title = @"Disconnect";
+    _show.title = @"Show Window";
     _status.stringValue = @"Click the page to type. Esc returns to Nagi.";
     self.needsLayout = YES;
 }
@@ -155,6 +158,25 @@ static NSString *const viewing = @"View only. Type in the original window.";
 }
 
 - (void)showApp:(id)sender {
+    if (!_show.enabled) return;
+    if (self.interactive) {
+        // Only the paired extension knows the browser's exact window ID.
+        [self leavePage];
+        self.interactive = NO;
+        _show.enabled = NO;
+        _status.stringValue = @"Switching to the shared window…";
+        if (_source && !_source.terminated) [NSApp yieldActivationToApplication:_source];
+        __weak NagiMirror *weak = self;
+        __weak NagiMirrorPort *pending = _port;
+        [_port send:@{@"type":@"showWindow"}];
+        // The extension closes its port on receipt. Older extensions ignore the request.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            NagiMirror *view = weak;
+            if (view && pending && view->_port == pending)
+                [view endInput:@"Switch manually and reload the Nagi Mirror extension."];
+        });
+        return;
+    }
     if (_port) [self endInput:viewing];
     if (!_source || _source.terminated) return;
     [NSApp yieldActivationToApplication:_source];

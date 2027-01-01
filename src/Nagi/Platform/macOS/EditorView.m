@@ -133,6 +133,11 @@ void setWindowPadding(int top, int bottom, int right, int left) {
 - (void)windowDidResize:(NSNotification *)note {
     resizeGrid();
 }
+- (void)windowDidResignKey:(NSNotification *)note {
+    // Returning from the source browser should require a fresh click to type there.
+    NSResponder *focused = self.window.firstResponder;
+    if ([focused isKindOfClass:NagiBrowserSurface.class]) [(NagiBrowserSurface *)focused leavePage];
+}
 // AppKit ignores toggles during the animation. Two pending presses cancel out.
 - (void)requestFullScreenToggle {
     if (changingFullScreen) pendingToggle = !pendingToggle;

@@ -16,7 +16,12 @@ async function badge(text, title) {
   await chrome.action.setTitle({title});
 }
 
-async function disconnect(s, failure) {
+function selectedTab(s, w) {
+  const [tab] = w.tabs;
+  return w.tabs.length === 1 && tab.id === s.target.tabId && tab.active && !tab.discarded;
+}
+
+async function disconnect(s, failure, showWindow = false) {
   if (!s || s !== session || s.closed) return;
   s.closed = true;
   s.port.disconnect();
@@ -30,10 +35,15 @@ async function disconnect(s, failure) {
   }
   if (s.parked) {
     try {
-      const current = await chrome.windows.get(s.windowId);
-      if (current.state === 'normal' && matches(current, s.parked))
-        await chrome.windows.update(s.windowId, s.original);
-    } catch {} // Never move a replacement window.
+      const current = await chrome.windows.get(s.windowId, {populate: showWindow});
+      if (current.state === 'normal' && matches(current, s.parked)) {
+        const changes = {...s.original};
+        if (showWindow && selectedTab(s, current)) changes.focused = true;
+        await chrome.windows.update(s.windowId, changes);
+      }
+    } catch {
+      if (showWindow) failure = 'Could not restore the shared window';
+    }
   }
   session = undefined;
   await badge(failure ? '!' : '', failure || 'Connect this tab to Nagi');
@@ -41,11 +51,9 @@ async function disconnect(s, failure) {
 
 async function checkTab(s) {
   const w = await chrome.windows.get(s.windowId, {populate: true});
-  const [tab] = w.tabs;
-  if (s.closed || w.state !== 'normal' || !matches(w, s.parked || s.original) ||
-      w.tabs.length !== 1 || tab.id !== s.target.tabId || !tab.active || tab.discarded)
+  if (s.closed || w.state !== 'normal' || !matches(w, s.parked || s.original) || !selectedTab(s, w))
     throw new Error('The selected window or tab changed');
-  return tab;
+  return w.tabs[0];
 }
 
 async function move(s, requested) {
@@ -146,6 +154,11 @@ async function connect(tab) {
   });
   let queue = Promise.resolve(), pending = 0;
   port.onMessage.addListener(message => {
+    // Switching to the source takes priority over any queued mirror input.
+    if (message.type === 'showWindow') {
+      if (s.phase === 'ready') return disconnect(s, undefined, true);
+      return;
+    }
     if (++pending > 128) return disconnect(s, 'Input queue full');
     const page = s.page;
     queue = queue.then(() => receive(s, message, page))
@@ -154,7 +167,7 @@ async function connect(tab) {
   try {
     const w = await chrome.windows.get(tab.windowId, {populate: true});
     if (s.closed) return;
-    if (w.state !== 'normal' || w.type !== 'normal' || w.tabs.length !== 1 || w.tabs[0].id !== tab.id)
+    if (w.state !== 'normal' || w.type !== 'normal' || !selectedTab(s, w))
       return disconnect(s, 'Use a normal window with a single tab');
     s.original = bounds(w);
     s.phase = 'waiting';

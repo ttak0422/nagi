@@ -7,6 +7,7 @@
 @protocol MirrorTarget <NSTextInputClient>
 - (void)startWindow:(SCContentFilter *)filter;
 - (void)enableInput:(id)port;
+- (void)showApp:(id)sender;
 @end
 
 @interface MirrorProbePort : NSObject
@@ -87,9 +88,26 @@ static BOOL checkInput(NSView<MirrorTarget> *view, NSRect viewport) {
     key(view, @"\r", 36);
     if (![port.messages.lastObject[@"key"] isEqual:@"Enter"]) return NO;
     [port.messages removeAllObjects];
+    // Simulate switching apps without bringing the hidden test window forward.
+    NSNotification *resigned = [NSNotification notificationWithName:NSWindowDidResignKeyNotification object:view.window];
+    [view.window.delegate windowDidResignKey:resigned];
+    key(view, @"a", 0);
+    if (view.window.firstResponder != view.window.contentView || port.messages.count || port.closed) return NO;
+    click(view, center);
+    key(view, @"a", 0);
+    if (view.window.firstResponder != view || ![port.messages.lastObject[@"text"] isEqual:@"a"]) return NO;
+    [port.messages removeAllObjects];
     key(view, @"\033", 53);
     key(view, @"a", 0);
-    return view.window.firstResponder == view.window.contentView && !port.messages.count;
+    if (view.window.firstResponder != view.window.contentView || port.messages.count) return NO;
+
+    click(view, center);
+    [port.messages removeAllObjects];
+    [view showApp:nil];
+    key(view, @"a", 0);
+    [view scrollWheel:wheel];
+    return view.window.firstResponder == view.window.contentView && !port.closed &&
+        port.messages.count == 1 && [port.messages[0][@"type"] isEqual:@"showWindow"];
 }
 
 static void verifyFrame(NSWindow *window) {

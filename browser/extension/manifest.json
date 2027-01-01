@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nagi Mirror",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Control one selected Chrome or Edge tab from a Nagi window mirror.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu2FeEHYLQNDXayEFU8QnIbOQb2r1fe9aKl6lSLGrb+62xBEAAFhyL7ig2hF1vyKT7mNXtb2GezHMBEebMyI+IrT28rJXwn0MxedGKNBFKL0ULw5VXZsepSpZ4VU3zRJu4/an7rym09sKWxKvIeoxcBXAqRZKB/SogZgZ/R2Pj9LupPTqTXNSa6B9UQK+n7vLt+4wctLF5yLgf2H39g0KQXoOhshMFlNYlNpPerlNn8PxYYOeqDqx0SNtLoOJnY2QSp47xAJo+BnLQNH3Lk664aja6S0iJ/ck/kzCcIkRp04DAsEcYzrdGgmBLsmqFDLUFKO7ruVajjIvDaD1y/sC9QIDAQAB",
   "action": { "default_title": "Connect this tab to Nagi (click again to disconnect)" },
