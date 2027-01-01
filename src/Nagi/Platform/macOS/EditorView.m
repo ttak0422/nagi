@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import "PreviewZoom.h"
 #import "WebView.h"
+#import "MirrorView.h"
 #import "PdfView.h"
 #import "ImageView.h"
 #import "Rendering/Canvas.h"
@@ -71,6 +72,7 @@ static void layoutSurface(NSSize size) {
     surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
     [CATransaction commit];
     layoutWebViews(window.contentView, surface.frame);
+    layoutMirror(window.contentView, surface.frame);
     layoutPdfViews(window.contentView, surface.frame);
     layoutImageViews(window.contentView, surface.frame);
 }
@@ -359,6 +361,7 @@ void toggleFullScreen(void) {
 void runView(void) { @autoreleasepool { [NSApp run]; } }
 void stopView(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        shutdownMirror();
         [NSApp stop:nil];
         [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
             location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil

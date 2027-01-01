@@ -117,7 +117,7 @@ function split.open(kind, source, label)
     api.nvim_buf_set_name(buf, 'nagi-' .. kind .. '://' .. buf .. '/' .. label)
     local page = split.attach(buf, kind, source, false)
     api.nvim_buf_set_lines(buf, 0, -1, false, { label })
-    vim.bo[buf].bufhidden = 'hide'
+    vim.bo[buf].bufhidden = kind == 'mirror' and 'wipe' or 'hide'
     vim.bo[buf].buflisted = true
     vim.bo[buf].modifiable = false
     vim.bo[buf].filetype = 'nagi' .. kind

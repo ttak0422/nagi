@@ -18,6 +18,20 @@ function web.open(source)
   return split.open('web', url, label)
 end
 
+---Open or focus the window mirror. Select the source with the macOS picker.
+---@return integer bufnr
+function web.mirror(...)
+  assert(select('#', ...) == 0, 'choose a window in the macOS picker')
+  for _, win in ipairs(api.nvim_list_wins()) do
+    local buf = api.nvim_win_get_buf(win)
+    if split.get(buf, 'mirror') and api.nvim_win_get_config(win).relative == '' then
+      api.nvim_set_current_win(win)
+      return buf
+    end
+  end
+  return split.open('mirror', '', 'Window')
+end
+
 ---Reload a web buffer without changing the current window.
 ---@param buf? integer Buffer number returned by open(). Omit or pass 0 for the current buffer.
 function web.reload(buf)
@@ -29,5 +43,8 @@ end
 api.nvim_create_user_command('NagiWeb', function(opts)
   web.open(opts.fargs[1])
 end, { nargs = 1, complete = 'file', desc = 'Open a URL or file in a WebKit split' })
+
+api.nvim_create_user_command('NagiMirror', function() web.mirror() end,
+  { desc = 'Mirror a window selected with the macOS picker' })
 
 return web

@@ -17,13 +17,18 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         if (method == "nagi_set_option" && count == 2 && r.NextMessagePackType == MessagePackType.String)
             return SetOption(r.ReadString()!, ref r);
         if (count == 0 || r.NextMessagePackType != MessagePackType.Integer) return null;
-        if (count == 2 && method is "nagi_web_open" or "nagi_pdf_open" or "nagi_image_open")
+        if (count == 2 && method is "nagi_web_open" or "nagi_mirror_open" or "nagi_pdf_open" or "nagi_image_open")
         {
-            int view = r.ReadInt32();
-            if (r.NextMessagePackType != MessagePackType.String) return false;
+            double token = r.ReadDouble(); // Range-check signed and unsigned integers before narrowing.
+            if (token is <= 0 or > int.MaxValue || r.NextMessagePackType != MessagePackType.String) return false;
+            int view = (int)token;
             string source = r.ReadString()!;
-            return method == "nagi_web_open" ? grid.Views.TryOpenWeb(view, source)
-                : grid.Views.TryOpenMedia(view, source, pdf: method == "nagi_pdf_open");
+            return method switch
+            {
+                "nagi_web_open" => grid.Views.TryOpenWeb(view, source),
+                "nagi_mirror_open" => source.Length == 0 && grid.Views.TryOpenMirror(view),
+                _ => grid.Views.TryOpenMedia(view, source, pdf: method == "nagi_pdf_open")
+            };
         }
         if (method == "nagi_preview_zoom_at" && count == 3)
         {
