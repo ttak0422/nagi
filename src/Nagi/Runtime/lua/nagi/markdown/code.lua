@@ -1,5 +1,6 @@
 -- Keep editor highlights intact. Only paint visible source ranges.
 local api = vim.api
+local regions = require('nagi.markdown.regions')
 local ns = api.nvim_create_namespace('nagi.code')
 local views = {}
 local defaults = {
@@ -47,13 +48,9 @@ local function fence(buf, row, width, edge, title, editing)
   })
 end
 
-local function block(win, buf, row, ending, first, stop, width)
-  local line = api.nvim_buf_get_lines(buf, row, row+1, false)[1]
-  local info = vim.trim(line:match('^[~`]+(.*)'))
+local function block(win, buf, row, ending, first, stop, width, info)
   local spec = info:gsub('^diff%s+', '')
   local title = spec:match('^[^:%s]*:%s*(.+)$')
-  local language = info:match('^%S+')
-  if language == 'mermaid' or language == 'math' then return end
   local editing = editing_row(win)
   if row >= first then fence(buf, row, width, '▄', title, editing == row) end
   if ending < stop then
@@ -74,10 +71,9 @@ api.nvim_set_decoration_provider(ns, {
     local stop = math.min(api.nvim_buf_line_count(buf), last + (col > 0 and 1 or 0))
     local width = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
     for _, node in view.fences:iter_captures(view.tree:root(), buf, first, stop) do
-      local row, indent = node:start()
-      local close = node:named_child(node:named_child_count() - 1)
-      if indent == 0 and close and close:type() == 'fenced_code_block_delimiter' and close:start() > row then
-        block(win, buf, row, close:start(), first, stop, width)
+      local row, close, preview, info = regions.fence(node, buf)
+      if row and not preview then
+        block(win, buf, row, close, first, stop, width, info)
       end
     end
   end,

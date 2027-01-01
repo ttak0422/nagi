@@ -25,13 +25,14 @@ end
 
 -- Probe visible diagrams in one round trip. A single request normally uses
 -- the renderer's own cache lookup, unless it would wait behind another tab.
+local cacheable = { mermaid = true, math = true, inline = true }
 local function lookup(tab, first, free)
   local minimum = active and 1 or 2
   if free < minimum or #pending - first + 1 < minimum then return false end
   local requests, items = {}, {}
   for i = first, #pending do
     local item = pending[i]
-    if item.view and item.view.tab == tab and item.kind ~= 'image'
+    if item.view and item.view.tab == tab and cacheable[item.kind]
       and not item.removed and not item.width and not item.checked then
       requests[#requests + 1] = { item.id, item.source, item.dark, item.bg, item.kind }
       items[item.id] = item

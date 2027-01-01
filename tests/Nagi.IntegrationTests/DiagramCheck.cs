@@ -41,7 +41,8 @@ sealed class DiagramCheck(bool customTheme)
     enum Step
     {
         Start, Preview, Larger, Smaller, Reset, Zoom, Unmapped, MapClick, TextClick, SingleClick, Recolor, DoubleClick,
-        PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore
+        PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore,
+        ChatStreaming, ChatPreview, ChatDisabled
     }
     Step step;
     ulong original;
@@ -316,6 +317,42 @@ sealed class DiagramCheck(bool customTheme)
                 rpc.Send("nvim_command", "NagiMarkdown");
                 break;
             case Step.Restore when grid[1][0].Text == "~" && grid.Colors(grid[2][0].Style, false).bg != 0xf6f8fa:
+                step = Step.ChatStreaming;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.cmd('bwipeout!')
+                    vim.bo.buftype = 'nofile'
+                    vim.bo.filetype = 'agentchat'
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'# Agent','```html',
+                      '<div style="background-color:#ff3281;height:64px">Web</div>'})
+                    vim.api.nvim_win_set_cursor(0,{1,0})
+                    vim.cmd.NagiInline()
+                    """);
+                break;
+            case Step.ChatStreaming when grid[1][0].Text == "`" && grid[2][0].Text == "<":
+                step = Step.ChatPreview;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.api.nvim_buf_set_lines(0,-1,-1,false,{'```','```markdown','# Result','```','Input'})
+                    -- The host can conceal both delimiter lines with its own highlighter.
+                    vim.treesitter.start(0, 'markdown')
+                    vim.bo.modifiable = false
+                    """);
+                break;
+            case Step.ChatPreview when preview:
+                if (cellPixel(currentTexture(), 12, 2) != 0xff3281)
+                    throw new IOException("Chat HTML did not render its background color");
+                // HTML height in cells varies with the font and window width.
+                int title = Enumerable.Range(4, 10).FirstOrDefault(row => grid.Colors(grid[row][2].Style, false).flags >> 8 == 1);
+                if (grid[0][0].Text != "#" || title == 0 || grid[title][2].Text != "R" ||
+                    grid.Colors(grid[title + 1][2].Style, false).flags >> 8 != 9 || headingWidth(currentTexture(), title) == 0)
+                    throw new IOException("Fenced chat heading did not render independently of the speaker label");
+                step = Step.ChatDisabled;
+                rpc.Send("nvim_command", "NagiInline");
+                break;
+            case Step.ChatDisabled when grid[1][0].Text == "`" && grid[2][0].Text == "<" && grid[5][0].Text == "#" && grid[7][0].Text == "I":
+                if (cellPixel(currentTexture(), 12, 2) == 0xff3281)
+                    throw new IOException("Chat HTML pixels remained after disabling inline preview");
                 return true;
         }
         return false;
