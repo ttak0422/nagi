@@ -1,4 +1,6 @@
 #import "MirrorView.h"
+#import "BrowserSurface.h"
+#import "MirrorControl.h"
 #import "Rendering/Canvas.h"
 #import <AVFoundation/AVFoundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -10,9 +12,7 @@
 @end
 #endif
 
-@interface NagiMirror : NSView <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
-@property int token;
-@property MirrorActivate activate;
+@interface NagiMirror : NagiBrowserSurface <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
 @property NSRect cells;
 @end
 
@@ -23,7 +23,9 @@ static NSRect grid;
 static NSString *const viewing = @"View only. Type in the original window.";
 
 @implementation NagiMirror {
-    NSButton *_choose, *_stop, *_show;
+    NSButton *_choose, *_stop, *_show, *_control;
+    CGWindowID _windowID;
+    NagiMirrorPort *_port;
     NSTextField *_status;
     SCContentSharingPicker *_picker;
     SCStream *_stream;
@@ -48,8 +50,10 @@ static NSString *const viewing = @"View only. Type in the original window.";
     _choose = [NSButton buttonWithTitle:@"Choose Window…" target:self action:@selector(choose:)];
     _stop = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(stop:)];
     _show = [NSButton buttonWithTitle:@"Show App" target:self action:@selector(showApp:)];
-    _stop.hidden = _show.hidden = YES;
-    for (NSView *view in @[_choose, _stop, _show, _status]) [self addSubview:view];
+    _control = [NSButton buttonWithTitle:@"Control" target:self action:@selector(toggleControl:)];
+    _control.toolTip = @"Connect the Nagi Mirror extension in this single-tab browser window.";
+    _stop.hidden = _show.hidden = _control.hidden = YES;
+    for (NSView *view in @[_choose, _stop, _control, _show, _status]) [self addSubview:view];
     return self;
 }
 
@@ -67,12 +71,13 @@ static NSString *const viewing = @"View only. Type in the original window.";
 - (void)layout {
     [super layout];
     CGFloat x = 6, y = NSHeight(self.bounds) - 18;
-    for (NSButton *button in @[_choose, _stop, _show]) {
+    for (NSButton *button in @[_choose, _stop, _control, _show]) {
         if (button.hidden) continue;
         [button sizeToFit];
         [button setFrameOrigin:NSMakePoint(x, y - NSHeight(button.frame)/2)];
         x += NSWidth(button.frame) + 4;
     }
+    _status.toolTip = _status.stringValue;
     _status.frame = NSMakeRect(x, y - 8, MAX(0, NSWidth(self.bounds) - x - 6), 16);
     if (!_video || CGRectIsEmpty(_content)) return;
     // Single-window streams can leave padding on the right or bottom when
@@ -89,14 +94,68 @@ static NSString *const viewing = @"View only. Type in the original window.";
     [CATransaction commit];
 }
 
+- (NSRect)inputBounds {
+    return (!_video || _video.hidden || CGRectIsEmpty(_content)) ? NSZeroRect : _viewport.frame;
+}
+
+- (void)forwardInput:(NSDictionary *)message {
+    if (self.interactive && !NSIsEmptyRect(self.inputBounds)) [_port send:message];
+}
+
 - (void)mouseDown:(NSEvent *)event {
+    if (self.interactive) {
+        [super mouseDown:event];
+        return;
+    }
     [self.window makeFirstResponder:host];
-    _activate(_token);
+    self.activate(self.token);
     if (event.clickCount == 2 && _source) [self showApp:nil];
 }
 
+- (void)endInput:(NSString *)message {
+    [self leavePage];
+    self.interactive = NO;
+    [_port close];
+    _port = nil;
+    _control.title = @"Control";
+    _status.stringValue = message;
+    self.needsLayout = YES;
+}
+
+- (void)enableInput:(NagiMirrorPort *)port {
+    _port = port;
+    self.interactive = YES;
+    _control.title = @"Disconnect";
+    _status.stringValue = @"Click the page to type. Esc returns to Nagi.";
+    self.needsLayout = YES;
+}
+
+- (void)toggleControl:(id)sender {
+    if (_port) { [self endInput:viewing]; return; }
+    if (!_source || _source.terminated || !_windowID || !_stream) return;
+    self.activate(self.token);
+    NagiMirrorControl *connection = [NagiMirrorControl new];
+    _port = connection;
+    _control.title = @"Cancel";
+    _status.stringValue = @"Click Nagi Mirror in the selected browser window.";
+    self.needsLayout = YES;
+    __weak NagiMirror *weak = self;
+    __weak NagiMirrorControl *pending = connection;
+    [connection connectWindow:_windowID browser:_source.processIdentifier behind:self.window ready:^{
+        NagiMirror *view = weak;
+        if (!view || !pending || view->_port != pending) return;
+        [NSApp activate];
+        [view.window makeKeyAndOrderFront:nil];
+        if (!NSApp.active) [view.window orderFrontRegardless];
+        [view enableInput:pending];
+    } ended:^(NSString *reason) {
+        NagiMirror *view = weak;
+        if (view && pending && view->_port == pending) [view endInput:reason];
+    }];
+}
+
 - (void)showApp:(id)sender {
-    // Authentication and all input stay with the real browser.
+    if (_port) [self endInput:viewing];
     if (!_source || _source.terminated) return;
     [NSApp yieldActivationToApplication:_source];
     if (![_source activateFromApplication:NSRunningApplication.currentApplication options:0])
@@ -105,7 +164,7 @@ static NSString *const viewing = @"View only. Type in the original window.";
 
 - (void)choose:(id)sender {
     if (_picker || _stream || !self.window) return;
-    _activate(_token);
+    self.activate(self.token);
     SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
     config.allowedPickerModes = SCContentSharingPickerModeSingleWindow;
     config.excludedWindowIDs = @[@(self.window.windowNumber)];
@@ -123,6 +182,7 @@ static NSString *const viewing = @"View only. Type in the original window.";
 }
 
 - (void)finish:(NSString *)message {
+    [self endInput:message];
     [_picker removeObserver:self];
     _picker.active = NO;
     _picker = nil;
@@ -135,9 +195,9 @@ static NSString *const viewing = @"View only. Type in the original window.";
     _video = nil;
     _content = CGRectZero;
     _source = nil;
-    _stop.hidden = _show.hidden = YES;
+    _windowID = 0;
+    _stop.hidden = _show.hidden = _control.hidden = YES;
     _choose.hidden = NO;
-    _status.stringValue = message;
     _show.toolTip = nil;
     self.needsLayout = YES;
 }
@@ -172,6 +232,7 @@ static NSString *const viewing = @"View only. Type in the original window.";
     }
     if (@available(macOS 15.2, *)) {
         SCWindow *window = filter.includedWindows.firstObject;
+        _windowID = window.windowID;
         pid_t pid = window.owningApplication.processID;
         if (pid > 0 && pid != NSRunningApplication.currentApplication.processIdentifier)
             _source = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
@@ -179,6 +240,8 @@ static NSString *const viewing = @"View only. Type in the original window.";
     _choose.hidden = YES;
     _stop.hidden = NO;
     _show.hidden = !_source;
+    _control.hidden = !_windowID || !([_source.bundleIdentifier isEqual:@"com.google.Chrome"] ||
+                                     [_source.bundleIdentifier isEqual:@"com.microsoft.edgemac"]);
     _show.toolTip = _source.localizedName;
     _status.stringValue = viewing;
     self.needsLayout = YES;
@@ -246,6 +309,7 @@ static NSString *const viewing = @"View only. Type in the original window.";
         return;
     }
     if (status.intValue == SCFrameStatusSuspended || status.intValue == SCFrameStatusBlank) {
+        if (_port) [self endInput:viewing];
         _video.hidden = YES;
         _status.stringValue = @"Paused. Restore the original window.";
         return;

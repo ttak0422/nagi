@@ -3,6 +3,7 @@
 #import "PreviewZoom.h"
 #import "WebView.h"
 #import "MirrorView.h"
+#import "BrowserSurface.h"
 #import "PdfView.h"
 #import "ImageView.h"
 #import "Rendering/Canvas.h"
@@ -109,6 +110,7 @@ void setWindowPadding(int top, int bottom, int right, int left) {
         [self makeFirstResponder:focused];
 }
 - (void)sendEvent:(NSEvent *)event {
+    releaseBrowserFocus(self, event);
     if (zoomedPreview() || !handleWebEvent(self, event)) [super sendEvent:event];
 }
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -235,6 +237,12 @@ void setWindowPadding(int top, int bottom, int right, int left) {
         NSEventModifierFlagOption | NSEventModifierFlagShift;
     if ((event.modifierFlags & mask) != NSEventModifierFlagCommand ||
         ![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return NO;
+    if ([self.window.firstResponder isKindOfClass:NagiBrowserSurface.class]) {
+        NagiBrowserSurface *page = (id)self.window.firstResponder;
+        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (text.length) [page insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
+        return YES;
+    }
     input("<D-v>", 0, 0);
     return YES;
 }
