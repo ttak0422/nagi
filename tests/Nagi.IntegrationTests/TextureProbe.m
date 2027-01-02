@@ -3,6 +3,8 @@
 #import <WebKit/WebKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CAShapeLayer.h>
+#import <QuartzCore/CATextLayer.h>
 #import "Rendering/Canvas.h"
 
 static int probeWidth, probeHeight;
@@ -93,6 +95,8 @@ int checkWindow(int borderless, NSFont *font) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         for (NSWindow *window in NSApp.windows) {
             if (![window.title isEqualToString:@"Nagi"]) continue;
+            BOOL hidden = [NSProcessInfo.processInfo.environment[@"NAGI_TEST_WINDOW"] isEqual:@"hidden"];
+            if (window.isVisible == hidden || NSApp.activationPolicy != NSApplicationActivationPolicyAccessory) return;
             NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
             NSMenuItem *quit = [menu itemWithTitle:@"Quit Nagi"];
             if (!quit || quit.target != NSApp || quit.action != @selector(terminate:) ||
@@ -315,6 +319,60 @@ uint64_t headingRowHash(id<MTLTexture> texture, int row) {
         for (int x=0; x<w; x++)
             hash = (hash ^ pixels[y][x]) * 1099511628211ULL;
     return hash;
+}
+
+// Arrow layers sit above the Metal texture. Sample the live caption itself
+// so a correctly positioned but blank CATextLayer cannot pass the check.
+static BOOL captionInk(CALayer *label, int rgb) {
+    size_t w = NSWidth(label.bounds)*Scale, h = NSHeight(label.bounds)*Scale;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL,w,h,8,w*4,space,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!ctx) return NO;
+    CGContextScaleCTM(ctx, Scale, Scale);
+    for (CALayer *line in label.sublayers) [line displayIfNeeded];
+    [label renderInContext:ctx];
+    const uint32_t *pixels = CGBitmapContextGetData(ctx);
+    int ink = 0;
+    for (size_t i = 0; i < w*h; i++)
+        if ((pixels[i] & 0xffffff) == rgb) ink++;
+    CGContextRelease(ctx);
+    return ink > 10;
+}
+
+int checkArrows(int lines, int labels, const char *text, int rgb, double *centerY) {
+    __block int ok = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            int strokes = 0, captions = 0;
+            BOOL found = !*text;
+            NSView *host = window.contentView;
+            [host layoutSubtreeIfNeeded];
+            for (CALayer *overlay in host.layer.sublayers) {
+                if (overlay.hidden || ![overlay.name isEqual:@"NagiArrows"]) continue;
+                for (CALayer *layer in overlay.sublayers) {
+                    if (layer.hidden) continue;
+                    if ([layer isKindOfClass:CAShapeLayer.class]) {
+                        // All shafts must be below every label, even in an export.
+                        if (captions || !((CAShapeLayer *)layer).path) return;
+                        strokes++;
+                        continue;
+                    }
+                    captions++;
+                    if (!NSContainsRect(host.layer.sublayers.firstObject.frame, layer.frame)) return;
+                    NSMutableArray *parts = [NSMutableArray new];
+                    for (CATextLayer *line in layer.sublayers)
+                        [parts addObject:[line.string string]];
+                    if (![[parts componentsJoinedByString:@"\n"] isEqual:@(text)]) continue;
+                    *centerY = NSMidY(layer.frame);
+                    found = captionInk(layer, rgb);
+                }
+            }
+            ok = found && strokes == lines && captions == labels;
+        }
+    });
+    return ok;
 }
 
 int writePdfFixture(void) {

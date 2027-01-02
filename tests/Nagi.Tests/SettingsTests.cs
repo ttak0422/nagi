@@ -225,16 +225,40 @@ public class SettingsTests
         await Assert.That(errors).IsEmpty();
         var crt = settings.Crt;
         await Assert.That(crt.Enabled).IsFalse();
+        await Assert.That(crt.Padding).IsEqualTo(default(WindowPadding));
         await Assert.That(crt.Color).IsEqualTo(0x0ccc68);
         await Assert.That(crt.Background).IsEqualTo(0x08150e);
         await Assert.That((crt.Bloom, crt.BurnIn, crt.Curvature)).IsEqualTo((0.48, 0.6, 0.2));
         await Assert.That((crt.Scanlines, crt.Noise, crt.Flickering, crt.Jitter)).IsEqualTo((0d, 0d, 0d, 0d));
         await Assert.That((crt.Vignette, crt.RgbShift, crt.Chroma)).IsEqualTo((0d, 0d, 0d));
         var options = settings.OptionsLua();
+        await Assert.That(options).Contains("crt_padding={top=0,bottom=0,right=0,left=0}");
         await Assert.That(options).Contains("crt_color='#0ccc68'");
         await Assert.That(options).Contains("crt_background='#08150e'");
         await Assert.That(options).Contains("crt_bloom=0.48");
         await Assert.That(options).Contains("crt_chroma=0,");
+    }
+
+    [Test]
+    public async Task CrtPaddingIsIndependentOfWindowPadding()
+    {
+        var (settings, errors, _) = Load("""
+            [window_padding]
+            top = 12
+            left = 8
+            [effects.crt]
+            enabled = true
+            [effects.crt.padding]
+            bottom = 2
+            right = 4
+            """);
+        await Assert.That(errors).IsEmpty();
+        var crt = settings.Crt;
+        await Assert.That(crt.ResolvePadding(settings.WindowPadding)).IsEqualTo(new WindowPadding { Bottom = 2, Right = 4 });
+        await Assert.That((crt with { Enabled = false }).ResolvePadding(settings.WindowPadding)).IsEqualTo(settings.WindowPadding);
+        var options = settings.OptionsLua();
+        await Assert.That(options).Contains("crt_padding={top=0,bottom=2,right=4,left=0}");
+        await Assert.That(options).Contains("window_padding={top=12,bottom=0,right=0,left=8}");
     }
 
     [Test]
@@ -294,6 +318,9 @@ public class SettingsTests
             Vignette = 1, RgbShift = 0.125, Chroma = 1
         });
         await Assert.That(Set("crt_enabled", "1")).IsFalse();
+        await Assert.That(Set("crt_padding", "[1,2,3]")).IsFalse();
+        await Assert.That(Set("crt_padding", "[1,2,3,-1]")).IsFalse();
+        await Assert.That(Set("crt_padding", "[1,2.5,3,4]")).IsFalse();
         await Assert.That(Set("crt_color", "\"#abcd\"")).IsFalse();
         await Assert.That(Set("crt_color", "42")).IsFalse();
         await Assert.That(Set("crt_background", "\"#00xx00\"")).IsFalse();
@@ -434,6 +461,9 @@ public class SettingsTests
     [Arguments("[background]\nfit = 'missing'")]
     [Arguments("[background]\nposition = 'middle'")]
     [Arguments("[effects.crt]\nenabled = 1")]
+    [Arguments("[effects.crt.padding]\nleft = -1")]
+    [Arguments("[effects.crt.padding]\ntop = '5'")]
+    [Arguments("[effects.crt.padding]\nright = 1.5")]
     [Arguments("[effects.crt]\ncolor = '00cc66'")]
     [Arguments("[effects.crt]\ncolor = '#00ccx6'")]
     [Arguments("[effects.crt]\ncolor = 123456")]

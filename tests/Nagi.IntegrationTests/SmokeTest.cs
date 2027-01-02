@@ -9,6 +9,7 @@ sealed class SmokeTest(string mode) : IGuiCheck
     [DllImport("TextureProbe")] static extern int checkWindow(int borderless, nint font);
 
     readonly WebCheck web = new(persistent: mode == "full");
+    readonly MarkCheck marks = new();
     readonly MouseCheck mouse = new();
     readonly HeadingCheck headings = new(enlargedH5: mode == "none");
     readonly MarkdownCheck markdown = new();
@@ -23,7 +24,7 @@ sealed class SmokeTest(string mode) : IGuiCheck
     const int EditCount = 55;
     bool editsComplete;
 
-    public string Status => $"step {frames}, web {web.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, floats {floats.Status}, scroll {scroll.Status}, cursor {cursor.Status}, graphics {graphicsCheck.Step}";
+    public string Status => $"step {frames}, web {web.Status}, marks {marks.Status}, mouse {mouse.Status}, headings {headings.Status}, inline {inline.Status}, markdown {markdown.Status}, diagrams {diagrams.Status}, zoom {zoom.Status}, floats {floats.Status}, scroll {scroll.Status}, cursor {cursor.Status}, graphics {graphicsCheck.Step}";
 
     public void Advance(Grid g, Rpc rpc)
     {
@@ -41,6 +42,11 @@ sealed class SmokeTest(string mode) : IGuiCheck
             web.Open(rpc);
         }
         else if (frames == -21 && web.Advance(g, rpc))
+        {
+            frames = -25;
+            marks.Advance(g, rpc);
+        }
+        else if (frames == -25 && marks.Advance(g, rpc))
         {
             frames = -20;
             mouse.Advance(g, rpc);

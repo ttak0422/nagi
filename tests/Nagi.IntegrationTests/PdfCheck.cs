@@ -13,7 +13,7 @@ sealed class PdfCheck : IGuiCheck
     [DllImport("TextureProbe")] static extern int pdfGestures();
 
     enum State { Hidden, Loading, FirstLine, SecondLine, FirstMatch, SecondMatch, Selected, NoCursor, FirstMatchOnly, SecondMatchOnly, PrefixSelected }
-    enum Step { Open, Ready, ShowCursor, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Up, Click, Search, HideCursor, Next,
+    enum Step { Open, Ready, ShowCursor, Wheel, Zoom, Bars, HiddenBars, Shrink, Fit, Down, Caption, Up, Click, Search, HideCursor, Next,
         BlockRight, BlockLeft, BlockYank, Visual, Paste, Delete, Invalid, Done }
     Step step;
     State state;
@@ -89,10 +89,23 @@ sealed class PdfCheck : IGuiCheck
                 rpc.Send("nvim_input", "j");
                 break;
             case Step.Down when state == State.SecondLine:
+                // Resolve a new range after PDFKit has laid out, scrolled and
+                // zoomed the document, without relying on a cached selection.
+                step = Step.Caption;
+                rpc.Send("nvim_command", """
+                    lua nagi.annotations.replace('page',{arrows={{
+                      to={kind='pdf',range={1,0,1,4}},label='Beta の説明',color='#ffbb57',
+                    }}})
+                    """);
+                break;
+            case Step.Caption when grid.Arrows.Active:
+                ArrowCheck.Check(1, 1, "Beta の説明", 0xffbb57);
                 step = Step.Up;
+                rpc.Send("nvim_command", "lua nagi.annotations.clear('page')");
                 rpc.Send("nvim_input", "k");
                 break;
             case Step.Up when state == State.FirstLine:
+                ArrowCheck.Check(0, 0);
                 step = Step.Click;
                 pdfClickSecondLine();
                 break;

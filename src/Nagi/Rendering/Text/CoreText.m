@@ -24,6 +24,24 @@ typedef struct { int width, fg, bg, flags, length, iconColumns, fill, selectionS
 // Layout matches RowRenderer.DrawCursor.
 typedef struct { int index, fg, bg, shape, percentage, start, end; } DrawCursor;
 
+// Layout matches RowRenderer.WordBox. A negative heading denotes grid columns.
+typedef struct { int start, end, color, heading; } WordBox;
+typedef struct { const WordBox *data; int count; } WordBoxes;
+
+static void outlineWord(CGContextRef ctx, CGRect bounds, CGFloat x1, CGFloat x2, int rgb) {
+    CGFloat left = MAX(CGRectGetMinX(bounds) + 0.75, MIN(x1,x2) - 1.25);
+    CGFloat right = MIN(CGRectGetMaxX(bounds) - 0.75, MAX(x1,x2) + 1.25);
+    CGRect rect = CGRectMake(left, CGRectGetMinY(bounds) + 1, right-left, CGRectGetHeight(bounds)-2);
+    if (CGRectIsEmpty(rect)) return;
+    CGFloat radius = MIN(3.5, MIN(rect.size.width, rect.size.height)/2);
+    CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
+    CGContextSetLineWidth(ctx, 1.5);
+    CGContextSetRGBStrokeColor(ctx, ((rgb>>16)&255)/255., ((rgb>>8)&255)/255., (rgb&255)/255., 1);
+    CGContextAddPath(ctx, path);
+    CGContextStrokePath(ctx);
+    CGPathRelease(path);
+}
+
 // Initialized before the first frame, then owned by the rendering thread.
 static CGFloat headingScales[7];
 
@@ -38,7 +56,8 @@ void setHeadingScales(double h1, double h2, double h3, double h4, double h5, dou
 
 // Render the same shaped line through two adjacent row clips. Each half can
 // scroll offscreen or be repainted independently without an extra texture.
-static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text, const uint8_t *styles,
+                        const DrawCursor *cursor, WordBoxes marks, int index) {
     int heading = c.flags >> 8;
     id line = headingLine(text,c.length,styles);
     CTLineRef title = (__bridge CTLineRef)line;
@@ -89,6 +108,20 @@ static void drawHeading(CGContextRef canvas, CGRect box, DrawCell c, const unich
         CTLineDraw(title,canvas);
     }
     CGContextRestoreGState(canvas);
+    // Use the same shaped offsets in both clips. Draw in unscaled coordinates
+    // so a large heading keeps the same stroke weight as the surrounding text.
+    for (int i = 0; i < marks.count; i++) {
+        WordBox b = marks.data[i];
+        if (b.heading != index || b.start >= c.length) continue;
+        CGFloat x1 = CTLineGetOffsetForStringIndex(title,b.start,NULL);
+        CGFloat x2 = CTLineGetOffsetForStringIndex(title,MIN(b.end,c.length),NULL);
+        CGFloat h = MIN(2*CellH,ink.size.height*scale + 9);
+        CGRect bounds = CGRectMake(box.origin.x,center-h/2,box.size.width,h);
+        CGContextSaveGState(canvas);
+        CGContextClipToRect(canvas,box);
+        outlineWord(canvas,bounds,box.origin.x+(left+x1)*scale,box.origin.x+(left+x2)*scale,b.color);
+        CGContextRestoreGState(canvas);
+    }
 }
 
 static void drawGlyph(CGContextRef canvas, CGRect box, DrawCell c, const unichar *text) {
@@ -156,7 +189,7 @@ static void drawTag(CGContextRef canvas, CGRect box, DrawCell c, const unichar *
 void drawPreview(CGContextRef, CGRect, const unichar *, int, BOOL, int, double, int *);
 
 static int paintRow(CGContextRef canvas, int column, int bottom, double now, const DrawCell *cells, int count,
-                    const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+                    const unichar *text, const uint8_t *styles, const DrawCursor *cursor, WordBoxes marks) {
     int delay = 0;
     const unichar *base = text;
     CGRect band = pixelAlignedRow(canvas, CGRectMake(0,bottom,0,CellH));
@@ -216,7 +249,7 @@ static int paintRow(CGContextRef canvas, int column, int bottom, double now, con
         if (decoration && decoration != 81 && c.length) {
             if ((c.flags >> 8) >= 128) drawTag(canvas,box,c,text);
             else if ((c.flags >> 8) == 16) drawPreview(canvas,box,text,c.length,selected,0,now,&delay);
-            else drawHeading(canvas,box,c,text,styles+(text-base),selected ? cursor : NULL);
+            else drawHeading(canvas,box,c,text,styles+(text-base),selected ? cursor : NULL,marks,i);
             text += c.length;
             continue;
         }
@@ -257,7 +290,7 @@ static BOOL drawStrip(CGContextRef canvas, CGRect rect, const DrawCell *cells, i
             kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
         if (!buffer) return NO;
         CGContextScaleCTM(buffer,Scale,Scale);
-        paintRow(buffer,0,0,0,cells,count,text,NULL,NULL);
+        paintRow(buffer,0,0,0,cells,count,text,NULL,NULL,(WordBoxes){0});
         image = CFBridgingRelease(CGBitmapContextCreateImage(buffer));
         CGContextRelease(buffer);
         if (!image) return NO;
@@ -310,7 +343,7 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
             DrawCursor local = *cursor;
             local.index -= start;
             int end = selected ? i : total;
-            paintRow(canvas,x,bottom,0,cells+start,end-start,text,NULL,&local);
+            paintRow(canvas,x,bottom,0,cells+start,end-start,text,NULL,&local,(WordBoxes){0});
             if (!selected) return YES;
         }
         text += length;
@@ -322,11 +355,24 @@ static BOOL drawCachedRow(CGContextRef canvas, int bottom, const DrawCell *cells
     return YES;
 }
 
-int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles, const DrawCursor *cursor) {
+int drawRow(double now, int y, const DrawCell *cells, int count, const unichar *text, const uint8_t *styles,
+            const DrawCursor *cursor, const WordBox *boxes, int boxCount, int columns) {
     Canvas target = currentCanvas();
     int bottom = (target.rows-y-1)*CellH;
-    if (drawCachedRow(target.context,bottom,cells,count,text,cursor)) return 0;
-    return paintRow(target.context,0,bottom,now,cells,count,text,styles,cursor);
+    CGContextRef ctx = target.context;
+    int delay = 0;
+    if (!drawCachedRow(ctx,bottom,cells,count,text,cursor))
+        delay = paintRow(ctx,0,bottom,now,cells,count,text,styles,cursor,(WordBoxes){boxes,boxCount});
+    if (!boxCount) return delay;
+    // Use the same clip and fractional scroll offset as the painted text.
+    CGRect row = pixelAlignedRow(ctx, CGRectMake(0,bottom,columns*CellW,CellH));
+    CGContextSaveGState(ctx);
+    for (int i = 0; i < boxCount; i++) {
+        WordBox b = boxes[i];
+        if (b.heading < 0) outlineWord(ctx,row,b.start*CellW,b.end*CellW,b.color);
+    }
+    CGContextRestoreGState(ctx);
+    return delay;
 }
 
 static const CGFloat shadowExtent = 10;

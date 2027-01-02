@@ -4,6 +4,7 @@
 #import "WebView.h"
 #import "PdfView.h"
 #import "ImageView.h"
+#import "Arrows.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Metal/Surface.h"
 
@@ -73,6 +74,7 @@ static void layoutSurface(NSSize size) {
     layoutWebViews(window.contentView, surface.frame);
     layoutPdfViews(window.contentView, surface.frame);
     layoutImageViews(window.contentView, surface.frame);
+    layoutArrows(window.contentView, surface.frame);
 }
 
 static void resizeGrid(void) {
@@ -297,7 +299,9 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, Trackpa
     trackpadInput = trackpad;
     surface = createMetalSurface();
     if (!surface) return 0;
-    [NSApp setActivationPolicy:background ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+    BOOL hidden = [NSProcessInfo.processInfo.environment[@"NAGI_TEST_WINDOW"] isEqual:@"hidden"];
+    [NSApp setActivationPolicy:(background || hidden)
+        ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
     padding = requestedPadding = pixelInsets(top, bottom, right, left);
     NSRect frame = {NSZeroPoint, paddedSize(width*CellW,height*CellH)};
     NSWindowStyleMask style = NSWindowStyleMaskResizable;
@@ -320,11 +324,13 @@ int openView(void (*callback)(const char *, int, int), MouseInput mouse, Trackpa
     window.delegate = view;
     NSApp.delegate = view;
     installMainMenu();
-    if (background) {
+    if (background || hidden) {
         // Background probes inject their own events. Don't intercept the
         // user's clicks or momentum scrolling during a measurement.
         window.ignoresMouseEvents = YES;
-        [window orderBack:nil];
+        // Even orderBack: puts a window on the desktop. Metal can still
+        // present to the real layer while the window stays off screen.
+        if (!hidden) [window orderBack:nil];
     }
     else { [window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
     return 1;

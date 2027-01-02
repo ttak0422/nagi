@@ -11,6 +11,7 @@ public class WindowTests
     [Arguments("background")]
     [Arguments("pdf")]
     [Arguments("media")]
+    [Arguments("arrows")]
     [NotInParallel]
     public async Task RenderEditor(string mode)
     {
@@ -73,7 +74,15 @@ public class WindowTests
                 """");
             if (mode == "background") BackgroundCheck.WriteFixture(config);
             else File.WriteAllText(Path.Combine(config.FullName, "config.toml"),
-                mode == "crt" ? "[effects.crt]\nenabled = true" : "frame = 'full'");
+                mode == "crt" ? """
+                    [window_padding]
+                    top = 3
+                    bottom = 7
+                    right = 9
+                    left = 5
+                    [effects.crt]
+                    enabled = true
+                    """ : "frame = 'full'");
             var pdfFile = Path.Combine(temp.FullName, "資料 test.pdf");
             if (mode == "media")
                 File.WriteAllBytes(pdfFile + ".PNG", Convert.FromBase64String(
@@ -86,6 +95,7 @@ public class WindowTests
                 {
                     ["HOME"] = temp.FullName,
                     ["CFFIXED_USER_HOME"] = temp.FullName, // Keep WebKit's persistent profile inside the fixture.
+                    ["NAGI_TEST_WINDOW"] = Environment.GetEnvironmentVariable("NAGI_TEST_WINDOW") ?? "hidden",
                     ["NAGI_WEB_FIXTURE"] = webFile,
                     ["NAGI_PDF_FIXTURE"] = pdfFile
                 }

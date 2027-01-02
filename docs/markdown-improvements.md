@@ -1,26 +1,30 @@
-# Nagi の Markdown プレビュー
+# Preview Markdown in Nagi
 
-Markdown ファイルを開いて `:NagiMarkdown` を実行すると、プレビューの有効・無効を切り替えられます。
+Open a Markdown file and run `:NagiMarkdown` to turn the preview on or off.
 
-## チャットのコードブロックをプレビューする
+## Preview code blocks in a chat
 
-Neovim のチャット用バッファで `:NagiInline` を実行すると、言語名を指定したコードブロックをプレビューできます。もう一度実行すると元の表示に戻ります。読み取り専用や `nofile` のバッファにも対応します。ターミナルバッファは対象外です。
+Run `:NagiInline` in a Neovim chat buffer to preview fenced blocks. Run it again to return to the source.
+The command works in read-only and `nofile` buffers. It keeps the buffer's text, filetype, mappings and Tree-sitter highlighter.
+Nagi temporarily adjusts the window's conceal options and restores them when you turn the preview off.
+Use Neovim 0.13 with the Markdown and Markdown inline parsers. Terminal buffers are unsupported.
 
-Neovim 0.13 と `markdown`、`markdown_inline` の Tree-sitter パーサーを使います。プレビュー中も本文、ファイルタイプ、キーマップ、プラグインの Tree-sitter ハイライトを維持します。ウィンドウの `conceallevel` と `concealcursor` はプレビューを終了すると元に戻ります。
+Both `:NagiInline` and `:NagiMarkdown` recognize these fence labels, using backticks or tildes.
 
-次の言語名は `:NagiInline` と `:NagiMarkdown` の両方で使えます。バッククォートとチルダのどちらで囲んでも、終了の区切りが届くまで生成途中のテキストをそのまま表示します。
-
-| 言語名 | プレビュー |
+| Label | Preview |
 | --- | --- |
-| `markdown`、`md` | 見出し、リスト、表、強調、内部の図や数式など |
-| `mermaid` | 図 |
-| `math` | 別行立ての数式 |
-| `svg` | 静止画 |
-| `html` | テキスト、表、インライン CSS の一部を反映した静的なレイアウト |
+| `markdown`, `md` | Headings, lists, tables, emphasis and nested media blocks |
+| `mermaid` | Diagram |
+| `math` | Display equation |
+| `svg` | Static image |
+| `html` | Static text, tables and layout with a subset of inline CSS |
 
-HTML プレビューではスクリプト、イベントハンドラー、外部リソース、スタイルシート、リンク先を無視します。言語名を指定していない本文中の HTML はテキストのままです。インラインモードでは Markdown の画像記法からローカルファイルや URL を読み込みません。図、数式、SVG、HTML は区切りを含めて 128 行、内容は 32 KiB までです。描画できない場合は元のテキストを表示します。
+Nagi waits for the closing fence, so a partial reply stays readable during streaming.
+The HTML preview ignores scripts, event handlers, external resources, stylesheets and link targets.
+Raw HTML outside a labeled block stays as text. Inline mode skips Markdown image requests to local files and URLs.
+Media blocks are limited to 128 lines including the fences and 32 KiB of content. A failed preview leaves the source visible.
 
-自動でプレビューするには、次の `agentchat` をチャット用バッファのファイルタイプに置き換えます。ファイルタイプは `:setlocal filetype?` で確認できます。
+To enable fence detection automatically, replace `agentchat` with your plugin's filetype (see `:setlocal filetype?`).
 
 ```lua
 if vim.g.nagi then
@@ -31,11 +35,15 @@ if vim.g.nagi then
 end
 ```
 
-### 返信だけをプレビューする
+### Limit previews to assistant replies
 
-バッファ全体を対象にすると、質問やツールの出力に含まれるコードブロックもプレビューされます。返信の行だけを選択して `:'<,'>NagiInline` を実行すると、その範囲にあるコードブロックだけを検出します。返信全体を Markdown として扱う場合は `:'<,'>NagiInline markdown`、6 行分を図として扱う場合は `:12,17NagiInline mermaid` のように指定します。
+Whole-buffer detection includes matching examples in prompts and tool output.
+Select the lines of a reply and run `:'<,'>NagiInline` to scan only those lines.
+Use `:'<,'>NagiInline markdown` to render a reply that has no outer fence.
+You can also give a line range and one of the other labels, such as `:12,16NagiInline mermaid`.
 
-プラグインからは `nagi.render` に 1 つの範囲、または重ならない範囲を行順に並べたリストを渡せます。行番号は 0 から始まり、`end_row` の行は含みません。次の例では最初の返信全体を Markdown として扱い、次の返信では区切りが閉じたコードブロックだけをプレビューします。
+Plugins can call `nagi.render` after updating the buffer. Pass one range or an ordered list of non-overlapping ranges.
+Each call replaces the previous set. Rows start at zero and exclude `end_row`.
 
 ```lua
 nagi.render(0, {
@@ -44,11 +52,15 @@ nagi.render(0, {
 })
 ```
 
-先頭の引数 `0` は現在のバッファです。範囲の手前に行を挿入するとプレビューも移動します。返信の末尾への追記、境界行の置き換え、会話の再生成を行った場合は、最新の範囲をまとめて渡し直してください。呼び出すたびに指定した範囲全体を置き換えます。`nagi.render(0, {})` で解除できます。
+Here the first reply is Markdown throughout. Only closed, labeled blocks in the second reply get previews.
+Nagi tracks each range as earlier lines move. Pass updated ranges when appending to a reply, replacing its boundary lines or regenerating the conversation.
+Use `nagi.render(0, {})` to clear the previews. Buffer `0` means the current buffer.
 
-## 表の折り返し行を移動する
+## Move through wrapped table rows
 
-Nagi は移動キーを割り当てません。次の例を Neovim の `after/ftplugin/markdown.lua` に置くと、未設定のキーで、列幅に合わせた折り返しとセル内の `<br>` の両方を上下に移動できます。
+Nagi leaves navigation keys unmapped.
+Add the following code to Neovim's `after/ftplugin/markdown.lua` to move up and down within table cells.
+The example preserves existing mappings and handles both automatic line wrapping and explicit `<br>` breaks.
 
 ```lua
 if not vim.g.nagi then return end
@@ -62,27 +74,38 @@ for key, direction in pairs({ j = 'down', k = 'up', gj = 'down', gk = 'up' }) do
 end
 ```
 
-通常の文章では `j` / `k` はバッファの行、`gj` / `gk` は画面上の行を移動します。`2j` などの回数指定は Neovim に任せます。既に `j` を `gj` に割り当てている場合は、既存の式マッピングで `nagi.markdown.scroll_key('down') or 'gj'` を返します。上方向は `'up'` と `'gk'` を使います。
+In ordinary text, `j` and `k` move by buffer line, while `gj` and `gk` move by screen line.
+Neovim handles counts such as `2j`.
 
-## 編集中と選択中の表示
+If you already map `j` to `gj`, return `nagi.markdown.scroll_key('down') or 'gj'` from your existing expression mapping.
+For upward motion, return `nagi.markdown.scroll_key('up') or 'gk'`.
 
-- Insert・Replace モードでは、カーソル行に Markdown の記号を表示します。Normal モードに戻ると、その場でプレビューが復帰します。
-- Visual モードでは、文字・行・矩形のどの選択でも、カーソル行を生文字で表示します。カーソルを動かすと、前の行は選択範囲に残っていてもプレビューに戻ります。
-- 表の中では、罫線と列の幅をそろえる処理を表全体で切り替えます。編集中や選択中は別のセルの `**` やリンク先も読めます。
-- リストの `- **太字**` はプレビューで「• **太字**」と表示します。箇条書きの記号、チェックボックス、引用記号の直後にタブがある場合も、元のタブ位置を保ちます。
+## Edit and select text
 
-## ファイルの最終更新日時を表示する
+- In Insert and Replace modes, Nagi shows the Markdown source on the cursor line. The preview returns as soon as you switch back to Normal mode.
+- In Visual mode, the cursor line shows the source for characterwise, linewise, and blockwise selections. When you move the cursor to another line, the previous line returns to preview even if it stays selected.
+- When you edit or select text in a table, Nagi stops drawing borders and aligning columns for the entire table. You can see the Markdown source in every cell, including `**` markers and link destinations.
+- The preview renders `- **bold**` as • **bold**. Tabs after list markers, checkboxes, and blockquote markers keep their original tab stops.
 
-[設定例](../scripts/markdown-updated.lua) を読み込むと、保存済みの Markdown ファイルの先頭行の末尾に「更新 2026-12-29 19:30」のようなラベルが付きます。リポジトリのルートで Nagi を起動した場合は、次のコマンドで試せます。
+## Show the file's last modification time
+
+Load the [timestamp example](../scripts/markdown-updated.lua) to display a label at the end of the first line of a saved Markdown file.
+The label shows the Japanese word for "Updated" followed by a local timestamp such as `2026-12-29 19:30`.
+
+If you started Nagi in the repository root, run this command to try the example.
 
 ```vim
 :luafile scripts/markdown-updated.lua
 ```
 
-常に使う場合は、設定例を Neovim の設定ディレクトリの `lua/markdown-updated.lua` に置き、`init.lua` に次の行を追加します。
+To load the example at startup, save it as `lua/markdown-updated.lua` in your Neovim configuration directory.
+Add the following line to `init.lua`.
 
 ```lua
 if vim.g.nagi then require('markdown-updated') end
 ```
 
-日時はファイルの更新時刻をローカル時刻で表示します。保存や再読み込みで更新され、未保存の編集には追従しません。ラベルは `nagi.tag` で表示するため、本文には書き込まれず、プレビューをオフにしても表示されます。
+The timestamp reflects the file's modification time on disk.
+It updates when you save or reload the file. Unsaved edits leave it unchanged.
+The example uses `nagi.tag` to display the label without writing it to the file.
+The label stays visible even when you turn off the preview.
