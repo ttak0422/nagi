@@ -1,4 +1,5 @@
 #import "PreviewZoom.h"
+#import "Arrows.h"
 #import "Rendering/Images/PreviewSequence.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -171,6 +172,7 @@ BOOL showPreviewZoom(int token, id snapshot) {
         [overlay animate];
     } else [overlay displayFrame:snapshot];
     [editor addSubview:overlay];
+    refreshArrows();
     overlay.needsLayout = YES;
     [editor.window makeFirstResponder:overlay];
     return YES;
@@ -186,4 +188,5 @@ void closePreviewZoom(int token) {
     [overlay.window makeFirstResponder:overlay.superview];
     [overlay removeFromSuperview];
     overlay = nil;
+    refreshArrows();
 }

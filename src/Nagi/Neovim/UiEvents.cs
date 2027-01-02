@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using MessagePack;
+using Nagi.Configuration;
 
 namespace Nagi.Neovim;
 
 // Runs on the RPC reader. Each call receives one complete frame, so unknown
 // methods and unused arguments can be ignored without consuming the next event.
-sealed partial class UiEvents(Grid grid, bool remoteImages)
+sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding windowPadding = default)
 {
     // null denotes an unsupported request, false a rejected action.
     public bool? Request(ref MessagePackReader r)
@@ -56,6 +57,9 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         int count = r.ReadArrayHeader();
         switch (method)
         {
+            case "nagi_arrows" when count == 1 && r.NextMessagePackType == MessagePackType.Array:
+                ReplaceArrows(ref r);
+                break;
             case "nagi_toggle_fullscreen" when count == 0:
                 toggleFullScreen();
                 break;
@@ -139,7 +143,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         string source = r.ReadString() ?? "";
         int dark = r.ReadBoolean() ? 1 : 0;
         int bg = r.ReadInt32();
-        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
+        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, "html" => 5, _ => 0 };
         return new(token, type, source, dark, bg < 0 ? grid.Background : bg);
     }
 
@@ -172,7 +176,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages)
         var v = ReadPreview(ref r);
         int limit = r.ReadInt32();
         if (v.Type == 3) _ = Task.Run(() => LoadImage(v.Token, v.Source, limit));
-        else renderPreview(v.Token, v.Type, v.Source, v.Dark, v.Background, 0, &Program.PreviewReady);
+        else renderPreview(v.Token, v.Type, v.Source, v.Dark, v.Background, limit, &Program.PreviewReady);
     }
 
     async Task LoadImage(int token, string path, int limit)

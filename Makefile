@@ -35,6 +35,7 @@ dev:
 	fi
 	exec dotnet "$$target" $(ARGS)
 
+# NAGI_TEST_WINDOW=visible restores the on-screen tests for visual inspection.
 test:
 	dotnet test --solution Nagi.slnx -c Release
 
@@ -42,6 +43,7 @@ check: test
 	@tmp=$$(mktemp -d)
 	trap 'rm -rf "$$tmp"' EXIT
 	pkg=$$(nix build . --no-link --print-out-paths)
+	export NAGI_TEST_WINDOW="$${NAGI_TEST_WINDOW:-hidden}"
 	export NAGI_CASE="$$tmp/日本語 test.txt"
 	printf 'test\n' > "$$NAGI_CASE"
 	mkdir -p "$$tmp/zsh" "$$tmp/.config/nagi"
@@ -59,6 +61,7 @@ check: test
 
 	# Launch Services does not report the app's exit status. Check what Neovim saw.
 	/usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" --env XDG_CONFIG_HOME="$$tmp/.config" \
+	  --env NAGI_TEST_WINDOW="$$NAGI_TEST_WINDOW" \
 	  --env SHELL=zsh --env ZDOTDIR="$$tmp" --env NAGI_NVIM=/usr/bin/false \
 	  "$$pkg/Applications/Nagi.app" --args --clean -n -i NONE \
 	  -c 'call writefile([$$NAGI_WRAPPED], $$HOME .. "/wrapped")' \
@@ -76,6 +79,7 @@ check: test
 	printf '%s\n' 'export PATH="$$HOME/$$ZDOTDIR:$$PATH"' 'export NAGI_NVIM=nvim' \
 	  'export NAGI_PROFILE=loaded' > "$$tmp/zsh/.zprofile"
 	/usr/bin/env -i /usr/bin/open -ngW --env HOME="$$tmp" --env CFFIXED_USER_HOME="$$tmp" \
+	  --env NAGI_TEST_WINDOW="$$NAGI_TEST_WINDOW" \
 	  "$$app" --args --clean -n -i NONE \
 	  -c 'call writefile([$$NAGI_RUNTIME], $$HOME .. "/runtime")' \
 	  -c 'call writefile([$$NAGI_PROFILE, $$NAGI_WRAPPED, expand("%:t")], $$HOME .. "/profile")' \

@@ -12,7 +12,7 @@ sealed class WindowGrid(int id)
 {
     public int Id => id;
     public int Window, Left, Top, Columns, Rows, Order;
-    public bool Visible, Floating, MouseEnabled = true;
+    public bool Visible, Floating, ChangingBuffer, MouseEnabled = true;
     public int Width, Height;
     public double Scale = 1;
     public bool Separate => Floating || Scale != 1;
@@ -30,6 +30,9 @@ sealed class WindowGrid(int id)
     Cell[] cells = [];
     public readonly record struct Hit(int Row, int Start, int End, int Tag = 0, int Preview = 0);
     public Hit[] Hits { get; private set; } = [];
+    public readonly record struct Anchor(int Slot, int Row, int Start, int End);
+    public List<Anchor>? Anchors { get; private set; }
+    bool HasRanges => Hits.Length != 0 || Anchors is { Count: > 0 };
     bool hitsChanged;
     List<Hit>? scratch;
 
@@ -51,13 +54,14 @@ sealed class WindowGrid(int id)
         return fields[0];
     }
 
-    // Only windows containing interactive labels or previews need a hit map.
+    // Share the scan of styled runs. Arrow anchors never receive mouse hits.
     public void UpdateHits(Dictionary<int, Style> styles)
     {
         if (!hitsChanged) return;
         hitsChanged = false;
         var hits = scratch ??= [];
         hits.Clear();
+        Anchors?.Clear();
         for (int y = 0; y < Height; y++)
         {
             var row = this[y];
@@ -66,6 +70,8 @@ sealed class WindowGrid(int id)
                 int start = x, style = row[x++].Style;
                 while (x < Width && row[x].Style == style) x++;
                 if (!styles.TryGetValue(style, out var s)) continue;
+                if (s.Anchors != null)
+                    foreach (int slot in s.Anchors) (Anchors ??= []).Add(new(slot, y, start, x));
                 if (ClickableTag(s.Decoration))
                     hits.Add(new(y, start, x, Tag: s.Decoration >> 7));
                 else if (s.Decoration == 16)
@@ -169,7 +175,7 @@ sealed class WindowGrid(int id)
         Width = width;
         Height = height;
         cells = next;
-        hitsChanged |= Hits.Length != 0;
+        hitsChanged |= HasRanges;
     }
 
     public void Clear()
@@ -177,6 +183,7 @@ sealed class WindowGrid(int id)
         Viewport.Reset();
         Array.Clear(cells);
         Hits = [];
+        Anchors?.Clear();
         hitsChanged = false;
     }
 
@@ -212,6 +219,9 @@ sealed class WindowGrid(int id)
         if (!hitsChanged)
             foreach (var hit in Hits)
                 if (hit.Row == row) { hitsChanged = true; break; }
+        if (!hitsChanged && Anchors != null)
+            foreach (var anchor in Anchors)
+                if (anchor.Row == row) { hitsChanged = true; break; }
         var line = this[row];
         for (int count = r.ReadArrayHeader(); count > 0; count--)
         {
@@ -222,7 +232,7 @@ sealed class WindowGrid(int id)
                 style = r.ReadInt32();
                 if (styles.TryGetValue(style, out var s))
                 {
-                    if (s.Decoration == 16 || ClickableTag(s.Decoration)) hitsChanged = true;
+                    if (s.Anchors != null || s.Decoration == 16 || ClickableTag(s.Decoration)) hitsChanged = true;
                     // Only the top row receives Visual updates from Neovim.
                     if (s.Decoration is >= 1 and <= 6 && row + 1 < Height)
                         Damage(dirty, row + 1, row + 2);
@@ -238,7 +248,7 @@ sealed class WindowGrid(int id)
     public void Scroll(int top, int bottom, int left, int right, int rows)
     {
         Viewport.Damage(top, bottom);
-        hitsChanged |= Hits.Length != 0;
+        hitsChanged |= HasRanges;
         for (int i = 0; i < bottom - top; i++)
         {
             int y = rows > 0 ? top + i : bottom - 1 - i;

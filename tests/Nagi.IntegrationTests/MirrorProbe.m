@@ -144,6 +144,11 @@ static void captureFixture(NSView<MirrorTarget> *target) API_AVAILABLE(macos(14.
     source.ignoresMouseEvents = YES;
     source.hasShadow = NO;
     source.backgroundColor = NSColor.blueColor;
+    if (!target.window.isVisible) {
+        // ScreenCaptureKit needs ordered, opaque windows. Keep both behind the desktop.
+        target.window.level = source.level = CGWindowLevelForKey(kCGDesktopWindowLevelKey) - 1;
+        [target.window orderBack:nil];
+    }
     [source orderWindow:NSWindowBelow relativeTo:target.window.windowNumber];
     [source display];
     [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {

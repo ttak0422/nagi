@@ -15,6 +15,71 @@ async function rasterize(url, width, height) {
   return kind === 3 ? [png, img.naturalWidth, img.naturalHeight] : png;
 }
 
+// Parse into inert template contents. Never insert the supplied nodes, event
+// handlers, URLs or stylesheets into the page or its serialized SVG.
+function htmlPreview() {
+  const template = document.createElement('template');
+  template.innerHTML = source;
+  const tags = new Set((
+    'a abbr article aside b blockquote br caption cite code dd del div dl dt em figcaption figure footer ' +
+    'h1 h2 h3 h4 h5 h6 header hr i ins kbd li main mark nav ol p pre q s samp section small span strong ' +
+    'sub sup table tbody td tfoot th thead tr u ul var wbr'
+  ).split(' '));
+  // Read the parsed longhands so e.g. a background may contribute a color
+  // without ever contributing an image, import, or other resource reference.
+  const properties = new Set((
+    'color background-color font-family font-size font-weight font-style line-height letter-spacing ' +
+    'text-align text-decoration-line text-transform white-space vertical-align display width height ' +
+    'min-width max-width min-height max-height flex-direction flex-wrap flex-grow flex-shrink flex-basis ' +
+    'justify-content align-items row-gap column-gap border-collapse border-spacing'
+  ).split(' '));
+  const edges = /^(?:margin|padding|border)-(?:top|right|bottom|left)(?:-(?:width|color|style|left-radius|right-radius))?$/;
+  let count = 0;
+  function append(parent, node, depth) {
+    if (++count > 2048 || depth > 48) throw new Error('HTML too complex');
+    if (node.nodeType === Node.TEXT_NODE) {
+      parent.append(node.data);
+      return;
+    }
+    if (!(node instanceof HTMLElement) || !tags.has(node.localName)) return;
+    const el = document.createElement(node.localName);
+    if (node.localName === 'pre') el.style.whiteSpace = 'pre-wrap';
+    if (node.localName === 'a') el.style.textDecoration = 'underline';
+    for (let i = 0; i < node.style.length; i++) {
+      const prop = node.style[i];
+      if (properties.has(prop) || edges.test(prop)) el.style.setProperty(prop, node.style.getPropertyValue(prop));
+    }
+    for (const child of node.childNodes) append(el, child, depth + 1);
+    parent.append(el);
+  }
+  const content = document.createElement('div');
+  content.style.cssText = 'display:flow-root;box-sizing:border-box;padding:12px;font:16px/1.4 system-ui;overflow-wrap:anywhere';
+  content.style.width = htmlWidth + 'px';
+  content.style.backgroundColor = bg;
+  content.style.color = dark ? '#e6edf3' : '#1f2328';
+  for (const node of template.content.childNodes) append(content, node, 0);
+  // Use the same CSS layout for measurement and for the isolated SVG image.
+  const host = document.createElement('div');
+  host.attachShadow({ mode: 'closed' }).append(content);
+  document.body.append(host);
+  let height;
+  try {
+    height = Math.ceil(content.getBoundingClientRect().height);
+    if (height <= 24 || height > 2048 || content.scrollWidth > htmlWidth || content.scrollHeight > height)
+      throw new Error('Empty or oversized HTML preview');
+  } finally {
+    host.remove();
+  }
+  const root = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  root.setAttribute('viewBox', '0 0 ' + htmlWidth + ' ' + height);
+  const box = document.createElementNS(root.namespaceURI, 'foreignObject');
+  box.setAttribute('width', htmlWidth);
+  box.setAttribute('height', height);
+  box.append(content);
+  root.append(box);
+  return { root, width: htmlWidth, height };
+}
+
 // Resolve inherited styles and group transforms at the original SVG size,
 // before the raster budget or the offscreen page can shrink the labels.
 function measureLabels(root, width, height) {
@@ -49,7 +114,9 @@ function measureLabels(root, width, height) {
 if (kind === 3) return rasterize(source);
 if (kind === 4) return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source));
 let root, width, height, labelSize;
-if (kind === 1 || kind === 2) {
+if (kind === 5) {
+  ({ root, width, height } = htmlPreview());
+} else if (kind === 1 || kind === 2) {
   await MathJax.startup.promise;
   MathJax.texReset();
   const wrapper = MathJax.tex2svg(source, { display: kind === 1 });
@@ -86,7 +153,7 @@ if (kind === 1 || kind === 2) {
 }
 // Rasterize small labels for the default 16pt font within the inline pixel
 // budget. Each window computes its own display scale from the SVG measurements.
-const scale = labelSize
+const scale = kind === 5 ? Math.min(1, Math.sqrt(1024 * 1024 / (width * height))) : labelSize
   ? Math.min(Math.max(1, 16 / labelSize), 4096 / width, 4096 / height, Math.sqrt(800 * 640 / (width * height)))
   : Math.min(1, 800 / width, 640 / height);
 let w = Math.max(1, Math.ceil(width * scale)) * density;
@@ -102,4 +169,5 @@ root.style.width = w + 'px';
 root.style.height = h + 'px';
 const xml = new XMLSerializer().serializeToString(root);
 const png = await rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml), w, h);
+if (kind === 5) return [png, width, height];
 return labelSize ? [png, width, height, labelSize] : png;

@@ -953,6 +953,134 @@ local function check_preview_cache()
   vim.cmd('bwipeout!')
 end
 
+-- Keep the host's highlighter, annotations, cursor and filetype. A plugin
+-- can replace several replies at once, including while focus is elsewhere.
+local function check_chat()
+  local api, ts = vim.api, vim.treesitter
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_set_current_buf(buf)
+  vim.bo.filetype = 'agentchat'
+  vim.wo.conceallevel, vim.wo.concealcursor = 1, 'c'
+  local lines = {
+    '# User', '~~~md', '# Question', '~~~',
+    '# Agent', '# Result', '**ready**', '| Name | Value |', '| --- | --- |', '| A | B |',
+    '~~~lua', '# In a sample', '~~~',
+    '# Tool', '~~~md', '# Log', '~~~',
+    '```Markdown', '## Another reply', '**strong**', '```', '# Input',
+  }
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  api.nvim_win_set_cursor(0, { 6, 0 })
+  local actions = api.nvim_create_namespace('chat.actions')
+  api.nvim_buf_set_extmark(buf, actions, 4, 0, { virt_text = { { 'retry', 'Title' } } })
+  ts.start(buf, 'lua')
+  local host = ts.highlighter.active[buf]
+  local ns = api.nvim_get_namespaces()
+  local function marks(name)
+    return api.nvim_buf_get_extmarks(buf, ns[name or 'nagi.markdown'], 0, -1, { details = true })
+  end
+  local function has(row, group)
+    for _, m in ipairs(marks()) do
+      if m[2] == row and (m[4].hl_group == group or (group == 'heading' and m[4].virt_lines)) then return true end
+    end
+    return false
+  end
+  local function reply(first, stop, kind)
+    return { start_row = first, end_row = stop, filetype = kind }
+  end
+  vim.bo.modifiable = false
+  nagi.render(buf, { reply(5, 13, 'markdown'), reply(17, 21, 'fences') })
+  assert(has(5, 'heading') and has(6, 'NagiStrong') and has(7, 'NagiTableHeader'))
+  assert(has(18, 'heading') and has(19, 'NagiStrong'))
+  for _, mark in ipairs(marks()) do
+    local r = mark[2]
+    assert(r >= 5 and r < 10 or r >= 17 and r < 21, 'Decorated host text or a Lua example')
+  end
+  assert(api.nvim_win_get_cursor(0)[2] == 0 and vim.bo.filetype == 'agentchat')
+  assert(ts.highlighter.active[buf] == host and ts.get_parser(buf, 'lua') == host.tree)
+  assert(vim.deep_equal(lines, api.nvim_buf_get_lines(buf, 0, -1, false)) and not vim.bo.modifiable)
+  assert(not pcall(nagi.render, buf, { reply(5, 10, 'md'), reply(9, 12, 'fences') }))
+  assert(not pcall(nagi.render, buf, reply(0, #lines + 1, 'md')))
+  assert(not pcall(nagi.render, buf, reply(1, 3, 'unknown')))
+  assert(has(5, 'heading') and has(18, 'heading'), 'Invalid replacement cleared the previous replies')
+
+  -- Simulate a plugin inserting history above the response, then replacing it.
+  vim.bo.modifiable = true
+  api.nvim_buf_set_lines(buf, 0, 0, false, { 'History' })
+  assert(vim.wait(1000, function() return has(6, 'heading') and has(19, 'heading') end, 5))
+  api.nvim_buf_set_lines(buf, 6, 14, false, { '# Replacement' })
+  assert(vim.wait(1000, function() return not has(6, 'heading') and has(12, 'heading') end, 5))
+  vim.cmd('7NagiInline markdown')
+  assert(has(6, 'heading') and not has(12, 'heading'))
+  vim.cmd.NagiInline()
+  assert(#marks() == 0 and #marks('nagi.inline.ranges') == 0 and #marks('chat.actions') == 1)
+  assert(vim.wo.conceallevel == 1 and vim.wo.concealcursor == 'c' and ts.highlighter.active[buf] == host)
+
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '~~~md', '# Pending' })
+  nagi.render(buf)
+  assert(#marks() == 0)
+  vim.cmd('botright new')
+  api.nvim_buf_set_lines(buf, -1, -1, false, { '~~~', '~~~md', '# Next', '~~~' })
+  assert(vim.wait(1000, function() return has(1, 'heading') and has(4, 'heading') end, 5),
+    'No preview after a background update')
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '# Input' })
+  assert(vim.wait(1000, function() return #marks() == 0 end, 5))
+  vim.cmd('bwipeout!')
+  nagi.render(buf, {})
+  assert(api.nvim_get_current_buf() == buf)
+  api.nvim_buf_delete(buf, { force = true })
+
+  -- Full Markdown documents use the same detector and preserve code samples.
+  buf = api.nvim_create_buf(false, true)
+  api.nvim_set_current_buf(buf)
+  vim.bo.filetype = 'markdown'
+  api.nvim_buf_set_lines(buf, 0, -1, false, {
+    '  ~~~md', '  ## Indented', '  ~~~', '~~~lua', '# Example', '~~~', '~~~md', '# Unfinished',
+  })
+  vim.cmd.NagiMarkdown()
+  vim.cmd.redraw()
+  assert(has(1, 'heading') and not has(4, 'heading') and not has(7, 'heading'))
+  vim.cmd.NagiMarkdown()
+  api.nvim_buf_delete(buf, { force = true })
+end
+
+local function check_chat_media()
+  local api = vim.api
+  vim.cmd.tabnew()
+  local buf = api.nvim_get_current_buf()
+  vim.bo.buftype, vim.bo.filetype = 'nofile', 'agentchat'
+  api.nvim_buf_set_lines(buf, 0, -1, false, {
+    '~~~html', '<script>throw Error()</script><img src="https://example.invalid/test">', '~~~',
+    '~~~~markdown', '![private](assets/nagi.svg)', '```mermaid', 'flowchart LR', 'A --> B', '```', '~~~~',
+    '~~~svg', '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="30"><rect width="50" height="30"/></svg>', '~~~',
+    '~~~math', 'x^2' .. (' '):rep(api.nvim_win_get_width(0) * 2), '~~~', 'Input',
+  })
+  local function kind(row)
+    api.nvim_win_set_cursor(0, { row + 1, 0 })
+    return nagi.markdown.media_at_cursor()
+  end
+  vim.cmd.NagiInline()
+  api.nvim_buf_set_lines(buf, -2, -1, false, { 'Edited while rendering' })
+  assert(vim.wait(5000, function()
+    return kind(14) == 'math' and kind(6) == 'mermaid' and kind(11) == 'svg'
+  end, 10), vim.inspect({ kind(14), kind(6), kind(11) }))
+  local height = api.nvim_win_text_height(0, { start_row = 14, end_row = 14 })
+  assert(height.all - height.fill == 1, 'Wrapped source interrupted the formula')
+  assert(kind(1) == nil and kind(4) == nil, 'Previewed active content or a local file')
+  nagi.render(0, { start_row = 6, end_row = 8, filetype = 'mermaid' })
+  assert(kind(6) == 'mermaid' and kind(5) == nil and kind(8) == nil and kind(11) == nil)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '~~~html', '<b>Former reply</b>', '~~~' })
+  nagi.render(0)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '~~~html', '<b>New reply</b>', '~~~', 'Input' })
+  assert(vim.wait(5000, function() return kind(1) == 'html' end, 10), 'HTML missing after regeneration')
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '', '<p>Reply</p>', 'Input' })
+  nagi.render(0, { start_row = 0, end_row = 2, filetype = 'html' })
+  assert(vim.wait(5000, function() return kind(0) == 'html' end, 10), 'Missing HTML range')
+  assert(nagi.markdown.zoom(0.75), 'Unable to resize a preview beginning on an empty row')
+  nagi.render(0, {})
+  assert(not kind(1) and #api.nvim_buf_get_extmarks(buf, api.nvim_get_namespaces()['nagi.preview'], 0, -1, {}) == 0)
+  vim.cmd('bwipeout!')
+end
+
 local function verify()
   local win = vim.api.nvim_get_current_win()
   local base = nagi.get_font_size(win)
@@ -999,7 +1127,9 @@ local function verify()
       check_scroll()
       check_diagram_size()
       check_preview_cache()
+      check_chat_media()
     end
+    check_chat()
     check_preview()
     check_article_updated()
   end)

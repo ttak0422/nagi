@@ -133,6 +133,7 @@ static unsafe partial class Program
             if (repaint)
             {
                 g.Views.Layout(g.VisibleLayers);
+                g.LayoutArrows();
                 var metrics = FrameRenderer.Metrics;
                 if (metrics != lastMetrics)
                 {
@@ -150,7 +151,7 @@ static unsafe partial class Program
             var mermaid = settings.Markdown.Mermaid;
             configureMermaid(ReadResource("Mermaid.js"), ReadResource("Mermaid.css"),
                 mermaid.Css ?? "", mermaid.Dark.Css ?? "", mermaid.Light.Css ?? "", settings.Markdown.OptimizeSize ? 1 : 0);
-            var padding = settings.WindowPadding;
+            var padding = settings.Crt.ResolvePadding(settings.WindowPadding);
             ApplyHeadingScale(settings.HeadingScale);
             if (openView(&Input, &Mouse, &Trackpad, InitialColumns, InitialRows, background ? 1 : 0,
                     settings.Frame == WindowFrame.None ? 1 : 0,

@@ -80,12 +80,29 @@ sealed partial class UiEvents
         return ScrollEasing.Bezier(Number(ref r), Number(ref r), Number(ref r), Number(ref r));
     }
 
+    static WindowPadding ReadPadding(ref MessagePackReader r)
+    {
+        ArrayOf(ref r, 4);
+        return new() { Top = Count(ref r), Bottom = Count(ref r), Right = Count(ref r), Left = Count(ref r) };
+    }
+
+    void ApplyDisplaySettings(CrtSettings crt, WindowPadding normal)
+    {
+        var previous = grid.Crt.ResolvePadding(windowPadding);
+        windowPadding = normal;
+        grid.SetCrt(crt);
+        var active = crt.ResolvePadding(normal);
+        if (active != previous)
+            setWindowPadding(active.Top, active.Bottom, active.Right, active.Left);
+    }
+
     bool SetCrtOption(string name, ref MessagePackReader r)
     {
         var crt = grid.Crt;
         var next = name switch
         {
             "crt_enabled" when r.NextMessagePackType == MessagePackType.Boolean => crt with { Enabled = r.ReadBoolean() },
+            "crt_padding" => crt with { Padding = ReadPadding(ref r) },
             "crt_color" when r.NextMessagePackType == MessagePackType.String => crt with { HexColor = r.ReadString()! },
             "crt_background" when r.NextMessagePackType == MessagePackType.String => crt with { HexBackground = r.ReadString()! },
             "crt_bloom" => crt with { Bloom = Number(ref r) },
@@ -102,7 +119,7 @@ sealed partial class UiEvents
         };
         if (next == null) return false;
         next.Validate();
-        grid.SetCrt(next);
+        ApplyDisplaySettings(next, windowPadding);
         return true;
     }
 
@@ -145,8 +162,7 @@ sealed partial class UiEvents
                     SplitViews.SetPdfScrollbars(r.ReadBoolean());
                     return true;
                 case "window_padding":
-                    ArrayOf(ref r, 4);
-                    setWindowPadding(Count(ref r), Count(ref r), Count(ref r), Count(ref r));
+                    ApplyDisplaySettings(grid.Crt, ReadPadding(ref r));
                     return true;
                 case "markdown_heading_scale":
                     ArrayOf(ref r, 6);

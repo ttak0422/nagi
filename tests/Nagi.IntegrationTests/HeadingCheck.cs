@@ -10,7 +10,7 @@ sealed class HeadingCheck(bool enlargedH5)
     [DllImport("MacView")] static extern nint currentTexture();
     [DllImport("TextureProbe")] static extern ulong headingRowHash(nint texture, int row);
 
-    enum Step { Start, Body, Down, Next, Up, End, First, Preview, Shrink, Reset, Marker, Latin, Wide, Restore, Disabled }
+    enum Step { Start, Body, Down, Next, Up, End, First, Preview, Marked, Unmarked, Shrink, Reset, Marker, Latin, Wide, Restore, Disabled }
     (ulong Top, ulong Bottom) original, latin;
     static (ulong Top, ulong Bottom) Pixels() => (headingRowHash(currentTexture(), 1), headingRowHash(currentTexture(), 2));
     Step step;
@@ -76,6 +76,20 @@ sealed class HeadingCheck(bool enlargedH5)
                     previous = width;
                 }
                 original = Pixels();
+                step = Step.Marked;
+                rpc.Send("nvim_command", "lua nagi.mark.add('見出し',{color='#ffa858'})");
+                break;
+            case Step.Marked when grid.HeadingOverlay(grid[1][10].Style, 1).mark >= 0:
+                if (grid.HeadingOverlay(grid[1][10].Style, 1).mark != 0xffa858)
+                    throw new IOException("The enlarged heading lost its word color");
+                var marked = Pixels();
+                if (marked.Top == original.Top || marked.Bottom == original.Bottom)
+                    throw new IOException("A word box did not cover both halves of the enlarged heading");
+                step = Step.Unmarked;
+                rpc.Send("nvim_command", "NagiMarkClear");
+                break;
+            case Step.Unmarked when grid.HeadingOverlay(grid[1][10].Style, 1).mark < 0:
+                if (Pixels() != original) throw new IOException("Clearing a heading box left stale pixels");
                 step = Step.Shrink;
                 rpc.Send("nvim_command", """
                     lua local g = nagi.g

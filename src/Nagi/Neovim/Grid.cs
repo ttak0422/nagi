@@ -7,11 +7,13 @@ namespace Nagi.Neovim;
 readonly record struct Cell(string? Text, int Style);
 enum FloatRole { None, Border, Shadow, ShadowThrough }
 readonly record struct Style(int Foreground, int Background, bool Reverse, bool Bold, bool Italic, bool Underline,
-    bool Strikethrough = false, int Decoration = 0, int Selection = -1, FloatRole Float = FloatRole.None, int Blend = 0);
+    bool Strikethrough = false, int Decoration = 0, int Selection = -1, FloatRole Float = FloatRole.None, int Blend = 0,
+    int MarkColor = -1, List<int>? Anchors = null);
 
 sealed partial class Grid(Action<Grid, bool> present)
 {
     public readonly SplitViews Views = new();
+    public readonly ArrowLayout Arrows = new();
     public readonly KittyGraphics Graphics = new();
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -24,15 +26,20 @@ sealed partial class Grid(Action<Grid, bool> present)
     public BackgroundSettings Wallpaper { get; internal set; } = BackgroundSettings.Default;
     int foreground = 0xeeeeee;
     readonly Dictionary<int, Style> styles = new();
+    public void LayoutArrows() => Arrows.Layout(VisibleLayers, styles, Background);
 
-    public int HeadingSelection(int id, int level) =>
-        styles.TryGetValue(id, out var s) && s.Decoration == level ? s.Selection : -1;
+    public (int selection, int mark) HeadingOverlay(int id, int level) =>
+        styles.TryGetValue(id, out var s) && s.Decoration == level ? (s.Selection, s.MarkColor) : (-1, -1);
 
     public int Blend(int id) => styles.TryGetValue(id, out var s) ? s.Blend : 0;
 
-    public (int fg, int bg, int flags) Colors(int id, bool cursor, int? defaultBackground = null)
+    public (int fg, int bg, int flags) Colors(int id, bool cursor, int? defaultBackground = null) =>
+        Colors(id, cursor, defaultBackground, out _);
+
+    public (int fg, int bg, int flags) Colors(int id, bool cursor, int? defaultBackground, out int markColor)
     {
         if (!styles.TryGetValue(id, out var s)) s = new(-1, -1, false, false, false, false);
+        markColor = s.MarkColor;
         int fg = s.Foreground < 0 ? foreground : s.Foreground;
         int bg = s.Background;
         // Reversed text and cursors need the actual Normal color for their ink.
@@ -295,12 +302,12 @@ sealed partial class Grid(Action<Grid, bool> present)
                         break;
                     case "hl_attr_define":
                         int id = r.ReadInt32();
-                        var style = ReadStyle(ref r);
+                        var style = ReadStyle(ref r, out int special);
                         n -= 2;
                         if (n >= 2)
                         {
                             r.Skip(); // cterm attributes
-                            style = ReadDecoration(ref r, style);
+                            style = ReadDecoration(ref r, style, special);
                             n -= 2;
                         }
                         styles[id] = style;
@@ -349,6 +356,8 @@ sealed partial class Grid(Action<Grid, bool> present)
                         n -= 3;
                         break;
                     case "flush":
+                        if (Arrows.Active)
+                            foreach (var layer in layers) layer.ChangingBuffer = false;
                         updating = false;
                         Flush();
                         tableGrid = 0;
@@ -360,14 +369,14 @@ sealed partial class Grid(Action<Grid, bool> present)
     }
 
     // ext_hlstate preserves group names even when all headings use the same color.
-    Style ReadDecoration(ref MessagePackReader r, Style style)
+    Style ReadDecoration(ref MessagePackReader r, Style style, int special)
     {
         int heading = 0, selection = -1;
         int count = r.ReadArrayHeader();
         for (int i = count; i > 0; i--)
         {
             int id = -1;
-            bool visual = false, top = false, border = false;
+            bool visual = false, top = false, border = false, mark = false;
             var role = FloatRole.Border;
             for (int j = r.ReadMapHeader(); j > 0; j--)
             {
@@ -383,6 +392,14 @@ sealed partial class Grid(Action<Grid, bool> present)
                     default: r.Skip(); continue;
                 }
                 var name = r.ReadString().AsSpan();
+                if (name.StartsWith("NagiAnchor") && int.TryParse(name[10..], out int anchor) && anchor > 0)
+                {
+                    if (style.Anchors == null) style = style with { Anchors = [] };
+                    style.Anchors.Add(anchor);
+                }
+                if (name.StartsWith("NagiMark") &&
+                    (name.Length == 8 || (int.TryParse(name[8..], out int group) && group > 0)))
+                    mark = true;
                 if (name.SequenceEqual("FloatShadow")) role = FloatRole.Shadow;
                 if (name.SequenceEqual("FloatShadowThrough")) role = FloatRole.ShadowThrough;
                 if (name.StartsWith("NagiSvg") && int.TryParse(name[7..], out int slot) && slot is >= 1 and <= 64)
@@ -399,6 +416,13 @@ sealed partial class Grid(Action<Grid, bool> present)
                 if (prefix.SequenceEqual("NagiHeadingBottom")) heading = 8 + level;
             }
             if (border) style = style with { Float = role };
+            // A diagnostic underline can have its own special color. Recover
+            // the outline from the original group in a combined highlight.
+            if (mark)
+            {
+                int color = count > 1 && styles.TryGetValue(id, out var source) ? source.MarkColor : special;
+                style = style with { MarkColor = color };
+            }
             // A combined overlay includes the source line's background. Keep
             // the title's own colors and paint Visual at the scaled offsets.
             if (count == 1) continue;
@@ -409,9 +433,10 @@ sealed partial class Grid(Action<Grid, bool> present)
         return style with { Decoration = heading, Selection = selection };
     }
 
-    static Style ReadStyle(ref MessagePackReader r)
+    static Style ReadStyle(ref MessagePackReader r, out int special)
     {
         int fg = -1, bg = -1, blend = 0;
+        special = -1;
         bool reverse = false, bold = false, italic = false, underline = false, strike = false;
         for (int i = r.ReadMapHeader(); i > 0; i--)
         {
@@ -419,6 +444,7 @@ sealed partial class Grid(Action<Grid, bool> present)
             {
                 case "foreground": fg = r.ReadInt32(); break;
                 case "background": bg = r.ReadInt32(); break;
+                case "special": special = r.ReadInt32(); break;
                 case "blend": blend = r.ReadInt32(); break;
                 case "reverse": reverse = r.ReadBoolean(); break;
                 case "bold": bold = r.ReadBoolean(); break;

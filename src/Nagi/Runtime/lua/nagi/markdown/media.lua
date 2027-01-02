@@ -3,6 +3,7 @@ local preview = require('nagi.preview')
 local Media = {}
 Media.__index = Media
 local size_ns = api.nvim_create_namespace('nagi.markdown.size')
+local images = { image = true, html = true, svg = true }
 
 -- Track each occurrence across edits and scrolling. Different splits and
 -- identical diagrams can have independent widths.
@@ -18,7 +19,8 @@ function Media.resize(item, state, width)
     if not size then
       local col = item.col or 0
       local id = api.nvim_buf_set_extmark(view.buf, size_ns, item.first, col, {
-        end_col = col + 1, invalidate = true, undo_restore = false,
+        end_row = item.inline and item.first or item.first + 1, end_col = item.inline and col + 1 or 0,
+        invalidate = true, undo_restore = false,
       })
       size = { id = id, win = view.win, kind = item.kind }
       state.sizes[id], item.size = size, size
@@ -51,11 +53,12 @@ function Media.measure(item)
 
   local lines = item.last - item.first + 1
   item.rows = nil
-  if item.kind == 'image' or width then
+  if images[item.kind] or width then
     local limit
     if item.label_size then
       -- Bound the number of slices and keep each group reachable by scrolling.
-      limit = math.min(1024, lines * view.height)
+      local anchors = lines - (item.hide_fences and 2 or 0)
+      limit = math.min(1024, anchors * view.height)
     else
       -- A diagram may already occupy 24 rows in a short split.
       limit = item.inline and 1 or math.max(view.height, lines, item.kind == 'image' and 1 or 24)
@@ -114,7 +117,9 @@ function Media.width(item)
   if item.table_slice then columns, rows = #item.table_slice[1], item.table_rows end
   local width = math.min(columns * view.cell_width, rows * view.cell_height * item.width / item.height)
   if item.requested_width then return math.min(width, item.requested_width) end
-  if item.kind == 'image' then return math.min(width, item.width, item.pixels or item.width) end
+  if images[item.kind] then
+    return math.min(width, item.width, item.pixels or item.width)
+  end
   return width
 end
 
@@ -146,13 +151,22 @@ function Media.display(view, editing, added)
       else
         -- Cover trailing annotations without changing the width of the image.
         local padding = width > columns and { string.rep(' ', width - columns), 'Normal' }
+        local first, last = item.first, item.last
+        if item.hide_fences then
+          -- The host may already conceal either fence. Anchor every slice
+          -- to the body so a Markdown highlighter cannot cut off the image.
+          for _, row in ipairs({ first, last }) do
+            api.nvim_buf_set_extmark(buf, previews, row, 0, { conceal_lines = '' })
+          end
+          first, last = first + 1, last - 1
+        end
         local offset = 0
-        for line = item.first, item.last do
-          local stop = line == item.last and rows or offset + 1
+        for line = first, last do
+          local stop = line == last and rows or offset + 1
           if item.label_size then
             -- A cursor cannot land on virtual rows. Spread slices across
             -- the fence so each source line anchors at most one windowful.
-            stop = math.floor(rows * (line - item.first + 1) / (item.last - item.first + 1))
+            stop = math.floor(rows * (line - first + 1) / (last - first + 1))
           end
           local extra = {}
           for index = offset + 1, stop - 1 do
@@ -170,7 +184,7 @@ function Media.display(view, editing, added)
             priority = 65535,
           }
           -- An overlay alone lets long alt text or diagram source wrap between slices.
-          if item.kind == 'image' or item.label_size then
+          if item.conceal_source or item.label_size then
             opts.end_row, opts.conceal = line + 1, ''
           end
           api.nvim_buf_set_extmark(buf, previews, line, 0, opts)
@@ -225,12 +239,12 @@ function Media.new(view, state, ready)
   end
   return setmetatable({
     view = view, reuse = reuse, blocks = {}, ready = ready,
-    sizes = sizes,
+    sizes = sizes, embedded = state.inline ~= nil,
     dark = state.dark, bg = state.bg, editing = view.editing,
   }, Media)
 end
 
-function Media:add(kind, source, first, last, col, stop, pixels)
+function Media:add(kind, source, first, last, col, stop, pixels, fenced)
   local view, blocks, editing = self.view, self.blocks, self.editing
   if last < view.first or first >= view.stop or #blocks >= 64 or #source > 32768 or source == '' then
     return
@@ -261,6 +275,8 @@ function Media:add(kind, source, first, last, col, stop, pixels)
   item.table_slice, item.table_rows = nil, nil
   item.table_continuation = nil
   item.inline = col ~= nil
+  item.hide_fences = self.embedded and fenced
+  item.conceal_source = self.embedded or images[kind]
   local size = self.sizes[first] and self.sizes[first][col or 0]
   item.size = size and size.kind == kind and size or nil
   if item.width then Media.measure(item) end
@@ -309,7 +325,8 @@ function Media:inline(node, text, row, col, last, stop, path)
   end
   local block = standalone(node, row, col, last, stop, line, ending)
   if node:type() == 'image' then
-    if not path then
+    -- A chat message cannot request files from the user's machine.
+    if self.embedded or not path then
       return
     end
     path = path:gsub('^<(.*)>$', '%1')

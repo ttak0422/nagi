@@ -1,4 +1,5 @@
 #import "ImageView.h"
+#import "Arrows.h"
 #import "Rendering/Canvas.h"
 #import "Rendering/Images/PreviewSequence.h"
 #import <QuartzCore/QuartzCore.h>
@@ -52,6 +53,7 @@ static NSRect grid;
     if (NSIsEmptyRect(cells) || !_picture.contents) {
         [_timer invalidate];
         [self removeFromSuperview];
+        refreshArrows();
         return;
     }
     self.frame = NSMakeRect(NSMinX(grid) + NSMinX(cells)*CellW, NSMaxY(grid) - NSMaxY(cells)*CellH,
@@ -61,6 +63,7 @@ static NSRect grid;
         [host addSubview:self];
         if (_sequence) [self animate];
     }
+    self.needsLayout = YES;
 }
 
 - (void)layout {
@@ -79,6 +82,7 @@ static NSRect grid;
     [CATransaction setDisableActions:YES];
     _picture.frame = NSMakeRect(NSMidX(box) - w/2 + _offset.x, NSMidY(box) - h/2 + _offset.y, w, h);
     [CATransaction commit];
+    refreshArrows();
 }
 
 - (void)magnifyWithEvent:(NSEvent *)event {
@@ -117,6 +121,18 @@ void layoutImageViews(NSView *editor, NSRect surface) {
     host = editor;
     grid = surface;
     for (NagiImageView *view in views.objectEnumerator) [view layoutPage];
+}
+
+BOOL imageAnchor(int token, double u, double v, NSRect *rect) {
+    NagiImageView *view = views[@(token)];
+    NSRect r = view.picture.frame;
+    if (!view.superview || NSIsEmptyRect(r)) return NO;
+    NSPoint p = NSMakePoint(NSMinX(r) + u*NSWidth(r), NSMaxY(r) - v*NSHeight(r));
+    NSRect clip = view.visibleRect;
+    if (NSIsEmptyRect(clip) || p.x < NSMinX(clip) || p.x > NSMaxX(clip) ||
+        p.y < NSMinY(clip) || p.y > NSMaxY(clip)) return NO;
+    *rect = (NSRect){[view convertPoint:p toView:host], NSZeroSize};
+    return YES;
 }
 
 void openImage(int token, const char *path, ImageReady ready, ImageActivate activate) {
@@ -171,5 +187,6 @@ void closeImage(int token) {
         [view.timer invalidate];
         [view removeFromSuperview];
         [views removeObjectForKey:@(token)];
+        refreshArrows();
     });
 }
