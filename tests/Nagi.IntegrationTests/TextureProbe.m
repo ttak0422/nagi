@@ -640,3 +640,116 @@ void webClick(int button) {
         }
     });
 }
+
+static void inlineKey(NSWindow *window, NSString *text, unsigned short code, NSEventModifierFlags flags) {
+    [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code]];
+}
+
+static void inlineMouse(WKWebView *page, NSEventType type, CGFloat x, BOOL direct) {
+    NSRect rect = page.visibleRect;
+    NSPoint point = [page convertPoint:NSMakePoint(NSMinX(rect) + x * NSWidth(rect), NSMidY(rect)) toView:nil];
+    NSEvent *event = [NSEvent mouseEventWithType:type location:point modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:page.window.windowNumber
+        context:nil eventNumber:1 clickCount:1 pressure:1];
+    if (!direct) { [page.window sendEvent:event]; return; }
+    // The hidden window suppresses DOM mouse events. After checking focus
+    // through sendEvent:, dispatch the drag to AppKit's hit-tested view.
+    NSView *target = [page.window.contentView hitTest:point];
+    if (type == NSEventTypeLeftMouseDown) [target mouseDown:event];
+    else if (type == NSEventTypeLeftMouseDragged) [target mouseDragged:event];
+    else [target mouseUp:event];
+}
+
+static void scrollInlineHtml(WKWebView *page) {
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,-96);
+    [page scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+    CFRelease(wheel);
+}
+
+// 0 released, 1 pending, 2 interacted. Keep only a weak reference
+// so removing the clip view without releasing its document cannot pass.
+int inlineHtmlState(int figure) {
+    static __weak WKWebView *checked;
+    static BOOL reading;
+    static int status;
+    __block int state = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (checked) state = 1;
+        WKWebView *page = nil;
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            for (NSView *clip in window.contentView.subviews) {
+                for (NSView *view in clip.subviews) {
+                    if (![view isKindOfClass:NSClassFromString(@"NagiInlinePage")]) continue;
+                    if (page) { state = -1; return; }
+                    page = (WKWebView *)view;
+                }
+            }
+        }
+        if (!page) return;
+        state = 1;
+        if (page.isLoading || page.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(page.visibleRect)) return;
+        if (page.configuration.websiteDataStore.isPersistent ||
+            page.configuration.defaultWebpagePreferences.allowsContentJavaScript) { state = -2; return; }
+        if (page != checked) {
+            if (checked) { state = -8; return; }
+            checked = page;
+            status = 0;
+            inlineMouse(page, NSEventTypeLeftMouseDown, 0.5, NO);
+            inlineMouse(page, NSEventTypeLeftMouseUp, 0.5, NO);
+            if (page.window.firstResponder != page) { state = -6; return; }
+            // Allow WebKit to process the focus click before sending another gesture.
+            return;
+        }
+        if (status == 0) {
+            status = 1;
+            if (figure) {
+                inlineMouse(page, NSEventTypeLeftMouseDown, 0.5, YES);
+                inlineMouse(page, NSEventTypeLeftMouseDragged, 0.7, YES);
+                inlineMouse(page, NSEventTypeLeftMouseUp, 0.7, YES);
+            } else inlineKey(page.window, @"a", 0, NSEventModifierFlagCommand);
+        }
+        if (status == 2) {
+            inlineKey(page.window, @"\e", 53, 0);
+            if (page.window.firstResponder != page.window.contentView) { state = -7; return; }
+        }
+        state = status;
+        if (reading || status != 1) return;
+        reading = YES;
+        NSString *check = figure ? @"(() => {"
+            "const value = document.querySelector('input').valueAsNumber;"
+            "if (value <= 60) return 1;"
+            "return Number(document.querySelector('output').textContent) === value * 2 && "
+            "document.querySelector('[data-bar]').style.width === value + '%' ? 2 : -9; })()"
+            : @"(() => {"
+            "const body = document.body;"
+            "if (!body.innerText.includes('Native preview') || document.title || "
+            "body.querySelector('script,img,[src],[href],[onclick],[onerror],[oninput],input:not([type=range])')) return -3;"
+            "if (body.querySelector('output')?.textContent !== '60' || "
+            "body.querySelector('[data-bar]')?.style.width !== '30%') return -11;"
+            "if (document.scrollingElement.scrollHeight <= innerHeight) return -4;"
+            "if (!getSelection().toString().includes('Native preview')) return 1;"
+            "return scrollY > 0 ? 2 : 3; })()";
+        [page evaluateJavaScript:check completionHandler:^(id result, NSError *error) {
+            if (!figure && [result intValue] == 3) { reading = NO; scrollInlineHtml(page); return; }
+            if (!figure || error || [result intValue] != 2) {
+                reading = NO;
+                status = error ? -5 : [result intValue];
+                return;
+            }
+            // A live DOM can still have blank pixels. Check the cyan page above the red grid image.
+            WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
+            config.rect = NSMakeRect(0, 0, 4, 4);
+            [page takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *error) {
+                NSBitmapImageRep *bitmap = image ? [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation] : nil;
+                NSColor *color = [[bitmap colorAtX:1 y:1] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                status = !error && color.redComponent < 0.1 && color.greenComponent > 0.9 &&
+                    color.blueComponent > 0.9 ? 2 : -10;
+                reading = NO;
+            }];
+        }];
+    });
+    return state;
+}

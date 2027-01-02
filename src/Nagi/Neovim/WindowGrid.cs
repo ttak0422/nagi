@@ -28,7 +28,8 @@ sealed class WindowGrid(int id)
     Margins margins;
     public (int Width, int Height) Requested;
     Cell[] cells = [];
-    public readonly record struct Hit(int Row, int Start, int End, int Tag = 0, int Preview = 0);
+    public readonly record struct Hit(int Row, int Start, int End, int Tag = 0, int Preview = 0,
+        int Slice = 0, int Count = 0);
     public Hit[] Hits { get; private set; } = [];
     public readonly record struct Anchor(int Slot, int Row, int Start, int End);
     public List<Anchor>? Anchors { get; private set; }
@@ -39,7 +40,7 @@ sealed class WindowGrid(int id)
     static bool ClickableTag(int decoration) => decoration >= 128 && (decoration & 64) != 0;
 
     // Match drawPreview's token[:slice:count] and ignore clipped slice headers.
-    static int PreviewToken(ReadOnlySpan<Cell> cells)
+    static (int Token, int Slice, int Count) ReadPreview(ReadOnlySpan<Cell> cells)
     {
         Span<int> fields = stackalloc int[] { 0, 0, 0 };
         int field = 0;
@@ -47,11 +48,12 @@ sealed class WindowGrid(int id)
         foreach (var cell in cells)
         {
             if (cell.Text == ":" && field < 2) { field++; continue; }
-            if (cell.Text is not [>= '0' and <= '9'] || fields[field] > 10000000) return 0;
+            if (cell.Text is not [>= '0' and <= '9'] || fields[field] > 10000000) return default;
             fields[field] = fields[field] * 10 + cell.Text[0] - '0';
         }
-        if (field != 0 && (field != 2 || fields[1] >= fields[2] || fields[2] > 65535)) return 0;
-        return fields[0];
+        if (field == 0) return (fields[0], 0, 1);
+        if (field != 2 || fields[1] >= fields[2] || fields[2] > 65535) return default;
+        return (fields[0], fields[1], fields[2]);
     }
 
     // Share the scan of styled runs. Arrow anchors never receive mouse hits.
@@ -78,8 +80,8 @@ sealed class WindowGrid(int id)
                 {
                     // Selection highlights can split a single preview into several styles.
                     while (x < Width && styles.TryGetValue(row[x].Style, out var next) && next.Decoration == 16) x++;
-                    int token = PreviewToken(row[start..x]);
-                    if (token > 0) hits.Add(new(y, start, x, Preview: token));
+                    var (token, slice, count) = ReadPreview(row[start..x]);
+                    if (token > 0) hits.Add(new(y, start, x, Preview: token, Slice: slice, Count: count));
                 }
             }
         }

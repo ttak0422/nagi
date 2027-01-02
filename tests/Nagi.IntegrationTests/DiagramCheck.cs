@@ -12,6 +12,7 @@ sealed class DiagramCheck(bool customTheme)
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern int checkPreviewZoom(int token, int exercise);
     [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
+    [DllImport("TextureProbe")] static extern int inlineHtmlState(int figure = 0);
 
     static void Click(double col, double row, bool twice = false)
     {
@@ -42,7 +43,7 @@ sealed class DiagramCheck(bool customTheme)
     {
         Start, Preview, Larger, Smaller, Reset, Zoom, Unmapped, MapClick, TextClick, SingleClick, Recolor, DoubleClick,
         PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore,
-        ChatStreaming, ChatPreview, ChatDisabled
+        ChatStreaming, ChatPreview, ChatDisabled, InlinePage, InlineReleased, FigureSnapshot, FigurePage, FigureReleased
     }
     Step step;
     ulong original;
@@ -362,6 +363,90 @@ sealed class DiagramCheck(bool customTheme)
             case Step.ChatDisabled when grid[1][0].Text == "`" && grid[2][0].Text == "<" && grid[5][0].Text == "#" && grid[7][0].Text == "I":
                 if (cellPixel(currentTexture(), 12, 2) == 0xff3281)
                     throw new IOException("Chat HTML pixels remained after disabling inline preview");
+                step = Step.InlinePage;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.bo.modifiable = true
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'# Agent','```html',
+                      '<div style="height:1800px;background:cyan" onclick="document.title=1">' ..
+                      '<div data-bar="n" style="height:100px;background:red"></div><a href="#target">Native preview</a>' ..
+                      '<input type="range" id="n" value="30" oninput="document.title=4"><input type="file">' ..
+                      '<output for="n" data-factor="2"></output>' ..
+                      '<script>document.title=2</script><img src="data:," onerror="document.title=3"></div>', '```'})
+                    vim.bo.modifiable = false
+                    vim.cmd.NagiInline()
+                    -- WebKit can load and scroll without triggering an editor redraw.
+                    vim.b.inline_timer = vim.fn.timer_start(40, function()
+                      vim.api.nvim_win_set_cursor(0, {vim.fn.line('.'), vim.fn.col('.') == 1 and 3 or 0})
+                    end, {['repeat']=-1})
+                    """);
+                break;
+            case Step.InlinePage when preview:
+                if (cellPixel(currentTexture(), 4, 2) != 0xff0000 || cellPixel(currentTexture(), 20, 2) != 0x00ffff)
+                    throw new IOException("The grid snapshot did not apply the slider's initial bar width");
+                int htmlState = inlineHtmlState();
+                if (htmlState < 0) throw new IOException($"Invalid inline HTML view: {htmlState}");
+                if (htmlState != 2) break;
+                step = Step.InlineReleased;
+                rpc.Send("nvim_command", "NagiInline");
+                break;
+            case Step.InlineReleased when grid[1][0].Text == "`" && grid[2][0].Text == "<" && inlineHtmlState() == 0:
+                step = Step.FigureSnapshot;
+                rpc.Send("nvim_command", """
+                    lua
+                    local api, preview = vim.api, require('nagi.preview')
+                    vim.o.mouse = 'a'
+                    vim.bo.modifiable = true
+                    api.nvim_buf_set_lines(0, 0, -1, false, {'Figure  Demo  gF open', '', 'Tail'})
+                    vim.bo.modifiable = false
+                    local view = { buf = api.nvim_get_current_buf(), tab = api.nvim_get_current_tabpage(),
+                      media = api.nvim_create_namespace('chat.figure'), width = api.nvim_win_get_width(0) }
+                    local item = { kind = 'image', dark = false, bg = 0, view = view, first = 1, last = 1,
+                      columns = view.width, source = vim.fs.dirname(vim.env.NAGI_WEB_FIXTURE)..'/figure.svg' }
+                    view.blocks, nagi.test_figure = { item }, item
+                    preview.enqueue(item, function() require('nagi.markdown.media').display(view) end)
+                    preview.pump()
+                    """);
+                break;
+            case Step.FigureSnapshot when preview:
+                if (cellPixel(currentTexture(), 12, 3) != 0xff0000 || inlineHtmlState() != 0)
+                    throw new IOException("Expected the figure snapshot before the document arrived");
+                token = currentToken;
+                step = Step.FigurePage;
+                rpc.Send("nvim_command", """
+                    lua
+                    local html = [[<!doctype html><html><head><style>
+                      html, body { margin: 0; background: cyan }
+                      input { position: absolute; left: 10%; width: 80%; top: 50%; margin: -16px 0 0; height: 32px }
+                      [data-bar] { background: blue; height: 8px }
+                    </style></head><body>
+                      <input type="range" id="x" min="0" max="100" value="50">
+                      <output for="x" data-factor="2"></output><div data-bar="x"></div>
+                    </body></html>]]
+                    local attach = require('nagi.preview').attach_html
+                    assert(not attach(nagi.test_figure, string.rep('x', 160 * 1024 + 1), 920))
+                    assert(attach(nagi.test_figure, html, 920))
+                    assert(not attach(nagi.test_figure, html, 920))
+                    """);
+                break;
+            case Step.FigurePage:
+                if (grid.Y != 0 || currentToken != token || cellPixel(currentTexture(), 12, 3) != 0xff0000)
+                    throw new IOException("Interacting with a figure moved the cursor or cleared its snapshot");
+                int figureState = inlineHtmlState(1);
+                if (figureState < 0) throw new IOException($"Invalid live figure: {figureState}");
+                if (figureState != 2) break;
+                step = Step.FigureReleased;
+                rpc.Send("nvim_command", """
+                    lua
+                    local item = nagi.test_figure
+                    require('nagi.preview').release(item)
+                    assert(not require('nagi.preview').attach_html(item, '<div>Late</div>', 920))
+                    vim.api.nvim_buf_clear_namespace(0, item.view.media, 0, -1)
+                    nagi.test_figure = nil
+                    """);
+                break;
+            case Step.FigureReleased when !preview && inlineHtmlState(1) == 0:
+                rpc.Send("nvim_command", "call timer_stop(b:inline_timer) | set mouse&");
                 return true;
         }
         return false;

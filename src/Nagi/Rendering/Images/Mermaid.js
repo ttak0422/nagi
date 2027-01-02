@@ -23,7 +23,7 @@ function htmlPreview() {
   const tags = new Set((
     'a abbr article aside b blockquote br caption cite code dd del div dl dt em figcaption figure footer ' +
     'h1 h2 h3 h4 h5 h6 header hr i ins kbd li main mark nav ol p pre q s samp section small span strong ' +
-    'sub sup table tbody td tfoot th thead tr u ul var wbr'
+    'sub sup table tbody td tfoot th thead tr u ul var wbr details summary input label output'
   ).split(' '));
   // Read the parsed longhands so e.g. a background may contribute a color
   // without ever contributing an image, import, or other resource reference.
@@ -45,6 +45,21 @@ function htmlPreview() {
     const el = document.createElement(node.localName);
     if (node.localName === 'pre') el.style.whiteSpace = 'pre-wrap';
     if (node.localName === 'a') el.style.textDecoration = 'underline';
+    // Keep native controls and declarative slider bindings. A missing or
+    // unsupported type must never turn into an editable field.
+    if (node.localName === 'input') {
+      if (!['range', 'radio', 'checkbox'].includes(node.type)) return;
+      el.type = node.type;
+      for (const attr of ['id', 'name', 'min', 'max', 'step', 'value', 'checked']) {
+        if (node.hasAttribute(attr)) el.setAttribute(attr, node.getAttribute(attr));
+      }
+    }
+    if (node.localName === 'details') el.open = node.open;
+    if (node.localName === 'label' || node.localName === 'output') {
+      if (node.hasAttribute('for')) el.setAttribute('for', node.getAttribute('for'));
+      if (node.hasAttribute('data-factor')) el.dataset.factor = node.dataset.factor;
+    }
+    if (node.hasAttribute('data-bar')) el.dataset.bar = node.dataset.bar;
     for (let i = 0; i < node.style.length; i++) {
       const prop = node.style[i];
       if (properties.has(prop) || edges.test(prop)) el.style.setProperty(prop, node.style.getPropertyValue(prop));
@@ -64,8 +79,9 @@ function htmlPreview() {
   document.body.append(host);
   let height;
   try {
+    bindRanges(content);
     height = Math.ceil(content.getBoundingClientRect().height);
-    if (height <= 24 || height > 2048 || content.scrollWidth > htmlWidth || content.scrollHeight > height)
+    if (height <= 24 || height > 2048 || content.scrollHeight > 2048)
       throw new Error('Empty or oversized HTML preview');
   } finally {
     host.remove();
@@ -77,7 +93,9 @@ function htmlPreview() {
   box.setAttribute('height', height);
   box.append(content);
   root.append(box);
-  return { root, width: htmlWidth, height };
+  // Only the rebuilt DOM may enter the on-screen page. Keep the raster as
+  // a fallback while loading, scrolling or compositing overlapping windows.
+  return { root, width: htmlWidth, height, markup: content.outerHTML };
 }
 
 // Resolve inherited styles and group transforms at the original SVG size,
@@ -113,9 +131,9 @@ function measureLabels(root, width, height) {
 
 if (kind === 3) return rasterize(source);
 if (kind === 4) return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source));
-let root, width, height, labelSize;
+let root, width, height, labelSize, markup;
 if (kind === 5) {
-  ({ root, width, height } = htmlPreview());
+  ({ root, width, height, markup } = htmlPreview());
 } else if (kind === 1 || kind === 2) {
   await MathJax.startup.promise;
   MathJax.texReset();
@@ -169,5 +187,5 @@ root.style.width = w + 'px';
 root.style.height = h + 'px';
 const xml = new XMLSerializer().serializeToString(root);
 const png = await rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml), w, h);
-if (kind === 5) return [png, width, height];
+if (kind === 5) return [png, width, height, markup];
 return labelSize ? [png, width, height, labelSize] : png;

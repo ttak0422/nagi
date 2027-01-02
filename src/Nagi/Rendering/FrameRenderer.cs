@@ -9,6 +9,7 @@ static unsafe class FrameRenderer
     [DllImport("MacView")] static extern int beginFrame(int width, int height);
     [DllImport("MacView")] static extern void drawBackground(int first, int end, int background);
     [DllImport("MacView")] static extern int waitForPresentation();
+    [DllImport("MacView")] static extern void placeInlineHtml(InlineHtmlFrame* frames, int count);
     [StructLayout(LayoutKind.Sequential)]
     struct CursorSmear
     {
@@ -74,6 +75,7 @@ static unsafe class FrameRenderer
     }
 
     static readonly RowRenderer renderer = new();
+    static readonly InlineHtmlLayout inlineHtml = new();
     // The native frame callback is synchronous and scopes the autorelease pool.
     static Grid grid = null!;
     static Exception? failure;
@@ -107,6 +109,11 @@ static unsafe class FrameRenderer
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         if (submitted == 0 || (waitForCompletion && waitForPresentation() == 0))
             throw new IOException("Metal presentation failed");
+        if (inlineHtml.Update(source, repaint))
+        {
+            var frames = inlineHtml.Frames;
+            fixed (InlineHtmlFrame* data = frames) placeInlineHtml(data, frames.Length);
+        }
     }
 
     static void DrawLayer(WindowGrid layer, int start, int stop, double now, long stamp)
