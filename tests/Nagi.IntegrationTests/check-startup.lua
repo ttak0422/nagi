@@ -66,6 +66,7 @@ local options_ready, options_error = pcall(function()
   assert(g.window_padding.left == 8 and g.window_padding.right == padding.right)
   g.window_padding = nil
   assert(vim.deep_equal(g.window_padding, padding))
+  assert(vim.fn.exists(':NagiMirror') == 2 and type(nagi.web.mirror) == 'function')
   local persistent = g.web_persistent
   g.web_persistent = not persistent
   assert(g.web_persistent ~= persistent)

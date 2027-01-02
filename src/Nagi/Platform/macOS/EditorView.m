@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import "PreviewZoom.h"
 #import "WebView.h"
+#import "MirrorView.h"
+#import "BrowserSurface.h"
 #import "PdfView.h"
 #import "ImageView.h"
 #import "Arrows.h"
@@ -72,6 +74,7 @@ static void layoutSurface(NSSize size) {
     surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
     [CATransaction commit];
     layoutWebViews(window.contentView, surface.frame);
+    layoutMirror(window.contentView, surface.frame);
     layoutPdfViews(window.contentView, surface.frame);
     layoutImageViews(window.contentView, surface.frame);
     layoutArrows(window.contentView, surface.frame);
@@ -109,6 +112,7 @@ void setWindowPadding(int top, int bottom, int right, int left) {
         [self makeFirstResponder:focused];
 }
 - (void)sendEvent:(NSEvent *)event {
+    releaseBrowserFocus(self, event);
     if (zoomedPreview() || !handleWebEvent(self, event)) [super sendEvent:event];
 }
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -130,6 +134,11 @@ void setWindowPadding(int top, int bottom, int right, int left) {
 }
 - (void)windowDidResize:(NSNotification *)note {
     resizeGrid();
+}
+- (void)windowDidResignKey:(NSNotification *)note {
+    // Returning from the source browser should require a fresh click to type there.
+    NSResponder *focused = self.window.firstResponder;
+    if ([focused isKindOfClass:NagiBrowserSurface.class]) [(NagiBrowserSurface *)focused leavePage];
 }
 // AppKit ignores toggles during the animation. Two pending presses cancel out.
 - (void)requestFullScreenToggle {
@@ -235,6 +244,12 @@ void setWindowPadding(int top, int bottom, int right, int left) {
         NSEventModifierFlagOption | NSEventModifierFlagShift;
     if ((event.modifierFlags & mask) != NSEventModifierFlagCommand ||
         ![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return NO;
+    if ([self.window.firstResponder isKindOfClass:NagiBrowserSurface.class]) {
+        NagiBrowserSurface *page = (id)self.window.firstResponder;
+        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (text.length) [page insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
+        return YES;
+    }
     input("<D-v>", 0, 0);
     return YES;
 }
@@ -365,6 +380,7 @@ void toggleFullScreen(void) {
 void runView(void) { @autoreleasepool { [NSApp run]; } }
 void stopView(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        shutdownMirror();
         [NSApp stop:nil];
         [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
             location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil

@@ -11,6 +11,26 @@ public class GridTests : IDisposable
     public GridTests() => grid = new Grid((g, _) => { g.Compose(16); frames++; });
     public void Dispose() => grid.Graphics.Dispose();
 
+    [Test]
+    [Arguments("[0,\"\"]")]
+    [Arguments("[-1,\"\"]")]
+    [Arguments("[2147483648,\"\"]")]
+    [Arguments("[1,42]")]
+    [Arguments("[1,\"https://example.org\"]")]
+    public async Task MirrorRequiresValidTokenAndNoPresetSource(string args)
+    {
+        var reader = new MessagePackReader(MessagePackSerializer.ConvertFromJson(
+            $$"""["nagi_mirror_open",{{args}}]"""));
+        bool? accepted;
+        try
+        {
+            reader.ReadArrayHeader();
+            accepted = new UiEvents(grid, false).Request(ref reader);
+        }
+        finally { reader.Dispose(); }
+        await Assert.That(accepted).IsFalse();
+    }
+
     void InitializeGrid()
     {
         Redraw("grid_resize", 1, 4, 3);

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Nagi.Neovim;
 
-// Web, PDF and image views occupy AppKit subviews above a Neovim split.
+// Native views occupy AppKit subviews above a Neovim split.
 // Keep their grid attachment and popup handling identical.
 sealed unsafe partial class SplitViews
 {
@@ -14,6 +14,13 @@ sealed unsafe partial class SplitViews
     private static partial void closeWeb(int token);
     [LibraryImport("MacView")]
     private static partial void placeWeb(int token, int left, int top, int width, int height);
+
+    [LibraryImport("MacView")]
+    private static partial void openMirror(int token, delegate* unmanaged<int, void> activate);
+    [LibraryImport("MacView")]
+    private static partial void closeMirror(int token);
+    [LibraryImport("MacView")]
+    private static partial void placeMirror(int token, int left, int top, int width, int height, int attached);
 
     [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
     private static partial void openPdf(int token, string path, delegate* unmanaged<int, byte*, byte*, void> ready,
@@ -40,12 +47,13 @@ sealed unsafe partial class SplitViews
     [LibraryImport("MacView")]
     private static partial void placeImage(int token, int left, int top, int width, int height);
 
-    enum Kind { Web, Pdf, Image }
+    enum Kind { Web, Mirror, Pdf, Image }
 
     sealed class Page(Kind kind)
     {
         public readonly Kind Kind = kind;
         public int Window, Bar;
+        public bool Attached;
         public (int Left, int Top, int Width, int Height) Bounds;
     }
 
@@ -58,6 +66,14 @@ sealed unsafe partial class SplitViews
             uri.Scheme is not ("http" or "https" or "file")) return false;
         if (openWeb(token, uri.AbsoluteUri, PersistentWeb ? 1 : 0, &Program.ActivateView) == 0) return false;
         pages.Add(token, new(Kind.Web));
+        return true;
+    }
+
+    public bool TryOpenMirror(int token)
+    {
+        if (token <= 0 || pages.ContainsKey(token) || pages.Values.Any(page => page.Kind == Kind.Mirror)) return false;
+        openMirror(token, &Program.ActivateView);
+        pages.Add(token, new(Kind.Mirror));
         return true;
     }
 
@@ -94,6 +110,7 @@ sealed unsafe partial class SplitViews
         switch (page.Kind)
         {
             case Kind.Web: closeWeb(token); break;
+            case Kind.Mirror: closeMirror(token); break;
             case Kind.Pdf: closePdf(token); break;
             case Kind.Image: closeImage(token); break;
         }
@@ -113,12 +130,16 @@ sealed unsafe partial class SplitViews
         foreach (var (token, page) in pages)
         {
             var bounds = Bounds(page, layers);
-            if (bounds == page.Bounds) continue;
+            // Leaving the tab must stop a mirror even when a popup already covers it.
+            bool attached = page.Window != 0;
+            if (bounds == page.Bounds && (page.Kind != Kind.Mirror || attached == page.Attached)) continue;
             page.Bounds = bounds;
+            page.Attached = attached;
             var (left, top, width, height) = bounds;
             switch (page.Kind)
             {
                 case Kind.Web: placeWeb(token, left, top, width, height); break;
+                case Kind.Mirror: placeMirror(token, left, top, width, height, attached ? 1 : 0); break;
                 case Kind.Pdf: placePdf(token, left, top, width, height); break;
                 case Kind.Image: placeImage(token, left, top, width, height); break;
             }
