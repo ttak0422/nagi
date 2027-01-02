@@ -47,11 +47,15 @@ static NSWindow *fixture(NSRect frame) {
 
 static void checkPairing(void) {
     [NSApplication sharedApplication];
-    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-    NSWindow *editor = fixture(NSMakeRect(50, top - 560, 700, 500));
-    NSWindow *source = fixture(NSMakeRect(70, top - 450, 600, 400));
+    // Keep AppKit from shifting the fixtures below the menu bar. Browser
+    // coordinates still start at the top of the entire screen.
+    NSScreen *screen = NSScreen.screens.firstObject;
+    CGFloat left = NSMinX(screen.visibleFrame), top = NSMaxY(screen.visibleFrame);
+    CGFloat inset = NSMaxY(screen.frame) - top;
+    NSWindow *editor = fixture(NSMakeRect(left + 50, top - 560, 700, 500));
+    NSWindow *source = fixture(NSMakeRect(left + 70, top - 450, 600, 400));
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
-    NSDictionary *original = @{@"left":@70, @"top":@50, @"width":@600, @"height":@400};
+    NSDictionary *original = @{@"left":@(left + 70), @"top":@(inset + 50), @"width":@600, @"height":@400};
     for (int move = 0; move < 2; move++) {
         PairingProbe *probe = [PairingProbe new];
         __block BOOL ready = NO, failed = NO;
@@ -60,7 +64,7 @@ static void checkPairing(void) {
         probe.receive(@{@"type":@"hello", @"bounds":original});
         assert([probe.last[@"type"] isEqual:@"park"]);
         NSDictionary *bounds = probe.last[@"bounds"];
-        assert(([bounds isEqual:@{@"left":@62, @"top":@72, @"width":@676, @"height":@476}]));
+        assert(([bounds isEqual:@{@"left":@(left + 62), @"top":@(inset + 72), @"width":@676, @"height":@476}]));
         probe.receive(@{@"type":@"moved", @"bounds":bounds});
         // Reported coordinates alone are insufficient. WindowServer must agree.
         if (move) [source setFrame:NSInsetRect(editor.frame, 12, 12) display:YES];
