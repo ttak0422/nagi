@@ -39,6 +39,12 @@ function Media.clear_sizes(buf, state, win)
   end
 end
 
+-- HTML can grow taller as the text column narrows. Use the same scrollable
+-- layout as diagrams sized to match the editor font.
+local function spread_rows(item)
+  return item.kind == 'html' or item.label_size
+end
+
 function Media.measure(item)
   local view = item.view
   local width = item.size and item.size.width
@@ -55,10 +61,10 @@ function Media.measure(item)
   item.rows = nil
   if images[item.kind] or width then
     local limit
-    if item.label_size then
+    if spread_rows(item) then
       -- Bound the number of slices and keep each group reachable by scrolling.
-      local anchors = lines - (item.hide_fences and 2 or 0)
-      limit = math.min(1024, anchors * view.height)
+      if item.hide_fences then lines = lines - 2 end
+      limit = math.min(1024, lines * view.height)
     else
       -- A diagram may already occupy 24 rows in a short split.
       limit = item.inline and 1 or math.max(view.height, lines, item.kind == 'image' and 1 or 24)
@@ -160,12 +166,16 @@ function Media.display(view, editing, added)
           end
           first, last = first + 1, last - 1
         end
+        -- Keep Neovim's mouse hit testing on short diagram lines. A host
+        -- supplying its own snapshot need not know about source concealment.
+        local selectable = item.selectable and not item.label_size
+          and api.nvim_buf_get_lines(buf, first, last + 1, false)
         local offset = 0
         for line = first, last do
           local stop = line == last and rows or offset + 1
-          if item.label_size then
+          if spread_rows(item) then
             -- A cursor cannot land on virtual rows. Spread slices across
-            -- the fence so each source line anchors at most one windowful.
+            -- the body so each source line anchors at most one windowful.
             stop = math.floor(rows * (line - first + 1) / (last - first + 1))
           end
           local extra = {}
@@ -183,8 +193,10 @@ function Media.display(view, editing, added)
             virt_lines = extra,
             priority = 65535,
           }
-          -- An overlay alone lets long alt text or diagram source wrap between slices.
-          if item.conceal_source or item.label_size then
+          -- An overlay covers only the first screen row. Hide any line
+          -- that could wrap, even if the window currently uses nowrap.
+          local text = selectable and selectable[line - first + 1]
+          if not text or text:find('\t') or vim.fn.strdisplaywidth(text) >= width then
             opts.end_row, opts.conceal = line + 1, ''
           end
           api.nvim_buf_set_extmark(buf, previews, line, 0, opts)
@@ -276,7 +288,7 @@ function Media:add(kind, source, first, last, col, stop, pixels, fenced)
   item.table_continuation = nil
   item.inline = col ~= nil
   item.hide_fences = self.embedded and fenced
-  item.conceal_source = self.embedded or images[kind]
+  item.selectable = not self.embedded and not images[kind]
   local size = self.sizes[first] and self.sizes[first][col or 0]
   item.size = size and size.kind == kind and size or nil
   if item.width then Media.measure(item) end

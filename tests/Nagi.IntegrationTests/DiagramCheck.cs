@@ -255,14 +255,22 @@ sealed class DiagramCheck(bool customTheme)
             case Step.Disabled when grid[1][0].Text == "~" && grid[3][12].Text == "C" && grid[6][0].Text == "t":
                 step = Step.Sequence;
                 rpc.Send("nvim_command", """
-                    lua vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~mermaid','sequenceDiagram','participant E as Editor','participant R as Renderer','E->>R: Markdown','R-->>E: Preview','~~~','tail'}); vim.api.nvim_win_set_cursor(0,{1,0}); vim.cmd('NagiMarkdown')
+                    lua
+                    vim.cmd('setlocal wrap linebreak breakindent')
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'body','~~~mermaid','sequenceDiagram',
+                      '%% '..('source '):rep(vim.o.columns), 'participant E as Editor','participant R as Renderer',
+                      'E->>R: Markdown','R-->>E: Preview','~~~','tail'})
+                    vim.api.nvim_win_set_cursor(0,{1,0})
+                    vim.cmd('NagiMarkdown')
                     """);
                 break;
             case Step.Sequence when preview:
                 // A two-message sequence should not occupy the full 24-row preview.
-                int tail = 8;
-                while (tail <= 18 && grid[tail][0].Text != "t") tail++;
-                if (tail > 18) throw new IOException("Excess whitespace around sequence diagram");
+                int tail = 1;
+                for (; tail <= 18 && grid[tail][0].Text != "t"; tail++)
+                    if (grid.Colors(grid[tail][0].Style, false).flags >> 8 != 16)
+                        throw new IOException($"Wrapped source interrupted the Mermaid preview at row {tail}");
+                if (tail is < 9 or > 18) throw new IOException("Unexpected sequence diagram height");
                 original = headingRowHash(currentTexture(), 2);
                 token = currentToken;
                 step = Step.LightDiagram;
@@ -323,8 +331,9 @@ sealed class DiagramCheck(bool customTheme)
                     vim.cmd('bwipeout!')
                     vim.bo.buftype = 'nofile'
                     vim.bo.filetype = 'agentchat'
+                    vim.cmd('setlocal wrap linebreak breakindent')
                     vim.api.nvim_buf_set_lines(0,0,-1,false,{'# Agent','```html',
-                      '<div style="background-color:#ff3281;height:64px">Web</div>'})
+                      '<div title="'..('source '):rep(vim.o.columns)..'" style="background-color:#ff3281;height:64px">Web</div>'})
                     vim.api.nvim_win_set_cursor(0,{1,0})
                     vim.cmd.NagiInline()
                     """);
@@ -348,7 +357,7 @@ sealed class DiagramCheck(bool customTheme)
                     grid.Colors(grid[title + 1][2].Style, false).flags >> 8 != 9 || headingWidth(currentTexture(), title) == 0)
                     throw new IOException("Fenced chat heading did not render independently of the speaker label");
                 step = Step.ChatDisabled;
-                rpc.Send("nvim_command", "NagiInline");
+                rpc.Send("nvim_command", "setlocal nowrap | NagiInline");
                 break;
             case Step.ChatDisabled when grid[1][0].Text == "`" && grid[2][0].Text == "<" && grid[5][0].Text == "#" && grid[7][0].Text == "I":
                 if (cellPixel(currentTexture(), 12, 2) == 0xff3281)

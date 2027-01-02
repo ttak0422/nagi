@@ -174,6 +174,22 @@ local function skip_marker(buf)
   vim.fn.winrestview(position)
 end
 
+-- Keep Visual selections rendered outside the source range chosen by layout.
+local preview_concealcursor = 'nvc'
+
+local function conceal(state, win)
+  local opts = vim.wo[win][0]
+  local saved = state.windows[win] or { opts.conceallevel, opts.concealcursor }
+  state.windows[win] = saved
+  -- Remember changes made by the host so toggling off restores its settings.
+  if opts.conceallevel ~= 2 then
+    saved[1], opts.conceallevel = opts.conceallevel, 2
+  end
+  if opts.concealcursor ~= preview_concealcursor then
+    saved[2], opts.concealcursor = opts.concealcursor, preview_concealcursor
+  end
+end
+
 update = function(buf, force)
   local state = buffers[buf]
   if not state or not api.nvim_buf_is_loaded(buf) then
@@ -195,6 +211,7 @@ update = function(buf, force)
     local visible = api.nvim_win_get_tabpage(win) == tab
     -- Keep hidden windows intact until an edit or theme change invalidates them.
     if visible or (view and not invalid) then
+      if visible then conceal(state, win) end
       view = view or View.new(buf, win, split)
       if view.split ~= split then view:scope(split) end
       old[win], views[win] = nil, view
@@ -239,22 +256,6 @@ end
 function nagi._cell_metrics(width, height, points)
   metrics.width, metrics.height, metrics.points = width, height, points
   nagi._refresh_metrics()
-end
-
--- Keep Visual selections rendered outside the source range chosen by layout.
-local preview_concealcursor = 'nvc'
-
-local function conceal(state, win)
-  local opts = vim.wo[win][0]
-  local saved = state.windows[win] or { opts.conceallevel, opts.concealcursor }
-  state.windows[win] = saved
-  -- Remember changes made by the host so toggling off restores its settings.
-  if opts.conceallevel ~= 2 then
-    saved[1], opts.conceallevel = opts.conceallevel, 2
-  end
-  if opts.concealcursor ~= preview_concealcursor then
-    saved[2], opts.concealcursor = opts.concealcursor, preview_concealcursor
-  end
 end
 
 local function restore(buf, state, win)
@@ -315,9 +316,6 @@ local function enable(buf, parser, inline)
   }
   local state = buffers[buf]
   if not inline then syntax.attach(buf, state) end
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    conceal(state, win)
-  end
   if not inline then code_view(buf, parser, state.fences) end
   local function on(events, callback)
     api.nvim_create_autocmd(events, { group = group, buffer = buf, callback = callback })
@@ -328,9 +326,9 @@ local function enable(buf, parser, inline)
     if saved then state.windows[api.nvim_get_current_win()] = { unpack(saved) } end
   end)
   on({ 'BufWinEnter', 'WinEnter' }, function()
-    local win = api.nvim_get_current_win()
-    conceal(state, win)
-    if not state.views[win] then schedule_view(buf, state) end
+    conceal(state, api.nvim_get_current_win())
+    -- A later host autocmd can change options without firing OptionSet.
+    schedule_view(buf, state)
   end)
   -- Replacing a buffer that still has another window skips BufWinLeave.
   on('BufLeave', function()
@@ -364,12 +362,7 @@ local function enable(buf, parser, inline)
       if ev.event == 'ModeChanged' and not view.editing then
         -- InsertLeave runs after ModeChanged. Filetype plugins can reset
         -- conceal there, exposing both the source and the preview.
-        vim.schedule(function()
-          if buffers[buf] == state and state.windows[win]
-            and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
-            conceal(state, win)
-          end
-        end)
+        schedule_view(buf, state)
       end
     elseif ev.event == 'CursorMoved' or ev.event == 'WinEnter' then
       if view and state.tick == api.nvim_buf_get_changedtick(buf) and view:move_cursor() then
@@ -484,6 +477,20 @@ local function refresh_previews()
   end
 end
 api.nvim_create_autocmd('OptionSet', { pattern = 'background', callback = refresh_previews })
+
+-- A host may reset conceal or change the available text width after attaching
+-- the preview. Recheck the window after its option changes have settled.
+api.nvim_create_autocmd('OptionSet', {
+  pattern = {
+    'conceallevel', 'concealcursor', 'number', 'relativenumber', 'numberwidth',
+    'signcolumn', 'foldcolumn', 'statuscolumn',
+  },
+  callback = function()
+    local buf = api.nvim_get_current_buf()
+    local state = buffers[buf]
+    if state and state.views[api.nvim_get_current_win()] then schedule_view(buf, state) end
+  end,
+})
 
 api.nvim_create_autocmd('ColorScheme', {
   callback = function()
