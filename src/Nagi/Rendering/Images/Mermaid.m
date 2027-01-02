@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "Rendering/Canvas.h"
 #import "Platform/macOS/PreviewZoom.h"
+#import "Platform/macOS/InlineHtml.h"
 
 // One offscreen page, created lazily. Only immutable snapshots cross from
 // AppKit to the RPC reader. The Lua side serializes and cancels requests.
@@ -30,6 +31,7 @@ static Completion complete;
 @property(nonatomic,strong) id bitmap;
 @property(nonatomic) NSSize size;
 @property(nonatomic) double labelSize;
+@property(nonatomic,copy) NSString *markup;
 @end
 @implementation PreviewSnapshot
 + (instancetype)decode:(id)result type:(int)type measure:(BOOL)measure {
@@ -37,8 +39,10 @@ static Completion complete;
     // supply the label size in the same coordinate system as those dimensions.
     NSArray *natural = [result isKindOfClass:NSArray.class] ? result : nil;
     if (natural) {
-        if (!((measure && natural.count == 4) || ((type == 3 || type == 5) && natural.count == 3))) return nil;
-        for (NSUInteger i = 1; i < natural.count; i++) {
+        if (type == 5) {
+            if (natural.count != 4 || ![natural[3] isKindOfClass:NSString.class]) return nil;
+        } else if (!((measure && natural.count == 4) || (type == 3 && natural.count == 3))) return nil;
+        for (NSUInteger i = 1; i < (measure ? 4 : 3); i++) {
             NSNumber *value = natural[i];
             if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue <= 0)
                 return nil;
@@ -58,6 +62,7 @@ static Completion complete;
     snapshot.size = natural ? NSMakeSize([natural[1] doubleValue], [natural[2] doubleValue])
                             : NSMakeSize(CGImageGetWidth(bitmap)/Scale, CGImageGetHeight(bitmap)/Scale);
     snapshot.bitmap = CFBridgingRelease(bitmap);
+    if (type == 5) snapshot.markup = natural[3];
     if (measure && natural) snapshot.labelSize = [natural[3] doubleValue];
     return snapshot;
 }
@@ -120,8 +125,9 @@ static void finish(int token, PreviewSnapshot *snapshot) {
         if (previewType <= 2 || previewType == 5) vectors[@(token)] = cacheKey;
         CGFloat width = previewType == 3 ? MIN(size.width, requestedWidth) : previewType == 5 ? size.width : 0;
         storeImage(token, (__bridge id)image, width);
+        if (snapshot.markup) registerInlineHtml(token, snapshot.markup, size, [cacheKey[3] intValue]);
         if (cacheKey) [snapshots setObject:snapshot forKey:cacheKey
-            cost:CGImageGetBytesPerRow(image)*CGImageGetHeight(image)];
+            cost:CGImageGetBytesPerRow(image)*CGImageGetHeight(image) + snapshot.markup.length * sizeof(unichar)];
     }
     cacheKey = nil;
     retirePageWhenIdle();
@@ -269,6 +275,7 @@ int setPreviewWidth(int token, double width) {
         if (!images[key] || [zoomWidths[key] doubleValue] == width) return 0;
         if (width > 0) zoomWidths[key] = @(width);
         else [zoomWidths removeObjectForKey:key];
+        dispatch_async(dispatch_get_main_queue(), ^{ resizeInlineHtml(token, width); });
         return 1;
     }
 }
@@ -321,6 +328,7 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
 void releasePreview(int token) {
     dispatch_async(dispatch_get_main_queue(), ^{
         closePreviewZoom(token);
+        releaseInlineHtml(token);
         [vectors removeObjectForKey:@(token)];
         @synchronized (images) {
             id entry = images[@(token)];

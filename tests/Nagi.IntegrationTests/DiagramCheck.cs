@@ -12,6 +12,7 @@ sealed class DiagramCheck(bool customTheme)
     [DllImport("TextureProbe")] static extern int cellPixel(nint texture, int x, int y);
     [DllImport("TextureProbe")] static extern int checkPreviewZoom(int token, int exercise);
     [DllImport("TextureProbe")] static extern void pointerEvent(int action, double col, double row);
+    [DllImport("TextureProbe")] static extern int inlineHtmlState();
 
     static void Click(double col, double row, bool twice = false)
     {
@@ -42,7 +43,7 @@ sealed class DiagramCheck(bool customTheme)
     {
         Start, Preview, Larger, Smaller, Reset, Zoom, Unmapped, MapClick, TextClick, SingleClick, Recolor, DoubleClick,
         PaleLight, PaleDark, Annotation, Source, Edited, Disabled, Sequence, LightDiagram, DarkDiagram, Fence, EditFence, Light, Restore,
-        ChatStreaming, ChatPreview, ChatDisabled
+        ChatStreaming, ChatPreview, ChatDisabled, InlinePage, InlineReleased
     }
     Step step;
     ulong original;
@@ -362,6 +363,30 @@ sealed class DiagramCheck(bool customTheme)
             case Step.ChatDisabled when grid[1][0].Text == "`" && grid[2][0].Text == "<" && grid[5][0].Text == "#" && grid[7][0].Text == "I":
                 if (cellPixel(currentTexture(), 12, 2) == 0xff3281)
                     throw new IOException("Chat HTML pixels remained after disabling inline preview");
+                step = Step.InlinePage;
+                rpc.Send("nvim_command", """
+                    lua
+                    vim.bo.modifiable = true
+                    vim.api.nvim_buf_set_lines(0,0,-1,false,{'# Agent','```html',
+                      '<div style="height:1800px" onclick="document.title=1"><a href="#target">Native preview</a>' ..
+                      '<script>document.title=2</script><img src="data:," onerror="document.title=3"></div>', '```'})
+                    vim.bo.modifiable = false
+                    vim.cmd.NagiInline()
+                    -- WebKit can load and scroll without triggering an editor redraw.
+                    vim.b.inline_timer = vim.fn.timer_start(40, function()
+                      vim.api.nvim_win_set_cursor(0, {1, vim.fn.col('.') == 1 and 3 or 0})
+                    end, {['repeat']=-1})
+                    """);
+                break;
+            case Step.InlinePage when preview:
+                int htmlState = inlineHtmlState();
+                if (htmlState < 0) throw new IOException($"Invalid inline HTML view: {htmlState}");
+                if (htmlState != 2) break;
+                step = Step.InlineReleased;
+                rpc.Send("nvim_command", "NagiInline");
+                break;
+            case Step.InlineReleased when grid[1][0].Text == "`" && grid[2][0].Text == "<" && inlineHtmlState() == 0:
+                rpc.Send("nvim_command", "call timer_stop(b:inline_timer)");
                 return true;
         }
         return false;

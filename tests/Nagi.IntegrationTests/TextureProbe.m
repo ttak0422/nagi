@@ -640,3 +640,77 @@ void webClick(int button) {
         }
     });
 }
+
+static void inlineKey(NSWindow *window, NSString *text, unsigned short code, NSEventModifierFlags flags) {
+    [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code]];
+}
+
+// A click hands the wheel to the inline document. Observe WebKit's actual
+// scroll position asynchronously, since the editor may draw another frame first.
+static void scrollInlineHtml(WKWebView *page) {
+    NSRect rect = page.visibleRect;
+    NSPoint point = [page convertPoint:NSMakePoint(NSMidX(rect), NSMidY(rect)) toView:nil];
+    for (NSEventType type = NSEventTypeLeftMouseDown; type <= NSEventTypeLeftMouseUp; type++) {
+        [page.window sendEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:page.window.windowNumber
+            context:nil eventNumber:1 clickCount:1 pressure:1]];
+    }
+    inlineKey(page.window, @"a", 0, NSEventModifierFlagCommand);
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,-96);
+    [page scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+    CFRelease(wheel);
+}
+
+// 0 released, 1 pending, 2 visible and scrolled. Keep only a weak reference
+// so removing the clip view without releasing its document cannot pass.
+int inlineHtmlState(void) {
+    static __weak WKWebView *checked;
+    static BOOL reading;
+    static int status;
+    __block int state = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (checked) state = 1;
+        WKWebView *page = nil;
+        for (NSWindow *window in NSApp.windows) {
+            if (![window.title isEqual:@"Nagi"]) continue;
+            for (NSView *clip in window.contentView.subviews) {
+                for (NSView *view in clip.subviews) {
+                    if (![view isKindOfClass:NSClassFromString(@"NagiInlinePage")]) continue;
+                    if (page) { state = -1; return; }
+                    page = (WKWebView *)view;
+                }
+            }
+        }
+        if (!page) return;
+        state = 1;
+        if (page.isLoading || page.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(page.visibleRect)) return;
+        if (page.configuration.websiteDataStore.isPersistent ||
+            page.configuration.defaultWebpagePreferences.allowsContentJavaScript) { state = -2; return; }
+        if (page != checked) {
+            checked = page;
+            status = 1;
+            scrollInlineHtml(page);
+            if (page.window.firstResponder != page) { state = -6; return; }
+        }
+        if (status == 2) {
+            inlineKey(page.window, @"\e", 53, 0);
+            if (page.window.firstResponder != page.window.contentView) { state = -7; return; }
+        }
+        state = status;
+        if (reading || status != 1) return;
+        reading = YES;
+        [page evaluateJavaScript:@"(() => {"
+            "const body = document.body;"
+            "if (!body.innerText.includes('Native preview') || document.title || "
+            "body.querySelector('script,img,[src],[href],[onclick],[onerror]')) return -3;"
+            "if (document.scrollingElement.scrollHeight <= innerHeight) return -4;"
+            "return scrollY > 0 && getSelection().toString().includes('Native preview') ? 2 : 1; })()"
+            completionHandler:^(id result, NSError *error) {
+                reading = NO;
+                status = error ? -5 : [result intValue];
+            }];
+    });
+    return state;
+}

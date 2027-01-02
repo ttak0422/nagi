@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import "PreviewZoom.h"
 #import "WebView.h"
+#import "InlineHtml.h"
 #import "MirrorView.h"
 #import "BrowserSurface.h"
 #import "PdfView.h"
@@ -73,6 +74,7 @@ static void layoutSurface(NSSize size) {
     [CATransaction setDisableActions:YES];
     surface.frame = CGRectMake(padding.left, padding.bottom, w, h);
     [CATransaction commit];
+    layoutInlineHtml(window.contentView, surface.frame);
     layoutWebViews(window.contentView, surface.frame);
     layoutMirror(window.contentView, surface.frame);
     layoutPdfViews(window.contentView, surface.frame);
@@ -113,7 +115,8 @@ void setWindowPadding(int top, int bottom, int right, int left) {
 }
 - (void)sendEvent:(NSEvent *)event {
     releaseBrowserFocus(self, event);
-    if (zoomedPreview() || !handleWebEvent(self, event)) [super sendEvent:event];
+    if (zoomedPreview() || (!handleInlineHtmlEvent(self, event) && !handleWebEvent(self, event)))
+        [super sendEvent:event];
 }
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
