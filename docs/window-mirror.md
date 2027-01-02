@@ -1,65 +1,88 @@
-# 開いているウィンドウを Nagi に映す
+# Mirror a macOS window in a Neovim split with NagiMirror
 
-`:NagiMirror` で、macOS の共有ピッカーから選んだウィンドウを Neovim の右分割に表示します。ブラウザでログイン済みなら、そのまま同じページが映ります。Nagi はブラウザを起動せず、プロファイルの複製や Cookie の読み出しも行いません。`:NagiWeb` は引き続き独立した WebKit のデータストアを使います。
+Run `:NagiMirror` to view an open window alongside your code. You can mirror any window offered by the macOS sharing picker. For Google Chrome and Microsoft Edge, you can also control the page from Nagi.
 
-| モード | 必要なもの | 操作する場所 |
+The mirror shows the original window, including any signed-in session. Nagi does not start a browser, duplicate the tab, copy a profile or read cookies. `:NagiWeb` uses a separate WebKit data store.
+
+| Mode | Requirements | Where to interact |
 | --- | --- | --- |
-| 閲覧（既定） | macOS 14 以降 | 元のアプリ |
-| 操作 | macOS 15.2 以降、Chrome または Edge、Nagi Mirror 拡張機能と中継プログラム | Nagi に映ったページ内 |
+| View only (default) | macOS 14 or later | In the original app |
+| Control | macOS 15.2 or later, Chrome or Edge, the Nagi Mirror extension and its native host | Inside the mirrored page |
 
-## 閲覧する
+## View a window with `:NagiMirror`
 
-1. ブラウザで対象のページを開きます。**同じウィンドウでタブを切り替えると、切り替え先も表示されます。** 見せたいタブだけ別ウィンドウに移しておくと安心です。
-2. Nagi で `:NagiMirror` を実行し、**Choose Window…** をクリックします。macOS の共有ピッカーで対象のウィンドウを 1 つ選びます。
-3. 閲覧中はキー入力が Neovim に届きます。macOS 15.2 以降で共有元を判別できた場合、**Show App** または映像のダブルクリックで元のアプリに戻れます。同じアプリに複数のウィンドウがある場合は、切り替え先を確認してください。
-4. **Stop** で共有を停止します。分割を閉じたり、別の Neovim タブに移ったりしても共有は止まります。元のブラウザは開いたままです。
+1. Open the window you want to share. **The mirror follows the entire window.** If you switch browser tabs, the new tab appears in Nagi too. To share only one tab, drag it into its own window.
+2. Run `:NagiMirror` in Nagi. Click **Choose Window…** in the split on the right and select a window in the macOS picker.
+3. In view-only mode, keystrokes go to Neovim. On macOS 15.2 or later, if Nagi can identify the source app, click **Show App** or double-click the mirror to switch to that app. If the app has several windows, check which one came to the front.
+4. Click **Stop** to end sharing. Closing the split or switching to another Neovim tab also stops the stream. The original window stays open.
 
-Lua では `local buf = nagi.web.mirror()` でバッファ番号を取得できます。ミラーは同時に 1 つまでで、再実行すると既存の分割に移動します。
+Nagi supports one mirror at a time. Running the command again focuses the existing split. The Lua call `local buf = nagi.web.mirror()` returns the mirror's buffer number.
 
-## Chrome や Edge を Nagi から操作する
+## Control a Chrome or Edge tab
 
-### 初回の設定
+### Install the Nagi Mirror extension and Native Messaging host
 
-閲覧だけなら設定は不要です。操作には [debugger](https://developer.chrome.com/docs/extensions/reference/api/debugger) という強い権限を持つ拡張機能を使います。信頼できるコードだけを読み込み、管理対象のブラウザでは組織のポリシーを確認してください。
+Skip this setup for view-only use. The extension requests the powerful [`debugger` permission](https://developer.chrome.com/docs/extensions/reference/api/debugger). Only load code you trust. On a managed browser, check your organization's policies on extensions and [Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
 
-1. Xcode Command Line Tools または C コンパイラのある環境で、リポジトリのルートから `sh browser/install-host.sh chrome` を実行します。Edge を使う場合は `sh browser/install-host.sh edge` です。選んだブラウザ用に、このユーザーの [Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) ホストを登録します。
-2. Chrome の `chrome://extensions` または Edge の `edge://extensions` で開発者モードを有効にし、「パッケージ化されていない拡張機能を読み込む」から `browser/extension` フォルダを選択します。読み込んだフォルダはそのまま残してください。
-3. ツールバーから **Nagi Mirror** を選べることを確認します。登録する拡張機能の ID は `banblhplmkkcacboiaolabcgdnecefeh` です。
+1. From the repository root, run the [installer](../browser/install-host.sh) for your browser. It requires a C compiler such as the one in Xcode Command Line Tools and registers the native host for your macOS user account.
+2. Open the extensions page for that browser and enable **Developer mode**.
+3. Click **Load unpacked** and select the [`browser/extension` directory](../browser/extension). Keep the directory in place.
+4. Check that **Nagi Mirror** is available from the browser toolbar. Its extension ID is `banblhplmkkcacboiaolabcgdnecefeh`.
 
-### 接続と切断
+| Browser | Install command | Extensions page |
+| --- | --- | --- |
+| Google Chrome | `sh browser/install-host.sh chrome` | `chrome://extensions` |
+| Microsoft Edge | `sh browser/install-host.sh edge` | `edge://extensions` |
 
-1. HTTP または HTTPS のページを、タブが 1 枚だけの通常ウィンドウで開きます。すでに開いているタブはタブバーからドラッグして別ウィンドウに移せます。Nagi はタブを複製しません。全画面や最大化を解除し、サイドパネル、縦型タブ、ドッキングした開発者ツールを閉じてください。
-2. 閲覧の手順でそのウィンドウを映します。**Control** を押し、60 秒以内に同じウィンドウのツールバーで **Nagi Mirror** をクリックします。**Control** は macOS から Chrome または Edge のウィンドウを識別できたときだけ表示されます。
-3. 接続するとブラウザにデバッグ中の表示が出ます。元のウィンドウは Nagi の背面に収まる大きさと位置に移ります。Nagi が手前に戻らないときは ⌘Tab で切り替えてください。
-4. ミラーのページ内をクリックすると文字を入力できます。左クリック、ドラッグ、スクロール、IME の確定文字、⌘V によるテキストの貼り付け、矢印キー、Enter、Tab、削除キーなどに対応します。文字入力と貼り付けは 1 回 4,096 UTF-16 コード単位までです。ページ遷移後は入力先をもう一度クリックしてください。Esc で Neovim に入力を戻せます。
-5. **Disconnect** または拡張機能の再クリックで閲覧に戻ります。タブの追加や切り替え、ブラウザの移動やリサイズ、デバッガーの切断でも操作を終了します。切断時に自分で配置を変更していなければ、元の位置と大きさへの復元を試みます。映像も止めるには **Stop** を押します。
+### Connect and use the mirrored page
 
-接続待ちが時間切れになる場合は拡張機能のアイコンにポインタを合わせてエラーを確認してください。
+1. Open an HTTP or HTTPS page in a normal window with one tab. Exit full screen, restore the window if maximized, and close side panels and docked DevTools. Turn off vertical tabs.
+2. Share that window with `:NagiMirror`. Click **Control** in Nagi, then click **Nagi Mirror** in the toolbar of the **same browser window** within 60 seconds.
+3. The browser displays a debugging notice. The extension moves and resizes the browser window to fit behind Nagi. If Nagi stays in the background, press ⌘Tab to switch back.
+4. Click inside the mirrored page to type. Nagi forwards left clicks, drags, scrolling, committed IME text, plain text pasted with ⌘V, arrow keys, Enter, Tab, Backspace and Delete. Each text insertion or paste is limited to 4,096 UTF-16 code units. Click the page again after navigation. Press Esc to return keyboard focus to Neovim.
+5. Click **Disconnect** or click the extension again to return to view-only mode. The extension tries to restore the original window position and size if the window has stayed where the extension placed it. Click **Stop** to end sharing as well.
 
-### 同じページをブラウザで操作する
+### Switch back to the original browser window
 
-- **⌘Tab で一時的に切り替える**と、接続したままブラウザを直接操作できます。Nagi に戻ったときは Neovim にキー入力が届きます。ミラー内の入力を再開するには、もう一度ページをクリックします。
-- 操作中に **Show Window** を押すと、拡張機能がデバッガーを切断し、共有していたウィンドウを元の位置と大きさに戻して前面に出します。ミラーは閲覧を続けます。ブラウザのメニューや別ウィンドウの認証画面、macOS のパスキーなどを使うときに便利です。操作を再開するには再度 **Control** で接続してください。
+- **⌘Tab** lets you work directly in the browser while staying connected. When you return to Nagi, keystrokes go to Neovim until you click the mirrored page again.
+- **Show Window** disconnects the debugger and tries to restore the paired window and bring it to the front. The mirror stays visible. Use the original browser for its menus, separate sign-in windows and macOS passkey prompts. Click **Control** to pair again.
 
-閲覧中の **Show App** はアプリ単位の切り替えです。複数のウィンドウから共有元を指定して前面に出せるのは、拡張機能と接続した操作中だけです。
+Only **Show Window** targets the paired window. In view-only mode, **Show App** activates the application.
 
-### 削除する
+### Troubleshoot pairing, window managers and paused video
 
-接続を切り、ブラウザの拡張機能一覧から Nagi Mirror を削除します。中継プログラムと登録ファイルを削除するには、次のディレクトリ内の `io.github.ttak0422.nagi.mirror` と `io.github.ttak0422.nagi.mirror.json` の 2 ファイルを取り除きます。
+| Symptom | What to check |
+| --- | --- |
+| **Control** is missing | Nagi needs macOS 15.2 or later and must be able to identify the selected window as Chrome or Edge. |
+| Pairing times out | Hover over the extension icon for an error message. Check that you installed the native host for the browser you selected. |
+| Pairing fails or control disconnects | A tiling window manager may override the requested position or size. Moving or resizing the browser window, adding or switching tabs, or detaching the debugger ends control. |
+| The video stops updating | Restore the source window if minimized. Moving it off screen or hiding the app with ⌘H can interrupt updates. Protected content may be unavailable. |
 
-- Chrome は `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`
-- Edge は `~/Library/Application Support/Microsoft Edge/NativeMessagingHosts/`
+The original window stays open behind Nagi during control. Moving Nagi can reveal it.
 
-## 映像と入力の扱い
+### Uninstall the extension and native host
 
-どちらのモードも [ScreenCaptureKit のピッカー](https://developer.apple.com/videos/play/wwdc2023/10053/?time=344)で選んだ単一ウィンドウを共有します。画面全体の収録権限やアクセシビリティ権限は要求しません。音声の取得、映像のファイル保存、Neovim への映像転送も行いません。[ウィンドウの映像](https://developer.apple.com/videos/play/wwdc2022/10155/)を IOSurface 付きのサンプルバッファのまま AVFoundation に渡し、長辺を最大 2,560 ピクセル、更新を最大 30 fps に抑えます。
+Disconnect and remove **Nagi Mirror** from the browser's extensions page. Delete `io.github.ttak0422.nagi.mirror` and `io.github.ttak0422.nagi.mirror.json` from the directory for that browser.
 
-元のウィンドウは実際に開いたままです。Nagi を動かすと背面のブラウザが見える場合があります。最小化すると更新が止まります。画面外への移動、アプリ全体を隠す操作（⌘H）、保護されたコンテンツの表示は保証されません。
+- Chrome uses `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`.
+- Edge uses `~/Library/Application Support/Microsoft Edge/NativeMessagingHosts/`.
 
-操作モードではユーザー専用の Unix ドメインソケットで中継プログラムと通信します。ブラウザのプロセスと移動前後のウィンドウ位置を照合してから、拡張機能が指定されたタブに Chrome DevTools Protocol（CDP）で接続します。入力内容は Nagi と中継プログラムを通ります。中継プログラムは内容を記録せず、外部から接続できるデバッグ用 TCP ポートも開きません。
+## ScreenCaptureKit video and Chrome DevTools Protocol (CDP) input
 
-## 開発時の確認
+Both modes capture the window selected in the [ScreenCaptureKit sharing picker](https://developer.apple.com/videos/play/wwdc2023/10053/?time=344). Nagi does not request screen-wide recording or Accessibility permissions. It does not capture audio, save video to disk or send frames through Neovim.
 
-`NAGI_TEST_WINDOW=hidden make check` で描画と入力、`sh browser/host/check.sh` で中継とウィンドウ照合、`node --test browser/worker.test.mjs` で拡張機能を検証できます。いずれも Chrome や Edge の起動は不要です。
+Nagi passes [IOSurface-backed sample buffers](https://developer.apple.com/videos/play/wwdc2022/10155/) directly to AVFoundation. Capture is capped at 30 fps and 2,560 pixels on the long edge. The image keeps its aspect ratio and is centered in the split. Nagi ignores clicks in the margins when forwarding input to the page.
 
-macOS で Chrome for Testing を別途自動起動する場合は、起動のたびに使い捨ての `--user-data-dir` と `--use-mock-keychain` を併用してください。プロファイルを分けただけでは「Chrome Safe Storage」へのアクセスを求められる場合があります。検証では個人のログイン情報を使わず、キーチェーンへのアクセスも許可しないでください。
+In control mode, Nagi communicates with the native host over a per-user Unix domain socket. Nagi checks the browser process and verifies the selected window's bounds before and after the move. The extension then attaches to the selected tab through CDP. Input passes through Nagi and the native host. The host does not log input or open a TCP debugging port.
+
+## Test NagiMirror
+
+Run these checks from the repository root. None requires launching Chrome or Edge.
+
+| Command | Coverage |
+| --- | --- |
+| `NAGI_TEST_WINDOW=hidden make check` | Rendering, input routing and packaged startup |
+| `sh browser/host/check.sh` | Native Messaging relay and window pairing |
+| `node --test browser/worker.test.mjs` | Extension behavior with simulated browser APIs |
+
+For separate automated runs of Chrome for Testing on macOS, use a disposable `--user-data-dir` together with `--use-mock-keychain` on every launch. A separate profile alone can still trigger a **Chrome Safe Storage** prompt. Keep personal credentials out of tests and decline Keychain access requests.
