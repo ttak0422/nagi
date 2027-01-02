@@ -33,11 +33,11 @@ static Completion complete;
 @end
 @implementation PreviewSnapshot
 + (instancetype)decode:(id)result type:(int)type measure:(BOOL)measure {
-    // Static images supply their natural dimensions. Measured diagrams also
+    // Images and HTML supply their natural dimensions. Measured diagrams also
     // supply the label size in the same coordinate system as those dimensions.
     NSArray *natural = [result isKindOfClass:NSArray.class] ? result : nil;
     if (natural) {
-        if (!((measure && natural.count == 4) || (type == 3 && natural.count == 3))) return nil;
+        if (!((measure && natural.count == 4) || ((type == 3 || type == 5) && natural.count == 3))) return nil;
         for (NSUInteger i = 1; i < natural.count; i++) {
             NSNumber *value = natural[i];
             if (![value isKindOfClass:NSNumber.class] || !isfinite(value.doubleValue) || value.doubleValue <= 0)
@@ -67,7 +67,7 @@ static NSUInteger sequenceBytes;
 static NSArray *cacheKey;
 static NSCache<NSArray *, PreviewSnapshot *> *snapshots;
 
-// Only live diagrams and math retain their bounded source and theme. A zoom
+// Diagrams, math and HTML retain their bounded source and theme. A zoom
 // shares the sandboxed page, but never replaces an inline snapshot or its size.
 static NSMutableDictionary<NSNumber *, NSArray *> *vectors;
 static int pendingZoom;
@@ -117,8 +117,9 @@ static void finish(int token, PreviewSnapshot *snapshot) {
     CGImageRef image = (__bridge CGImageRef)snapshot.bitmap;
     NSSize size = snapshot ? snapshot.size : NSZeroSize;
     if (image && complete) {
-        if (previewType <= 2) vectors[@(token)] = cacheKey;
-        storeImage(token, (__bridge id)image, previewType == 3 ? MIN(size.width, requestedWidth) : 0);
+        if (previewType <= 2 || previewType == 5) vectors[@(token)] = cacheKey;
+        CGFloat width = previewType == 3 ? MIN(size.width, requestedWidth) : previewType == 5 ? size.width : 0;
+        storeImage(token, (__bridge id)image, width);
         if (cacheKey) [snapshots setObject:snapshot forKey:cacheKey
             cost:CGImageGetBytesPerRow(image)*CGImageGetHeight(image)];
     }
@@ -170,7 +171,7 @@ static void render(int token, NSString *source, BOOL dark, int background) {
     NSDictionary *arguments = @{
         @"kind": @(previewType), @"source": source, @"dark": @(dark), @"bg": bg, @"density": @(Scale),
         @"styles": dark ? darkStyles : lightStyles, @"zoom": @(!complete),
-        @"optimizeSize": @(measure),
+        @"optimizeSize": @(measure), @"htmlWidth": previewType == 5 ? cacheKey[4] : @0,
     };
     [page callAsyncJavaScript:renderScript arguments:arguments
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
@@ -215,7 +216,7 @@ static void startPreview(int token, int type, NSString *source, int dark, int ba
     previewType = type;
     complete = callback;
     cacheKey = key;
-    PreviewSnapshot *cached = cacheKey ? [snapshots objectForKey:cacheKey] : nil;
+    PreviewSnapshot *cached = callback && cacheKey ? [snapshots objectForKey:cacheKey] : nil;
     if (cached) { finish(token,cached); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
         if (active != token || request != generation) return;
@@ -248,7 +249,7 @@ static void pumpZoom(void) {
     pendingZoom = 0;
     NSArray *key = vectors[@(token)];
     if (key && token == zoomedPreview())
-        startPreview(token,[key[0] intValue],key[1],[key[2] intValue],[key[3] intValue],NULL,nil);
+        startPreview(token,[key[0] intValue],key[1],[key[2] intValue],[key[3] intValue],NULL,key);
 }
 
 void zoomPreview(int token) {
@@ -283,7 +284,12 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
         CC_SHA256(text,(CC_LONG)strlen(text),digest);
         key = @[@(type),[NSData dataWithBytes:digest length:sizeof(digest)]];
-    } else if (source && source.length <= 32768) key = vectorKey(type,source,dark,background);
+    } else if (source && source.length <= 32768) {
+        key = vectorKey(type,source,dark,background);
+        // Wrapping changes both the bitmap and its aspect ratio. Keep the
+        // layout width in the cache key and reuse it when sharpening a zoom.
+        if (type == 5) key = [key arrayByAddingObject:@(limit > 0 ? MAX(64,MIN(1024,limit)) : 800)];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         if ((active && complete) || pendingPreview || !source || token <= 0 || (type != 3 && source.length > 32768)) {
             callback(token,0,0,0);

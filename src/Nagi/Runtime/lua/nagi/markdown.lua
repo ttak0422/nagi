@@ -1,6 +1,7 @@
 -- One preview per buffer, with a layout for each window across tabs.
 local api = vim.api
 local layout = require('nagi.markdown.layout')
+local regions = require('nagi.markdown.regions')
 local syntax = require('nagi.markdown.syntax')
 local View = require('nagi.markdown.view')
 local Media = require('nagi.markdown.media')
@@ -58,7 +59,7 @@ function nagi._table_move(line, col, goal, want)
 end
 
 ---Identify the rendered Markdown preview under the cursor in the current window.
----@return 'mermaid'|'image'|'math'|nil
+---@return 'mermaid'|'image'|'math'|'html'|'svg'|nil
 function nagi.markdown.media_at_cursor()
   local item = current_media(0)
   return item and (item.kind == 'inline' and 'math' or item.kind)
@@ -159,7 +160,7 @@ local function skip_marker(buf)
     return
   end
   local state = buffers[buf]
-  if not state or state.tick ~= api.nvim_buf_get_changedtick(buf) then
+  if not state or state.inline or state.tick ~= api.nvim_buf_get_changedtick(buf) then
     return
   end
   local row, col = unpack(api.nvim_win_get_cursor(0))
@@ -210,8 +211,7 @@ update = function(buf, force)
   state.views, state.tick = views, tick
   state.dark, state.bg = dark, bg
   for _, view in ipairs(ranges) do
-    local tree = state.parser:parse({ view.first, view.stop })[1]
-    layout.apply(view, state, tree:root(), ready)
+    layout.apply(view, state, ready)
   end
   preview.pump()
   skip_marker(buf)
@@ -288,13 +288,17 @@ local function disable(buf, unloading)
     restore(buf, state, win)
   end
   buffers[buf] = nil
-  if not unloading then syntax.detach(buf, state) end
-  code_view(buf)
+  if state.inline then
+    if state.unwatch then state.unwatch() end
+    regions.clear(buf)
+  else
+    if not unloading then syntax.detach(buf, state) end
+    code_view(buf)
+  end
   api.nvim_del_augroup_by_id(state.group)
 end
 
-local function enable(buf)
-  local parser = syntax.parser(buf)
+local function enable(buf, parser, inline)
   if not parser then
     return vim.notify('Markdown parser unavailable', vim.log.levels.WARN)
   end
@@ -302,6 +306,7 @@ local function enable(buf)
   local group = api.nvim_create_augroup('NagiMarkdown' .. buf, {})
   buffers[buf] = {
     parser = parser,
+    inline = inline,
     group = group,
     views = {},
     sizes = {},
@@ -309,11 +314,11 @@ local function enable(buf)
     fences = vim.treesitter.query.parse('markdown', '(fenced_code_block) @block'),
   }
   local state = buffers[buf]
-  syntax.attach(buf, state)
+  if not inline then syntax.attach(buf, state) end
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     conceal(state, win)
   end
-  code_view(buf, parser, state.fences)
+  if not inline then code_view(buf, parser, state.fences) end
   local function on(events, callback)
     api.nvim_create_autocmd(events, { group = group, buffer = buf, callback = callback })
   end
@@ -373,9 +378,17 @@ local function enable(buf)
       skip_marker(buf)
     end
   end)
-  on({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, function()
-    update(buf)
-  end)
+  if inline then
+    -- Plugins can write to a visible window without focusing it. Coalesce
+    -- writes and wait for textlock to end before touching any decorations.
+    local function changed() schedule_view(buf, state) end
+    state.unwatch = parser:register_cbs({ on_bytes = changed })
+    on('BufReadPost', changed)
+  else
+    on({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, function()
+      update(buf)
+    end)
+  end
   on('BufEnter', function()
     if not state.views[api.nvim_get_current_win()] or state.tick ~= api.nvim_buf_get_changedtick(buf) then
       update(buf)
@@ -410,6 +423,9 @@ api.nvim_create_autocmd({ 'VimResized', 'WinResized', 'WinScrolled', 'TabEnter' 
 
 api.nvim_create_user_command('NagiMarkdown', function()
   local buf = api.nvim_get_current_buf()
+  if buffers[buf] and buffers[buf].inline then
+    return vim.notify('Disable NagiInline first', vim.log.levels.WARN)
+  end
   if buffers[buf] then
     vim.b[buf].nagi_markdown_disabled = true
     return disable(buf)
@@ -418,8 +434,46 @@ api.nvim_create_user_command('NagiMarkdown', function()
     return vim.notify('NagiMarkdown requires a Markdown buffer', vim.log.levels.WARN)
   end
   vim.b[buf].nagi_markdown_disabled = nil
-  enable(buf)
+  enable(buf, syntax.parser(buf))
 end, { desc = 'Toggle Markdown preview for this buffer' })
+
+---Preview closed fences in a host buffer, or replace the set of rendered
+---regions. Line ranges are zero-based, end-exclusive. An empty list disables.
+---@param buf integer Use 0 for the current buffer.
+---@param ranges? {start_row:integer,end_row:integer,filetype:string}|{start_row:integer,end_row:integer,filetype:string}[]
+function nagi.render(buf, ranges)
+  if buf == 0 then buf = api.nvim_get_current_buf() end
+  assert(api.nvim_buf_is_loaded(buf), 'expected a loaded buffer')
+  local state = buffers[buf]
+  ranges = regions.validate(buf, ranges)
+  if ranges and #ranges == 0 then
+    if state and state.inline then disable(buf) end
+    return
+  end
+  assert(vim.bo[buf].buftype ~= 'terminal', 'terminal buffers do not preserve Markdown source lines')
+  assert(not state or state.inline, 'disable NagiMarkdown first')
+  if not state then return enable(buf, regions.parser(buf), regions.set(buf, ranges)) end
+  if not ranges and state.inline.all then return end
+  state.inline = regions.set(buf, ranges)
+  update(buf, true)
+end
+
+api.nvim_create_user_command('NagiInline', function(opts)
+  local buf = api.nvim_get_current_buf()
+  local ranges
+  if opts.range > 0 then
+    ranges = { start_row = opts.line1 - 1, end_row = opts.line2, filetype = opts.args ~= '' and opts.args or 'fences' }
+  elseif opts.args ~= '' then
+    return vim.notify('Specify a line range for a filetype', vim.log.levels.WARN)
+  elseif buffers[buf] and buffers[buf].inline then
+    ranges = {}
+  end
+  local ok, err = pcall(nagi.render, buf, ranges)
+  if not ok then vim.notify(err, vim.log.levels.WARN) end
+end, {
+  range = true, nargs = '?', desc = 'Toggle fenced previews or render a line range',
+  complete = function() return { 'fences', 'markdown', 'mermaid', 'math', 'html', 'svg' } end,
+})
 
 local function refresh_previews()
   local dark, bg = vim.o.background == 'dark', normal_bg()
@@ -447,6 +501,7 @@ return {
     api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
       callback = function(ev)
         local buf = ev.buf
+        if buffers[buf] and buffers[buf].inline then return end
         if vim.bo[buf].filetype ~= 'markdown' then
           if buffers[buf] then
             disable(buf)
@@ -460,7 +515,7 @@ return {
             return
           end
           if vim.bo[buf].filetype == 'markdown' and vim.bo[buf].buftype == '' and vim.fn.bufwinid(buf) ~= -1 then
-            enable(buf)
+            enable(buf, syntax.parser(buf))
           end
         end)
       end,

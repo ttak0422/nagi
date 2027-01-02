@@ -2,6 +2,60 @@
 
 Open a Markdown file and run `:NagiMarkdown` to turn the preview on or off.
 
+## Preview code blocks in a chat
+
+Run `:NagiInline` in a Neovim chat buffer to preview fenced blocks. Run it again to return to the source.
+The command works in read-only and `nofile` buffers. It keeps the buffer's text, filetype, mappings and Tree-sitter highlighter.
+Nagi temporarily adjusts the window's conceal options and restores them when you turn the preview off.
+Use Neovim 0.13 with the Markdown and Markdown inline parsers. Terminal buffers are unsupported.
+
+Both `:NagiInline` and `:NagiMarkdown` recognize these fence labels, using backticks or tildes.
+
+| Label | Preview |
+| --- | --- |
+| `markdown`, `md` | Headings, lists, tables, emphasis and nested media blocks |
+| `mermaid` | Diagram |
+| `math` | Display equation |
+| `svg` | Static image |
+| `html` | Static text, tables and layout with a subset of inline CSS |
+
+Nagi waits for the closing fence, so a partial reply stays readable during streaming.
+The HTML preview ignores scripts, event handlers, external resources, stylesheets and link targets.
+Raw HTML outside a labeled block stays as text. Inline mode skips Markdown image requests to local files and URLs.
+Media blocks are limited to 128 lines including the fences and 32 KiB of content. A failed preview leaves the source visible.
+
+To enable fence detection automatically, replace `agentchat` with your plugin's filetype (see `:setlocal filetype?`).
+
+```lua
+if vim.g.nagi then
+  vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'agentchat',
+    callback = function(ev) nagi.render(ev.buf) end,
+  })
+end
+```
+
+### Limit previews to assistant replies
+
+Whole-buffer detection includes matching examples in prompts and tool output.
+Select the lines of a reply and run `:'<,'>NagiInline` to scan only those lines.
+Use `:'<,'>NagiInline markdown` to render a reply that has no outer fence.
+You can also give a line range and one of the other labels, such as `:12,16NagiInline mermaid`.
+
+Plugins can call `nagi.render` after updating the buffer. Pass one range or an ordered list of non-overlapping ranges.
+Each call replaces the previous set. Rows start at zero and exclude `end_row`.
+
+```lua
+nagi.render(0, {
+  { start_row = 2, end_row = 8, filetype = 'markdown' },
+  { start_row = 12, end_row = 20, filetype = 'fences' },
+})
+```
+
+Here the first reply is Markdown throughout. Only closed, labeled blocks in the second reply get previews.
+Nagi tracks each range as earlier lines move. Pass updated ranges when appending to a reply, replacing its boundary lines or regenerating the conversation.
+Use `nagi.render(0, {})` to clear the previews. Buffer `0` means the current buffer.
+
 ## Move through wrapped table rows
 
 Nagi leaves navigation keys unmapped.

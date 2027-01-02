@@ -138,7 +138,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding window
         string source = r.ReadString() ?? "";
         int dark = r.ReadBoolean() ? 1 : 0;
         int bg = r.ReadInt32();
-        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, _ => 0 };
+        int type = r.ReadString() switch { "math" => 1, "inline" => 2, "image" => 3, "svg" => 4, "html" => 5, _ => 0 };
         return new(token, type, source, dark, bg < 0 ? grid.Background : bg);
     }
 
@@ -171,7 +171,7 @@ sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding window
         var v = ReadPreview(ref r);
         int limit = r.ReadInt32();
         if (v.Type == 3) _ = Task.Run(() => LoadImage(v.Token, v.Source, limit));
-        else renderPreview(v.Token, v.Type, v.Source, v.Dark, v.Background, 0, &Program.PreviewReady);
+        else renderPreview(v.Token, v.Type, v.Source, v.Dark, v.Background, limit, &Program.PreviewReady);
     }
 
     async Task LoadImage(int token, string path, int limit)

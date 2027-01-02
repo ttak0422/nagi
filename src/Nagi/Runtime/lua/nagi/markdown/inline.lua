@@ -1,6 +1,5 @@
 local api = vim.api
 local ts = vim.treesitter
-local syntax = require('nagi.markdown.syntax')
 local width = vim.fn.strdisplaywidth
 local M = {}
 local inline
@@ -70,7 +69,7 @@ function M.definition(view, row, editing)
   return true
 end
 
-function M.apply(view, state, root, headings, table_rows, media)
+function M.apply(view, parser, root, headings, table_rows, media, manual_conceal)
   local buf, editing = view.buf, view.editing
   inline = inline
     or ts.query.parse(
@@ -116,15 +115,19 @@ function M.apply(view, state, root, headings, table_rows, media)
       view:replace(row, col, stop, text, group)
     end
   end
-  state.parser:for_each_tree(function(tree, lang)
-    if lang:lang() ~= 'markdown_inline' then
-      return
-    end
+  local children = parser:children().markdown_inline
+  if not children then return hidden, images, styles end
+  -- A parser can contain multiple independent replies. Don't descend into
+  -- injections in code samples, or visit another reply's inline markup.
+  local start, _, finish, col = root:range()
+  local stop_row = math.min(view.stop, finish + (col > 0 and 1 or 0))
+  children:for_each_tree(function(tree, lang)
+    if lang ~= children then return end
     local first, _, last = tree:root():range()
-    if first >= view.stop or last < view.first then
+    if first < start or first >= stop_row or last < view.first then
       return
     end
-    if not syntax.can_reveal or table_rows[first] == 'preview' or headings[first] then
+    if manual_conceal or table_rows[first] == 'preview' or headings[first] then
       hidden_widths(buf, tree, hidden, headings, styles)
     end
     for _, node in inline:iter_captures(tree:root(), buf, view.first, view.stop) do
@@ -146,7 +149,7 @@ function M.apply(view, state, root, headings, table_rows, media)
       elseif node:type() == 'emphasis_delimiter' then
         -- A host can replace the highlighter without the default conceal rules.
         -- Headings and tables already account for these in their layout.
-        if syntax.can_reveal and row ~= editing and not headings[row] and not table_rows[row] then
+        if not manual_conceal and row ~= editing and not headings[row] and not table_rows[row] then
           view:decorate(row, col, { end_col = stop, conceal = '' })
         end
       elseif node:type() == 'html_tag' then

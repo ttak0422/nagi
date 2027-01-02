@@ -4,6 +4,7 @@ local heading = require('nagi.markdown.heading')
 local inline = require('nagi.markdown.inline')
 local render_table = require('nagi.markdown.table')
 local Media = require('nagi.markdown.media')
+local regions = require('nagi.markdown.regions')
 local syntax = require('nagi.markdown.syntax')
 local M = {}
 local blocks
@@ -21,39 +22,12 @@ local function marker(view, row, col, stop, text, group)
   view:decorate(row, col, { end_col = stop, conceal = text, hl_group = group })
 end
 
-local function fences(view, state, root, media)
-  local buf = view.buf
-  for _, node in state.fences:iter_captures(root, buf, view.first, view.stop) do
-    local first, col = node:start()
-    local last = node:named_child(node:named_child_count() - 1)
-    if col == 0 and last and last:type() == 'fenced_code_block_delimiter' and last:start() > first + 1 then
-      local stop = last:start()
-      local lang = api.nvim_buf_get_lines(buf, first, first + 1, false)[1]:match('^[`~]+%s*(%S+)')
-      local preview = lang == 'mermaid' or lang == 'math'
-      if not preview then
-        -- Inline padding must participate in cursor positioning before redraw.
-        for row = math.max(first + 1, view.first), math.min(stop, view.stop) - 1 do
-          view:mark(row, 0, {
-            virt_text = { { '  ', 'NagiCode' } },
-            virt_text_pos = 'inline',
-            right_gravity = false,
-          })
-        end
-      end
-      if preview and stop - first < 128 then
-        local lines = api.nvim_buf_get_lines(buf, first + 1, stop, false)
-        media:add(lang, table.concat(lines, '\n'), first, stop)
-      end
-    end
-  end
-end
-
 -- Collect block ranges, measure inline content, then draw the overlays
 -- whose dimensions depend on that content.
-function M.apply(view, state, root, ready)
+local function document(view, parser, root, media, host)
   local buf, editing = view.buf, view.editing
   local reveal_first, reveal_last = editing, editing
-  local media = Media.new(view, state, ready)
+  local manual_conceal = not host or not syntax.can_reveal
   local tables, headings, table_rows = {}, {}, {}
   blocks = blocks
     or ts.query.parse(
@@ -154,7 +128,7 @@ function M.apply(view, state, root, ready)
       end
     end
   end
-  local hidden, images, styles = inline.apply(view, state, root, headings, table_rows, media)
+  local hidden, images, styles = inline.apply(view, parser, root, headings, table_rows, media, manual_conceal)
   for row, h in pairs(headings) do
     heading.draw(view, row, h)
   end
@@ -165,15 +139,24 @@ function M.apply(view, state, root, ready)
     for pos, span in pairs(spans) do
       if span.text and not span.moved then
         view:replace(row, pos, span.stop, span.text, span.group)
-      elseif not syntax.can_reveal and row ~= editing and not table_rows[row] and span.conceal then
+      elseif manual_conceal and row ~= editing and not table_rows[row] and span.conceal then
         view:decorate(row, pos, { end_col = span.stop, conceal = span.conceal })
       end
     end
   end
-  fences(view, state, root, media)
   if syntax.can_reveal and reveal_first and reveal_first >= view.first and reveal_last < view.stop then
-    view:decorate(reveal_first, 0, { end_row = reveal_last + 1, end_col = 0, conceal = false })
+    local first, _, stop, col = root:range()
+    if reveal_first >= first and reveal_last < stop + (col > 0 and 1 or 0) then
+      view:decorate(reveal_first, 0, { end_row = reveal_last + 1, end_col = 0, conceal = false })
+    end
   end
+end
+
+-- The marks and media belong to the window, including when the last
+-- rendered block is deleted. Finalize once, after all documents are laid out.
+function M.apply(view, state, ready)
+  local media = Media.new(view, state, ready)
+  regions.draw(view, state, media, document)
   view:finish()
   media:finish()
 end

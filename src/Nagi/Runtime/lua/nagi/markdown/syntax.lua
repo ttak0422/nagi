@@ -4,7 +4,7 @@ local M = { can_reveal = vim.fn.has('nvim-0.13') == 1 }
 function M.register(buffers)
   -- Scope the extra injection patterns to buffers with preview enabled.
   vim.treesitter.query.add_predicate('nagi-preview?', function(_, _, buf)
-    return buffers[buf] ~= nil
+    return buffers[buf] ~= nil and not buffers[buf].inline
   end)
 
   -- Neovim already injects diff. Only supply the optional language after "diff".

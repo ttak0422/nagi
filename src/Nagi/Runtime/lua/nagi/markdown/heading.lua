@@ -11,11 +11,11 @@ function M.collect(view, headings, node, row, last, editing)
   if node:type() == 'atx_heading' then
     if row == editing then return end
     local line = api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
-    local prefix, spaces, text = line:match('^(#+)( +)(.+)$')
+    local pad, prefix, spaces, text = line:match('^( *)(#+)( +)(.+)$')
     if prefix and #prefix <= 6 and not line:find('\t') then
       text = vim.trim((text:gsub('%s+#+%s*$', '')))
       if width(text) > 0 then
-        local indent = #prefix + #spaces
+        local indent = #pad + #prefix + #spaces
         view.indents[row + 1] = indent
         headings[row] =
           { level = #prefix, text = text, indent = indent, cover = width(line), hidden = {}, spans = {} }
