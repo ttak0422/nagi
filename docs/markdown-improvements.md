@@ -17,12 +17,10 @@ Both `:NagiInline` and `:NagiMarkdown` recognize these fence labels, using backt
 | `mermaid` | Diagram |
 | `math` | Display equation |
 | `svg` | Static image |
-| `html` | Static text, tables and layout with a subset of inline CSS |
+| `html` | Selectable WebKit content with a subset of inline CSS |
 
 Nagi waits for the closing fence, so a partial reply stays readable during streaming.
 Ordinary text follows the window's `wrap` setting. Once a media preview appears, wrapped source lines stay hidden until you edit or select the block.
-HTML lays out its contents at the available text width even with `nowrap`. If a tall preview looks small in a short split, place the cursor on it and run `:NagiMarkdownOverlay` to inspect it.
-The HTML preview ignores scripts, event handlers, external resources, stylesheets and link targets.
 Raw HTML outside a labeled block stays as text. Inline mode skips Markdown image requests to local files and URLs.
 Media blocks are limited to 128 lines including the fences and 32 KiB of content. A failed preview leaves the source visible.
 
@@ -36,6 +34,18 @@ if vim.g.nagi then
   })
 end
 ```
+
+### Read an inline HTML preview
+
+Nagi displays `html` blocks and HTML ranges directly in a WKWebView. The page uses the available text width up to 1024 points, even with `nowrap`. Tall content can scroll inside the preview without shrinking the text.
+
+- Scroll over an unfocused preview to move through the conversation.
+- Click inside the preview to scroll its contents or drag to select text. Use Command-C to copy the selection.
+- Press Escape or click outside to return to Neovim. Control-W returns to Neovim and starts a window command.
+
+Nagi rebuilds the page from supported elements and inline styles. The preview uses a nonpersistent data store and ignores scripts, event handlers, external resources, stylesheets and link targets.
+
+Up to four previews use live views at a time. Nagi keeps an image for additional blocks, while a page loads, during smooth scrolling, when a floating window overlaps a preview and in CRT mode. `:NagiMarkdownOverlay` opens the image for closer inspection.
 
 ### Limit previews to assistant replies
 

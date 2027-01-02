@@ -36,10 +36,11 @@ end
 -- the last fractional cell to the original or requested width.
 function View:fit_image(image, columns, rows)
   local width = image.requested_width or math.min(image.width, image.pixels or image.width)
-  local scale = math.min(width / image.width,
-    columns * self.cell_width / image.width, rows * self.cell_height / image.height)
+  -- An HTML viewport can scroll. A height constraint must not shrink its text.
+  local scale = math.min(width, columns * self.cell_width) / image.width
+  if image.kind ~= 'html' then scale = math.min(scale, rows * self.cell_height / image.height) end
   return math.max(1, math.ceil(image.width * scale / self.cell_width - 1e-9)),
-    math.max(1, math.ceil(image.height * scale / self.cell_height - 1e-9))
+    math.max(1, math.min(rows, math.ceil(image.height * scale / self.cell_height - 1e-9)))
 end
 
 local function finish_marks(self)
