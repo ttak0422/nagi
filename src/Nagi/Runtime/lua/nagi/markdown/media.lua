@@ -120,6 +120,7 @@ end
 function Media.width(item)
   local view = item.view
   local columns, rows = dimensions(item)
+  if item.kind == 'html' then return math.min(columns * view.cell_width, item.requested_width or item.width) end
   if item.table_slice then columns, rows = #item.table_slice[1], item.table_rows end
   local width = math.min(columns * view.cell_width, rows * view.cell_height * item.width / item.height)
   if item.requested_width then return math.min(width, item.requested_width) end

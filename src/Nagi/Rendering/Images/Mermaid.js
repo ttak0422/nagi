@@ -65,7 +65,7 @@ function htmlPreview() {
   let height;
   try {
     height = Math.ceil(content.getBoundingClientRect().height);
-    if (height <= 24 || height > 2048 || content.scrollWidth > htmlWidth || content.scrollHeight > height)
+    if (height <= 24 || height > 2048 || content.scrollHeight > 2048)
       throw new Error('Empty or oversized HTML preview');
   } finally {
     host.remove();
@@ -77,7 +77,9 @@ function htmlPreview() {
   box.setAttribute('height', height);
   box.append(content);
   root.append(box);
-  return { root, width: htmlWidth, height };
+  // Only the rebuilt DOM may enter the on-screen page. Keep the raster as
+  // a fallback while loading, scrolling or compositing overlapping windows.
+  return { root, width: htmlWidth, height, markup: content.outerHTML };
 }
 
 // Resolve inherited styles and group transforms at the original SVG size,
@@ -113,9 +115,9 @@ function measureLabels(root, width, height) {
 
 if (kind === 3) return rasterize(source);
 if (kind === 4) return rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source));
-let root, width, height, labelSize;
+let root, width, height, labelSize, markup;
 if (kind === 5) {
-  ({ root, width, height } = htmlPreview());
+  ({ root, width, height, markup } = htmlPreview());
 } else if (kind === 1 || kind === 2) {
   await MathJax.startup.promise;
   MathJax.texReset();
@@ -169,5 +171,5 @@ root.style.width = w + 'px';
 root.style.height = h + 'px';
 const xml = new XMLSerializer().serializeToString(root);
 const png = await rasterize('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml), w, h);
-if (kind === 5) return [png, width, height];
+if (kind === 5) return [png, width, height, markup];
 return labelSize ? [png, width, height, labelSize] : png;
