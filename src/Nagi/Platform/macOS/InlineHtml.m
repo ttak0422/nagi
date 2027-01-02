@@ -12,6 +12,14 @@ typedef struct {
 static __weak NSView *host;
 static NSRect grid;
 
+NSString *withInlineRanges(NSString *script) {
+    static const unsigned char bindings[] = {
+#embed "InlineRanges.js"
+    };
+    NSString *prefix = [[NSString alloc] initWithBytes:bindings length:sizeof(bindings) encoding:NSUTF8StringEncoding];
+    return [prefix stringByAppendingString:script];
+}
+
 @interface NagiInlinePage : WKWebView
 @end
 @implementation NagiInlinePage
@@ -26,11 +34,11 @@ static NagiInlinePage *pageFor(NSResponder *responder) {
 @interface InlineDocument : NSObject <WKNavigationDelegate>
 @property(copy) NSString *markup;
 @property NSSize size;
-@property CGFloat width;
+@property CGFloat width, snapshotWidth;
 @property HtmlPlacement cells;
 @property NSView *clip;
 @property NagiInlinePage *page;
-@property BOOL failed;
+@property BOOL failed, started;
 @end
 
 @implementation InlineDocument
@@ -51,7 +59,11 @@ static NagiInlinePage *pageFor(NSResponder *responder) {
 
 - (void)show {
     HtmlPlacement p = _cells;
-    CGFloat width = MIN(p.width * CellW, _width > 0 ? _width : _size.width);
+    CGFloat limit = _snapshotWidth > 0 ? _snapshotWidth : _size.width;
+    CGFloat width = MIN(p.width * CellW, _width > 0 ? _width : limit);
+    // Host snapshots are aspect-fitted by drawPreview. Match both axes so
+    // the controls stay over the same pixels when the live view appears.
+    if (_snapshotWidth) width = MIN(width, p.height * CellH * _size.width / _size.height);
     CGFloat zoom = width / _size.width;
     CGFloat height = MIN(p.height * CellH, ceil(_size.height * zoom));
     CGFloat top = NSMaxY(grid) - p.y * CellH - (p.height * CellH - height) / 2;
@@ -77,7 +89,11 @@ static NagiInlinePage *pageFor(NSResponder *responder) {
         _page.navigationDelegate = self;
         _page.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
         [_clip addSubview:_page];
-        [_page loadHTMLString:_markup baseURL:nil];
+        _started = NO;
+        NSString *shell = @"<!doctype html><meta charset=utf-8>"
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
+            "base-uri 'none'; form-action 'none'\"><body></body>";
+        [_page loadHTMLString:shell baseURL:nil];
     }
     _page.frame = frame;
     if (_page.pageZoom != zoom) _page.pageZoom = zoom;
@@ -85,12 +101,25 @@ static NagiInlinePage *pageFor(NSResponder *responder) {
 
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
-    BOOL allowed = action.targetFrame.isMainFrame && [action.request.URL.absoluteString isEqual:@"about:blank"];
+    BOOL allowed = view == _page && !_started && action.navigationType == WKNavigationTypeOther &&
+        action.targetFrame.isMainFrame && [action.request.URL.absoluteString isEqual:@"about:blank"];
+    if (allowed) _started = YES;
     decision(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
-    if (view == _page) _clip.hidden = NO;
+    if (view != _page) return;
+    static const unsigned char script[] = {
+#embed "InlineHtml.js"
+    };
+    static NSString *setup;
+    if (!setup) setup = withInlineRanges([[NSString alloc] initWithBytes:script length:sizeof(script) encoding:NSUTF8StringEncoding]);
+    [view callAsyncJavaScript:setup arguments:@{@"markup":_markup, @"figure":@(_snapshotWidth > 0)}
+        inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id result, NSError *error) {
+        if (view != self.page) return;
+        if (error || ![result boolValue]) { [self fail:view]; return; }
+        self.clip.hidden = NO;
+    }];
 }
 
 // Leave the original grid snapshot visible after a failed load or process exit.
@@ -155,11 +184,21 @@ void registerInlineHtml(int token, NSString *markup, NSSize size, int background
     if (!documents) documents = [NSMutableDictionary new];
     InlineDocument *doc = [InlineDocument new];
     doc.size = size;
-    doc.markup = [NSString stringWithFormat:@"<!doctype html><meta charset=utf-8>"
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "
-        "base-uri 'none'; form-action 'none'\"><style>body{margin:0;background:#%06x}</style><body>%@</body>",
+    doc.markup = [NSString stringWithFormat:@"<style>body{margin:0;background:#%06x}</style><body>%@</body>",
         background & 0xffffff, markup];
     documents[@(token)] = doc;
+}
+
+void registerInlineFigure(int token, NSString *html, NSSize bitmap, CGFloat maxWidth, int layoutWidth) {
+    if (!documents) documents = [NSMutableDictionary new];
+    if (documents[@(token)] || maxWidth <= 0) return;
+    InlineDocument *doc = [InlineDocument new];
+    doc.size = NSMakeSize(layoutWidth, layoutWidth * bitmap.height / bitmap.width);
+    doc.snapshotWidth = maxWidth;
+    doc.markup = html;
+    documents[@(token)] = doc;
+    // Nothing in the grid changes when an existing image gains a page.
+    updatePages();
 }
 
 void resizeInlineHtml(int token, double width) {

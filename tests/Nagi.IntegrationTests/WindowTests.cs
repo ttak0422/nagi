@@ -26,6 +26,11 @@ public class WindowTests
                   <rect width="120" height="120" fill="red"/>
                 </svg>
                 """);
+            File.WriteAllText(Path.Combine(temp.FullName, "figure.svg"), """
+                <svg xmlns="http://www.w3.org/2000/svg" width="640" height="160">
+                  <rect width="640" height="160" fill="red"/>
+                </svg>
+                """);
             // Two 140 ms frames, red then green.
             File.WriteAllBytes(Path.Combine(temp.FullName, "two.gif"), Convert.FromBase64String(
                 "R0lGODlhDAAMAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADgAAACwAAAAADAAMAAACCoSPqcvtD6OclBUAIfkEAA4AAAAsAAAAAAwADACAAP8AAAAAAgqEj6nL7Q+jnJQVADs="));

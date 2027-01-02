@@ -146,7 +146,7 @@ static BOOL optimizeDiagramSize;
 
 void configureMermaid(const char *script, const char *defaults, const char *common,
                       const char *dark, const char *light, int optimizeSize) {
-    renderScript = @(script);
+    renderScript = withInlineRanges(@(script));
     optimizeDiagramSize = optimizeSize != 0;
     snapshots = [NSCache new];
     snapshots.countLimit = 128;
@@ -322,6 +322,19 @@ void renderPreview(int token, int type, const char *text, int dark, int backgrou
         // Lua serializes inline requests. At most one can arrive during a zoom.
         if (active) pendingPreview = ^{ startPreview(token,type,source,dark,background,callback,key); };
         else startPreview(token,type,source,dark,background,callback,key);
+    });
+}
+
+// The document can arrive after the snapshot was painted or released.
+// Bind it to this particular image, never to a cached copy of its pixels.
+void attachPreviewHtml(int token, const char *source, int layoutWidth) {
+    NSString *html = @(source);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id image = images[@(token)];
+        if (!image || vectors[@(token)] || [image isKindOfClass:PreviewSequence.class]) return;
+        CGImageRef bitmap = (__bridge CGImageRef)image;
+        NSSize size = NSMakeSize(CGImageGetWidth(bitmap), CGImageGetHeight(bitmap));
+        registerInlineFigure(token, html, size, [imageWidths[@(token)] doubleValue], layoutWidth);
     });
 }
 

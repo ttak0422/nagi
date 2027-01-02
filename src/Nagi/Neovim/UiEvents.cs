@@ -85,6 +85,16 @@ sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding window
             case "nagi_preview" when count == 6:
                 Preview(ref r);
                 break;
+            case "nagi_preview_html" when count == 3 && r.NextMessagePackType == MessagePackType.Integer:
+                double image = r.ReadDouble();
+                if (image is <= 0 or > int.MaxValue || r.NextMessagePackType != MessagePackType.String) break;
+                int bytes = r.ReadStringHeader();
+                if (bytes is <= 0 or > 160 * 1024) break;
+                string html = Encoding.UTF8.GetString(r.ReadRaw(bytes));
+                if (html.Contains('\0') || r.NextMessagePackType != MessagePackType.Integer) break;
+                double layoutWidth = r.ReadDouble();
+                if (layoutWidth is >= 1 and <= 4096) attachPreviewHtml((int)image, html, (int)layoutWidth);
+                break;
             case "nagi_preview_cache" when count is >= 1 and <= 64:
                 CachedPreviews(ref r, count);
                 break;
@@ -126,6 +136,8 @@ sealed partial class UiEvents(Grid grid, bool remoteImages, WindowPadding window
         int limit, delegate* unmanaged<int, double, double, double, void> completed);
     [LibraryImport("MacView")]
     private static partial void releasePreview(int token);
+    [LibraryImport("MacView", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void attachPreviewHtml(int token, string html, int layoutWidth);
     [LibraryImport("MacView", EntryPoint = "zoomPreview")]
     private static partial void ZoomPreview(int token);
     [LibraryImport("MacView")]

@@ -17,7 +17,7 @@ Both `:NagiInline` and `:NagiMarkdown` recognize these fence labels, using backt
 | `mermaid` | Diagram |
 | `math` | Display equation |
 | `svg` | Static image |
-| `html` | Selectable WebKit content with a subset of inline CSS |
+| `html` | Selectable WebKit content, native controls and a subset of inline CSS |
 
 Nagi waits for the closing fence, so a partial reply stays readable during streaming.
 Ordinary text follows the window's `wrap` setting. Once a media preview appears, wrapped source lines stay hidden until you edit or select the block.
@@ -43,7 +43,18 @@ Nagi displays `html` blocks and HTML ranges directly in a WKWebView. The page us
 - Click inside the preview to scroll its contents or drag to select text. Use Command-C to copy the selection.
 - Press Escape or click outside to return to Neovim. Control-W returns to Neovim and starts a window command.
 
-Nagi rebuilds the page from supported elements and inline styles. The preview uses a nonpersistent data store and ignores scripts, event handlers, external resources, stylesheets and link targets.
+HTML blocks support disclosure sections (`details` and `summary`), checkboxes, radio buttons and sliders. Drag the slider in this example to update the number and the width of the blue bar. The output multiplies the slider value by `data-factor`, which defaults to 1.
+
+```html
+<label for="progress">Progress</label>
+<input type="range" id="progress" min="0" max="100" value="40">
+<output for="progress" data-factor="2"></output>
+<div data-bar="progress" style="height:8px;background:#2781da"></div>
+```
+
+Nagi rebuilds fenced HTML from supported elements and inline styles. The preview uses a nonpersistent data store and ignores scripts, event handlers, external resources, stylesheets and link targets. Use `:NagiWeb` to open a website that needs JavaScript or network access.
+
+Chat plugins can also supply a checked, self-contained HTML document for a figure. Once the PNG has loaded, call `require('nagi.preview').attach_html(item, html, width)` with the same image item and the original layout width in CSS pixels. Nagi fits the page to the image, including the document's CSS and inline SVG. The PNG stays available if the page fails to load. Releasing the item also closes the page.
 
 Up to four previews use live views at a time. Nagi keeps an image for additional blocks, while a page loads, during smooth scrolling, when a floating window overlaps a preview and in CRT mode. `:NagiMarkdownOverlay` opens the image for closer inspection.
 

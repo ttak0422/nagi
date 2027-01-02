@@ -18,7 +18,7 @@
     <EmbeddedResource Include="Rendering/Images/Mermaid.css" LogicalName="Mermaid.css" />
     <EmbeddedResource Include="Rendering/Images/Mermaid.js" LogicalName="Mermaid.js" />
     <NativeSource Include="Platform/**/*.c;Platform/**/*.m;Rendering/**/*.m" />
-    <NativeHeader Include="Platform/**/*.h;Rendering/**/*.h;Rendering/**/*.metal" />
+    <NativeHeader Include="Platform/**/*.h;Platform/**/*.js;Rendering/**/*.h;Rendering/**/*.metal" />
     <Content Include="$(IntermediateOutputPath)libMacView.dylib" Link="libMacView.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="MacView" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectFullPath);@(NativeSource);@(NativeHeader)" Outputs="$(IntermediateOutputPath)libMacView.dylib">

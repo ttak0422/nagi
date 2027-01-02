@@ -85,6 +85,19 @@ function M.release(item)
   end
 end
 
+-- A host can supply the checked, self-contained document behind a snapshot.
+-- Keep the image and its extmarks authoritative for layout and lifetime.
+function M.attach_html(item, html, width)
+  if not live[item] or item.kind ~= 'image' or item.attached
+    or type(html) ~= 'string' or #html == 0 or #html > 160 * 1024 or html:find('%z')
+    or type(width) ~= 'number' or width % 1 ~= 0 or width < 1 or width > 4096 then
+    return false
+  end
+  vim.rpcnotify(1, 'nagi_preview_html', item.id, html, width)
+  item.attached = true
+  return true
+end
+
 function M.enqueue(item, ready)
   if not item.id then
     serial = serial + 1
