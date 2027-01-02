@@ -20,6 +20,8 @@ Both `:NagiInline` and `:NagiMarkdown` recognize these fence labels, using backt
 | `html` | Static text, tables and layout with a subset of inline CSS |
 
 Nagi waits for the closing fence, so a partial reply stays readable during streaming.
+Ordinary text follows the window's `wrap` setting. Once a media preview appears, wrapped source lines stay hidden until you edit or select the block.
+HTML lays out its contents at the available text width even with `nowrap`. If a tall preview looks small in a short split, place the cursor on it and run `:NagiMarkdownOverlay` to inspect it.
 The HTML preview ignores scripts, event handlers, external resources, stylesheets and link targets.
 Raw HTML outside a labeled block stays as text. Inline mode skips Markdown image requests to local files and URLs.
 Media blocks are limited to 128 lines including the fences and 32 KiB of content. A failed preview leaves the source visible.

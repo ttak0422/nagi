@@ -1048,11 +1048,20 @@ local function check_chat_media()
   vim.cmd.tabnew()
   local buf = api.nvim_get_current_buf()
   vim.bo.buftype, vim.bo.filetype = 'nofile', 'agentchat'
+  vim.cmd('setlocal wrap linebreak breakindent showbreak=↳ conceallevel=1 concealcursor=c')
+  local width = api.nvim_win_get_width(0)
+  local long = ('応答 text '):rep(width)
+  local function rows(row)
+    local height = api.nvim_win_text_height(0, { start_row = row, end_row = row })
+    return height.all - height.fill
+  end
   api.nvim_buf_set_lines(buf, 0, -1, false, {
     '~~~html', '<script>throw Error()</script><img src="https://example.invalid/test">', '~~~',
-    '~~~~markdown', '![private](assets/nagi.svg)', '```mermaid', 'flowchart LR', 'A --> B', '```', '~~~~',
-    '~~~svg', '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="30"><rect width="50" height="30"/></svg>', '~~~',
-    '~~~math', 'x^2' .. (' '):rep(api.nvim_win_get_width(0) * 2), '~~~', 'Input',
+    '~~~~markdown', '![private](assets/nagi.svg)',
+    '```mermaid', 'flowchart LR', 'A --> B' .. (' '):rep(width * 2), '```', '~~~~',
+    '~~~svg', '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="30"><title>' .. long
+      .. '</title><rect width="50" height="30"/></svg>', '~~~',
+    '~~~math', 'x^2' .. (' '):rep(width * 2), '~~~', 'Input',
   })
   local function kind(row)
     api.nvim_win_set_cursor(0, { row + 1, 0 })
@@ -1063,8 +1072,9 @@ local function check_chat_media()
   assert(vim.wait(5000, function()
     return kind(14) == 'math' and kind(6) == 'mermaid' and kind(11) == 'svg'
   end, 10), vim.inspect({ kind(14), kind(6), kind(11) }))
-  local height = api.nvim_win_text_height(0, { start_row = 14, end_row = 14 })
-  assert(height.all - height.fill == 1, 'Wrapped source interrupted the formula')
+  for _, row in ipairs({ 7, 11, 14 }) do
+    assert(rows(row) == 1, 'Wrapped source interrupted ' .. kind(row))
+  end
   assert(kind(1) == nil and kind(4) == nil, 'Previewed active content or a local file')
   nagi.render(0, { start_row = 6, end_row = 8, filetype = 'mermaid' })
   assert(kind(6) == 'mermaid' and kind(5) == nil and kind(8) == nil and kind(11) == nil)
@@ -1072,12 +1082,81 @@ local function check_chat_media()
   nagi.render(0)
   api.nvim_buf_set_lines(buf, 0, -1, false, { '~~~html', '<b>New reply</b>', '~~~', 'Input' })
   assert(vim.wait(5000, function() return kind(1) == 'html' end, 10), 'HTML missing after regeneration')
-  api.nvim_buf_set_lines(buf, 0, -1, false, { '', '<p>Reply</p>', 'Input' })
+  local html = '<div title="' .. long .. '">Reply</div>'
+  api.nvim_buf_set_lines(buf, 0, -1, false, { '', html, long, html })
   nagi.render(0, { start_row = 0, end_row = 2, filetype = 'html' })
   assert(vim.wait(5000, function() return kind(0) == 'html' end, 10), 'Missing HTML range')
   assert(nagi.markdown.zoom(0.75), 'Unable to resize a preview beginning on an empty row')
+
+  -- A chat plugin can also supply its own snapshot of a standalone HTML line.
+  local preview = require('nagi.preview')
+  local ns = api.nvim_create_namespace('chat.snapshot')
+  local view = { buf = buf, width = width, media = ns, tab = api.nvim_get_current_tabpage() }
+  local item = {
+    view = view, kind = 'html', source = html, pixels = 320, dark = false, bg = 0,
+    first = 3, last = 3, columns = width,
+  }
+  view.blocks = { item }
+  preview.enqueue(item, function() require('nagi.markdown.media').display(view) end)
+  preview.pump()
+  assert(vim.wait(5000, function() return item.width end, 10), 'Missing chat snapshot')
+  assert(rows(1) == 1 and rows(3) == 1 and rows(2) > 1, 'Only prose should wrap between previews')
+  vim.wo.wrap = false
+  assert(rows(1) == 1 and rows(2) == 1 and rows(3) == 1)
+  vim.wo.wrap = true
+  assert(kind(1) == 'html' and rows(1) == 1 and rows(2) > 1 and rows(3) == 1)
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  preview.release(item)
+
+  -- A host can reset both options after attaching its highlighter.
+  vim.cmd('setlocal conceallevel=0 concealcursor=')
+  assert(vim.wait(1000, function() return rows(1) == 1 end, 10), 'Host options exposed the HTML source')
   nagi.render(0, {})
+  assert(vim.wo.conceallevel == 0 and vim.wo.concealcursor == '' and vim.wo.wrap)
+  assert(rows(1) > 1 and rows(3) > 1 and api.nvim_buf_get_lines(buf, 1, 2, false)[1] == html)
   assert(not kind(1) and #api.nvim_buf_get_extmarks(buf, api.nvim_get_namespaces()['nagi.preview'], 0, -1, {}) == 0)
+  vim.cmd('bwipeout!')
+end
+
+local function check_media_window()
+  local api = vim.api
+  vim.cmd('botright 9new | setlocal wrap linebreak nonumber norelativenumber signcolumn=no')
+  vim.bo.buftype, vim.bo.filetype = 'nofile', 'markdown'
+  -- The source fits until the host enables line numbers, without resizing the split.
+  local width = api.nvim_win_get_width(0)
+  api.nvim_buf_set_lines(0, 0, -1, false, { '~~~math', 'x^2' .. (' '):rep(width - 4), '~~~' })
+  vim.cmd.NagiMarkdown()
+  assert(vim.wait(5000, function() return nagi.markdown.media_at_cursor() == 'math' end, 10))
+  vim.wo.number = true
+  assert(vim.wait(1000, function()
+    local h = api.nvim_win_text_height(0, { start_row = 1, end_row = 1 })
+    return h.all - h.fill == 1
+  end, 10), 'Wrapped formula after enabling line numbers')
+  vim.cmd.NagiMarkdown()
+
+  -- At the end of a reply there is no following line to scroll into.
+  vim.bo.filetype = 'agentchat'
+  for _, body in ipairs({ { 'A' }, { 'A', 'B', 'C', 'D' } }) do
+    body[1] = '<div style="height:940px">' .. body[1]
+    body[#body] = body[#body] .. '</div>'
+    local lines = vim.list_extend({ '~~~html' }, body)
+    lines[#lines + 1] = '~~~'
+    api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    nagi.render(0, { start_row = 0, end_row = #lines, filetype = 'markdown' })
+    api.nvim_win_set_cursor(0, { 2, 0 })
+    assert(vim.wait(5000, function() return nagi.markdown.media_at_cursor() == 'html' end, 10))
+    local ns = api.nvim_get_namespaces()['nagi.preview']
+    local rows = 0
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+      if mark[4].virt_text then
+        local count = 1 + #(mark[4].virt_lines or {})
+        assert(count <= api.nvim_win_get_height(0), 'Unreachable HTML slices in a short split')
+        rows = rows + count
+      end
+    end
+    assert(rows > 0 and (#body == 1 or rows > api.nvim_win_get_height(0)), 'Tall HTML was squeezed into one screen')
+    nagi.render(0, {})
+  end
   vim.cmd('bwipeout!')
 end
 
@@ -1128,6 +1207,7 @@ local function verify()
       check_diagram_size()
       check_preview_cache()
       check_chat_media()
+      check_media_window()
     end
     check_chat()
     check_preview()
